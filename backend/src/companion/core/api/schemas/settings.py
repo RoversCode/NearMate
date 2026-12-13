@@ -4,19 +4,23 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
+from companion.core.settings import get_shared_default_settings
 from companion.core.user_settings_store import MAX_SAFE_SETTINGS_REVISION
+
+
+_SHARED_DEFAULTS = get_shared_default_settings()
 
 
 class SettingsRequest(BaseModel):
     """普通设置页提交的窄字段 patch。
 
     Args:
-        expected_revision: Console 最近读取到的完整设置版本。
+        expected_revision: 控制台最近读取到的完整设置版本。
         show_speech_bubbles: 是否显示角色语音气泡。
         followup_toggle_shortcut_enabled: 是否启用追问热区快捷键。
         followup_toggle_shortcut: 追问热区快捷键。
-        avatar_visibility_shortcut_enabled: 是否启用桌宠显隐快捷键。
-        avatar_visibility_shortcut: 桌宠显隐快捷键。
+        avatar_visibility_shortcut_enabled: 是否启用虚拟形象显隐快捷键。
+        avatar_visibility_shortcut: 虚拟形象显隐快捷键。
         selection_capture_shortcut_enabled: 是否启用选中内容捕获快捷键。
         selection_capture_shortcut: 选中内容捕获快捷键。
         selected_live2d_model_id: 当前选择的 Live2D 模型编号。
@@ -28,12 +32,12 @@ class SettingsRequest(BaseModel):
 
     expected_revision: StrictInt = Field(ge=0, le=MAX_SAFE_SETTINGS_REVISION)
     show_speech_bubbles: bool
-    followup_toggle_shortcut_enabled: bool = True
-    followup_toggle_shortcut: str = "CommandOrControl+Alt+Space"
-    avatar_visibility_shortcut_enabled: bool = True
-    avatar_visibility_shortcut: str = "CommandOrControl+Q"
-    selection_capture_shortcut_enabled: bool = True
-    selection_capture_shortcut: str = "CommandOrControl+Alt+C"
+    followup_toggle_shortcut_enabled: bool = bool(_SHARED_DEFAULTS["followup_toggle_shortcut_enabled"])
+    followup_toggle_shortcut: str = str(_SHARED_DEFAULTS["followup_toggle_shortcut"])
+    avatar_visibility_shortcut_enabled: bool = bool(_SHARED_DEFAULTS["avatar_visibility_shortcut_enabled"])
+    avatar_visibility_shortcut: str = str(_SHARED_DEFAULTS["avatar_visibility_shortcut"])
+    selection_capture_shortcut_enabled: bool = bool(_SHARED_DEFAULTS["selection_capture_shortcut_enabled"])
+    selection_capture_shortcut: str = str(_SHARED_DEFAULTS["selection_capture_shortcut"])
     selected_live2d_model_id: str
     user_self_intro: str = ""
     user_extra_notes: str = ""
@@ -46,18 +50,18 @@ class SettingsRequest(BaseModel):
         # Electron accelerator 必须是非空字符串；更细的冲突与平台兼容交给 desktop main 注册结果处理。
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("followup_toggle_shortcut must be non-empty")
+            raise ValueError("追问热区快捷键不能为空")
         return normalized_value
 
     @field_validator("avatar_visibility_shortcut")
     @classmethod
     def trim_avatar_visibility_shortcut_or_default(cls, value: str) -> str:
-        """裁剪并校验桌宠召回快捷键。"""
+        """裁剪并校验虚拟形象显隐快捷键。"""
 
         # Electron accelerator 必须是非空字符串；平台冲突留给 desktop main 注册结果处理。
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("avatar_visibility_shortcut must be non-empty")
+            raise ValueError("虚拟形象显隐快捷键不能为空")
         return normalized_value
 
     @field_validator("selection_capture_shortcut")
@@ -68,7 +72,7 @@ class SettingsRequest(BaseModel):
         # Electron accelerator 必须是非空字符串；注册冲突由 desktop main 记录并兜底。
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("selection_capture_shortcut must be non-empty")
+            raise ValueError("选中内容捕获快捷键不能为空")
         return normalized_value
 
 ShortcutId = Literal["followup_toggle", "avatar_visibility", "selection_capture"]
@@ -140,7 +144,7 @@ class AudioDeviceApplyResultRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("request_id must not be empty")
+            raise ValueError("请求编号不能为空")
         return normalized_value
 
     @field_validator("reason")

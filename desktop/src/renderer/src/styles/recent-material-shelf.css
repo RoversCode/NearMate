@@ -4,7 +4,7 @@
   flex: 0 0 auto;
   margin: 0 18px 10px;
   border-top: 1px solid rgba(44, 69, 80, 0.1);
-  padding-top: 9px;
+  padding-top: 8px;
   color: #27343b;
 }
 
@@ -12,7 +12,35 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
+}
+
+.recent-material-shelf-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 2px 4px 2px 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.recent-material-shelf-toggle:hover {
+  opacity: 0.85;
+}
+
+.recent-material-shelf-chevron {
+  flex: 0 0 auto;
+  color: #6c787f;
+  transition: transform 140ms ease;
+}
+
+.recent-material-shelf[data-expanded="true"] .recent-material-shelf-chevron {
+  transform: rotate(90deg);
 }
 
 .recent-material-shelf-header strong {
@@ -21,16 +49,41 @@
   line-height: 1.3;
 }
 
-.recent-material-shelf-header button,
-.recent-material-forget {
+.recent-material-shelf-count {
+  color: #6c787f;
+  font-size: 11px;
+}
+
+.recent-material-shelf-alert {
+  border-radius: 999px;
+  padding: 1px 6px;
+  background: rgba(195, 76, 61, 0.12);
+  color: #a14f41;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.recent-material-shelf-header > button:not(.recent-material-shelf-toggle),
+.recent-material-forget,
+.recent-material-path-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   border: 1px solid rgba(49, 83, 97, 0.16);
   border-radius: 5px;
   padding: 3px 8px;
-  background: rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.68);
   color: #52616a;
   cursor: pointer;
   font: inherit;
   font-size: 10px;
+}
+
+.recent-material-forget.is-confirm {
+  border-color: #c24b3d;
+  background: #c24b3d;
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .recent-material-shelf button:disabled {
@@ -111,4 +164,21 @@
   font-family: "Cascadia Mono", "Microsoft YaHei", monospace;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.recent-material-path-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.recent-material-path-feedback {
+  color: #276176;
+  font-size: 10px;
+}
+
+.recent-material-path-feedback[data-kind="failed"] {
+  color: #a54535;
 }

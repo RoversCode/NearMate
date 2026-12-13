@@ -56,7 +56,7 @@ def test_known_startup_failure_is_retryable_without_exposing_raw_error(error, co
 def test_bootstrap_gate_does_not_depend_on_room_connection():
     response = _client(initialized=False).get("/api/livekit/session")
     assert response.status_code == 409
-    assert response.json()["detail"] == "bootstrap is not initialized"
+    assert "首次初始化" in response.json()["detail"]
 
 
 def test_success_keeps_existing_session_payload():

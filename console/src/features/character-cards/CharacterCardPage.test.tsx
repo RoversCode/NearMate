@@ -76,7 +76,7 @@ describe("CharacterCardPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /火花/ }));
     fireEvent.change(screen.getByLabelText("角色称呼"), { target: { value: "还没保存的新名字" } });
     fireEvent.click(screen.getByRole("button", { name: "语音绑定" }));
-    fireEvent.change(screen.getByLabelText("Prompt 文本"), { target: { value: "还没保存的语音文本" } });
+    fireEvent.change(screen.getByLabelText("参考音频对应文本"), { target: { value: "还没保存的语音文本" } });
 
     const refreshedPayload = createCharacterCardPayload();
     refreshedPayload.card!.meta.avatar_path = "assets/new-cover.jpg";
@@ -104,7 +104,7 @@ describe("CharacterCardPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /火花/ }));
     fireEvent.change(screen.getByLabelText("角色称呼"), { target: { value: "提交时的名字" } });
     fireEvent.click(screen.getByRole("button", { name: "语音绑定" }));
-    fireEvent.change(screen.getByLabelText("Prompt 文本"), { target: { value: "  新语音文本  " } });
+    fireEvent.change(screen.getByLabelText("参考音频对应文本"), { target: { value: "  新语音文本  " } });
     fireEvent.click(screen.getByRole("button", { name: "保存当前卡" }));
     fireEvent.click(screen.getByRole("button", { name: "基础档案" }));
     fireEvent.change(screen.getByLabelText("角色称呼"), { target: { value: laterName } });
@@ -119,7 +119,7 @@ describe("CharacterCardPage", () => {
     await act(async () => finishSave(savedPayload));
     expect((screen.getByLabelText("角色称呼") as HTMLInputElement).value).toBe(laterName);
     fireEvent.click(screen.getByRole("button", { name: "语音绑定" }));
-    expect((screen.getByLabelText("Prompt 文本") as HTMLTextAreaElement).value).toBe("新语音文本");
+    expect((screen.getByLabelText("参考音频对应文本") as HTMLTextAreaElement).value).toBe("新语音文本");
     expect((screen.getByRole("button", { name: "激活卡" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -336,10 +336,14 @@ describe("CharacterCardPage", () => {
     expect(onUploadCover).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "确认使用" }));
-    fireEvent.click(screen.getByRole("button", { name: "删除形象照片" }));
-
     await waitFor(() => {
       expect(onUploadCover).toHaveBeenCalledWith("card-1", expect.objectContaining({ name: "icon.jpg", type: "image/jpeg" }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "删除形象照片" }));
+    expect(onDeleteCover).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+
+    await waitFor(() => {
       expect(onDeleteCover).toHaveBeenCalledWith("card-1");
     });
   });
@@ -668,6 +672,7 @@ describe("CharacterCardPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /火花/ }));
     fireEvent.click(screen.getByRole("button", { name: "唤醒入口" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => {
       expect(onDeleteWakeResponseItem).toHaveBeenCalledWith("card-1", "m1");
@@ -707,12 +712,12 @@ describe("CharacterCardPage", () => {
     expect(screen.getByLabelText("上传参考音频")).toBeTruthy();
     expect(screen.getByRole("button", { name: "选择参考音频" })).toBeTruthy();
     expect(screen.getByText("当前参考音频：未上传")).toBeTruthy();
-    const streamVoxModelSelect = screen.getByLabelText("StreamVox 模型");
+    const streamVoxModelSelect = screen.getByLabelText("语音模型");
     expect(streamVoxModelSelect).toBeInstanceOf(HTMLSelectElement);
     fireEvent.change(streamVoxModelSelect, {
       target: { value: "s2-pro-4b-gguf" }
     });
-    expect((screen.getByLabelText("Prompt 文本") as HTMLTextAreaElement).value).toBe("这是一段参考音频文本。");
+    expect((screen.getByLabelText("参考音频对应文本") as HTMLTextAreaElement).value).toBe("这是一段参考音频文本。");
 
     const audioFile = new File(["audio"], "yae-miko-reference-very-long-file-name-that-should-be-truncated.wav", {
       type: "audio/wav"
@@ -996,5 +1001,443 @@ describe("CharacterCardPage", () => {
         title: "温柔而直接的伴侣"
       });
     });
+  });
+
+  it("多行列表、新增示例与高级 JSON 草稿不会吞回车或弹回，且支持逐条删除与还原修改", async () => {
+    const onSave = vi.fn(async () => undefined);
+    const onDirtyChange = vi.fn();
+    render(
+      <CharacterCardPage
+        activeCard={createCharacterCardPayload()}
+        cardsPayload={createCharacterCardsPayload()}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onDirtyChange={onDirtyChange}
+        onSave={onSave}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    fireEvent.click(screen.getByRole("button", { name: "灵魂内核" }));
+    const valuesField = screen.getByLabelText("价值感") as HTMLTextAreaElement;
+    fireEvent.change(valuesField, { target: { value: "护短\n" } });
+    expect(valuesField.value).toBe("护短\n");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "声纹与台词" }));
+    fireEvent.click(screen.getByRole("button", { name: "添加示例" }));
+    expect(screen.getByLabelText("示例用户 2")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "删除高光对白 1" }));
+    expect(screen.queryByLabelText("示例用户 2")).toBeNull();
+
+    const emotionField = screen.getByLabelText("情绪分档词典") as HTMLTextAreaElement;
+    fireEvent.change(emotionField, { target: { value: "开心：太好了\n未写完" } });
+    expect(emotionField.value).toBe("开心：太好了\n未写完");
+
+    fireEvent.click(screen.getByRole("button", { name: "语音绑定" }));
+    const jsonField = screen.getByLabelText("模型专属推理参数（JSON）") as HTMLTextAreaElement;
+    fireEvent.change(jsonField, { target: { value: "{invalid" } });
+    expect(jsonField.value).toBe("{invalid");
+    expect(screen.getByText(/推理参数 JSON 格式有误/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存当前卡" }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "还原修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(screen.queryByRole("button", { name: "还原修改" })).toBeNull();
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("角色卡首次加载失败时提供重试按钮，且非当前激活卡支持保存并激活", async () => {
+    const onRetryLoad = vi.fn();
+    const { unmount } = render(
+      <CharacterCardPage
+        activeCard={null}
+        cardsPayload={null}
+        errorMessage="网络超时"
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onRetryLoad={onRetryLoad}
+        onSave={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "重新加载角色卡" }));
+    expect(onRetryLoad).toHaveBeenCalledOnce();
+    unmount();
+
+    const onSave = vi.fn(async () => createCharacterCardPayload());
+    const onActivate = vi.fn(async () => undefined);
+    render(
+      <CharacterCardPage
+        activeCard={createCharacterCardPayload()}
+        cardsPayload={createCharacterCardsPayloadWithYaeMiko()}
+        isLoading={false}
+        onActivate={onActivate}
+        onClone={vi.fn()}
+        onSave={onSave}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /八重神子/ }));
+    fireEvent.change(screen.getByLabelText("角色称呼"), { target: { value: "神子大人" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存并激活" }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledOnce();
+      expect(onActivate).toHaveBeenCalledWith("yae-miko");
+    });
+  });
+
+  it("关闭角色创作模型时明确说明生成按钮不可用原因，预期工具展示中文产品标签", () => {
+    render(
+      <CharacterCardPage
+        activeCard={createCharacterCardPayload()}
+        cardsPayload={createCharacterCardsPayload()}
+        characterAuthoringEnabled={false}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onSave={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    fireEvent.click(screen.getByRole("button", { name: "模型示例" }));
+    expect(screen.getByText(/当前未开启角色创作模型，无法自动生成模型示例/)).toBeTruthy();
+    const toolSelect = screen.getByLabelText("预期工具 1") as HTMLSelectElement;
+    expect(Array.from(toolSelect.options).map((o) => o.textContent)).toEqual([
+      "无（直接回答）",
+      "当前事实查询",
+      "深度分析",
+      "后台工作"
+    ]);
+  });
+
+  it("唤醒回复草稿纳入脏状态、跨图库往返保留、支持还原且切卡时不串写旧卡配置", async () => {
+    const onDirtyChange = vi.fn();
+    const onSelectCard = vi.fn(async () => undefined);
+    const activePayload = createCharacterCardPayload();
+    const cardsPayload = createCharacterCardsPayloadWithYaeMiko();
+
+    render(
+      <CharacterCardPage
+        activeCard={activePayload}
+        cardsPayload={cardsPayload}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onDeleteWakeResponseItem={vi.fn(async () => undefined)}
+        onDirtyChange={onDirtyChange}
+        onGenerateWakeResponse={vi.fn(async () => ({
+          buckets: { morning: [], afternoon: [], evening: [], night: [] }
+        }))}
+        onSave={vi.fn()}
+        onSaveWakeResponse={vi.fn(async (_cardId, config) => config)}
+        onSelectCard={onSelectCard}
+        onSynthesizeWakeResponse={vi.fn(async (_cardId, itemId, _bucket, text) => ({ id: itemId, text }))}
+        wakeResponseCardId="card-1"
+        wakeResponseConfig={{
+          buckets: {
+            morning: [{ id: "m1", text: "早呀，我在", audio_url: "/api/character-cards/card-1/wake-response/audio/m1.wav" }],
+            afternoon: [],
+            evening: [],
+            night: []
+          }
+        }}
+      />
+    );
+
+    // 挂载周期未发生用户编辑前，严禁误报脏状态。
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    fireEvent.click(screen.getByRole("button", { name: "唤醒入口" }));
+    fireEvent.change(screen.getByLabelText("早晨回复 1"), {
+      target: { value: "早安，尚未保存的新短句" }
+    });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByText("唤醒回复未保存 · 需在唤醒入口单独保存")).toBeTruthy();
+
+    // 返回图库再尝试切卡应触发未保存拦截，继续编辑后草稿不丢失。
+    fireEvent.click(screen.getByRole("button", { name: "返回角色库" }));
+    expect(screen.queryByLabelText("角色称呼")).toBeNull();
+    expect(screen.getByText(/火花 有未保存的修改/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /八重神子/ }));
+    expect(screen.getByRole("dialog").textContent).toContain("未保存修改");
+    fireEvent.click(screen.getByRole("button", { name: "继续编辑" }));
+    fireEvent.click(screen.getByRole("button", { name: "唤醒入口" }));
+    expect((screen.getByLabelText("早晨回复 1") as HTMLInputElement).value).toBe("早安，尚未保存的新短句");
+
+    // 顶部“还原修改”能够同步还原唤醒回复草稿并清零脏状态。
+    fireEvent.click(screen.getByRole("button", { name: "还原修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect((screen.getByLabelText("早晨回复 1") as HTMLInputElement).value).toBe("早呀，我在");
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    // 切换到八重神子而 wakeResponseCardId 仍停留在 card-1 时，绝不渲染旧卡唤醒回复。
+    fireEvent.click(screen.getByRole("button", { name: "返回角色库" }));
+    fireEvent.click(screen.getByRole("button", { name: /八重神子/ }));
+    fireEvent.click(screen.getByRole("button", { name: "唤醒入口" }));
+    expect(screen.queryByLabelText("早晨回复 1")).toBeNull();
+    expect(screen.getByText(/当前角色卡的唤醒回复尚未同步完成/)).toBeTruthy();
+  });
+
+  it("中文冒号与 JSON 键重排不误报脏状态，残缺情绪分档行在保存前显式拦截", () => {
+    const onDirtyChange = vi.fn();
+    const onSave = vi.fn(async () => undefined);
+    const payload = createCharacterCardPayload();
+    payload.card!.voiceprint.emotion_grading = { 开心: "哈哈" };
+    payload.card!.meta.voice_binding.inference_options = { a: 1, b: 2 };
+
+    render(
+      <CharacterCardPage
+        activeCard={payload}
+        cardsPayload={{ ...createCharacterCardsPayload(), cards: [payload.card!] }}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onDirtyChange={onDirtyChange}
+        onSave={onSave}
+      />
+    );
+
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    fireEvent.click(screen.getByRole("button", { name: "声纹与台词" }));
+    fireEvent.change(screen.getByLabelText("情绪分档词典"), {
+      target: { value: "开心：哈哈" }
+    });
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "语音绑定" }));
+    fireEvent.change(screen.getByLabelText("模型专属推理参数（JSON）"), {
+      target: { value: '{"b":2,"a":1}' }
+    });
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "声纹与台词" }));
+    fireEvent.change(screen.getByLabelText("情绪分档词典"), {
+      target: { value: "开心：哈哈\n缺少冒号的分档行" }
+    });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole("alert").textContent).toContain("第 2 行缺少冒号分隔符");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存当前卡" }));
+    expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it("裁剪封面上传失败时保留弹窗构图并在弹窗内展示错误，且重复成功横幅不会被永久吞掉", async () => {
+    const payload = createCharacterCardPayload();
+    const cardsPayload = { ...createCharacterCardsPayload(), cards: [payload.card!] };
+    let currentErrorMessage: string | null = null;
+    const { rerender } = render(
+      <CharacterCardPage
+        activeCard={{ ...payload, effect_message: "角色卡已保存" }}
+        cardsPayload={cardsPayload}
+        errorMessage={currentErrorMessage}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onSave={vi.fn()}
+        onUploadCover={vi.fn(async () => {
+          currentErrorMessage = "上传角色卡封面失败：磁盘空间不足";
+          return false;
+        })}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    expect(screen.getByText("角色卡已保存")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    expect(screen.queryByText("角色卡已保存")).toBeNull();
+
+    // 新一次保存返回相同文案的新响应对象时，成功提示必须重新出现。
+    rerender(
+      <CharacterCardPage
+        activeCard={{ ...payload, effect_message: "角色卡已保存" }}
+        cardsPayload={cardsPayload}
+        errorMessage={currentErrorMessage}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onSave={vi.fn()}
+        onUploadCover={vi.fn(async () => false)}
+      />
+    );
+    expect(screen.getByText("角色卡已保存")).toBeTruthy();
+
+    const imageFile = new File(["image"], "icon.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("上传形象照片"), {
+      target: { files: [imageFile] }
+    });
+    expect(await screen.findByRole("dialog", { name: "裁剪形象照片" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "确认使用" }));
+    rerender(
+      <CharacterCardPage
+        activeCard={{ ...payload, effect_message: null }}
+        cardsPayload={cardsPayload}
+        errorMessage="上传角色卡封面失败：磁盘空间不足"
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onSave={vi.fn()}
+        onUploadCover={vi.fn(async () => false)}
+      />
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "裁剪形象照片" });
+    await waitFor(() => {
+      expect(dialog.textContent).toContain("上传角色卡封面失败：磁盘空间不足");
+      expect(dialog.textContent).not.toContain("角色卡操作失败：");
+    });
+    expect((screen.getByRole("button", { name: "确认使用" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("删除中间唤醒词行不发生错位串值，且还原修改后完整恢复原有序列表", () => {
+    const payload = createCharacterCardPayload();
+    payload.card!.meta.wakeword.keywords = ["词一", "词二", "词三"];
+
+    render(
+      <CharacterCardPage
+        activeCard={payload}
+        cardsPayload={{ ...createCharacterCardsPayload(), cards: [payload.card!] }}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onSave={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    fireEvent.click(screen.getByRole("button", { name: "唤醒入口" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "删除唤醒词" })[1]);
+
+    expect((screen.getByLabelText("唤醒词 1") as HTMLInputElement).value).toBe("词一");
+    expect((screen.getByLabelText("唤醒词 2") as HTMLInputElement).value).toBe("词三");
+    expect(screen.queryByLabelText("唤醒词 3")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "还原修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect((screen.getByLabelText("唤醒词 1") as HTMLInputElement).value).toBe("词一");
+    expect((screen.getByLabelText("唤醒词 2") as HTMLInputElement).value).toBe("词二");
+    expect((screen.getByLabelText("唤醒词 3") as HTMLInputElement).value).toBe("词三");
+  });
+
+  it("激活卡为 A、编辑非激活卡 B 时上传或删除封面立即刷新详情与图库封面，且脏状态保持一致", async () => {
+    const activePayload = createCharacterCardPayload();
+    const initialCardsPayload = createCharacterCardsPayloadWithYaeMiko();
+    const originalYaeCard = initialCardsPayload.cards.find((item) => item.meta.card_id === "yae-miko")!;
+    originalYaeCard.meta.avatar_path = null;
+    const onDirtyChange = vi.fn();
+    let currentCardsPayload = initialCardsPayload;
+
+    const { rerender } = render(
+      <CharacterCardPage
+        activeCard={activePayload}
+        cardsPayload={currentCardsPayload}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onDeleteCover={vi.fn(async () => undefined)}
+        onDirtyChange={onDirtyChange}
+        onSave={vi.fn()}
+        onUploadCover={vi.fn(async () => true)}
+      />
+    );
+
+    // 打开非激活卡八重神子（activeCard 仍为 card-1 火花）。
+    fireEvent.click(screen.getByRole("button", { name: /八重神子/ }));
+    expect(screen.queryByRole("img", { name: "八重神子形象照片" })).toBeNull();
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    // 模拟非激活卡上传封面：仅 cardsPayload.cards 中的 yae-miko 更新封面，activeCard 仍保持为 card-1。
+    const imageFile = new File(["image"], "yae.png", { type: "image/png" });
+    fireEvent.change(screen.getByLabelText("上传形象照片"), {
+      target: { files: [imageFile] }
+    });
+    expect(await screen.findByRole("dialog", { name: "裁剪形象照片" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "确认使用" }));
+
+    const uploadedYaeCard = {
+      ...originalYaeCard,
+      meta: {
+        ...originalYaeCard.meta,
+        avatar_path: "assets/yae-cover.jpg"
+      }
+    };
+    currentCardsPayload = {
+      ...currentCardsPayload,
+      cards: currentCardsPayload.cards.map((item) => (item.meta.card_id === "yae-miko" ? uploadedYaeCard : item))
+    };
+    rerender(
+      <CharacterCardPage
+        activeCard={activePayload}
+        cardsPayload={currentCardsPayload}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onDeleteCover={vi.fn(async () => undefined)}
+        onDirtyChange={onDirtyChange}
+        onSave={vi.fn()}
+        onUploadCover={vi.fn(async () => true)}
+      />
+    );
+
+    const detailCover = await screen.findByRole("img", { name: "八重神子形象照片" });
+    expect(detailCover.getAttribute("src")).toBe("/api/character-cards/yae-miko/asset/assets/yae-cover.jpg");
+    expect(onDirtyChange).not.toHaveBeenCalledWith(true);
+
+    // 返回图库也立即展示新封面，无旧草稿覆盖。
+    fireEvent.click(screen.getByRole("button", { name: "返回角色库" }));
+    const galleryCover = screen.getByRole("img", { name: "八重神子封面" });
+    expect(galleryCover.getAttribute("src")).toBe("/api/character-cards/yae-miko/asset/assets/yae-cover.jpg");
+
+    // 再次进入八重神子：即使同时存在未保存文本草稿，删除封面也只更新封面字段，改回原文本后脏状态恢复 false。
+    fireEvent.click(screen.getByRole("button", { name: /八重神子/ }));
+    const originalTitle = originalYaeCard.meta.title;
+    fireEvent.change(screen.getByLabelText("卡片标题 / 人物画像"), {
+      target: { value: "临时修改的画像" }
+    });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除形象照片" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+    const deletedCoverYaeCard = {
+      ...uploadedYaeCard,
+      meta: {
+        ...uploadedYaeCard.meta,
+        avatar_path: null
+      }
+    };
+    currentCardsPayload = {
+      ...currentCardsPayload,
+      cards: currentCardsPayload.cards.map((item) => (item.meta.card_id === "yae-miko" ? deletedCoverYaeCard : item))
+    };
+    rerender(
+      <CharacterCardPage
+        activeCard={activePayload}
+        cardsPayload={currentCardsPayload}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onDeleteCover={vi.fn(async () => undefined)}
+        onDirtyChange={onDirtyChange}
+        onSave={vi.fn()}
+        onUploadCover={vi.fn(async () => true)}
+      />
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole("img", { name: "八重神子形象照片" })).toBeNull();
+    });
+    expect((screen.getByLabelText("卡片标题 / 人物画像") as HTMLInputElement).value).toBe("临时修改的画像");
+
+    fireEvent.change(screen.getByLabelText("卡片标题 / 人物画像"), {
+      target: { value: originalTitle }
+    });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
   });
 });

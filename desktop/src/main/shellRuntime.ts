@@ -45,6 +45,8 @@ export type ShellRuntime = {
   controller: ReturnType<typeof createShellController>;
   companionSummonController: CompanionSummonController;
   stopPanelBlurCloseGuard: () => void;
+  stopPanelWindowMotion?: () => void;
+  stopDisplayChangeGuard?: () => void;
 };
 
 type CreateShellRuntimeInput = {
@@ -54,6 +56,7 @@ type CreateShellRuntimeInput = {
   isAppQuitting(): boolean;
   waitForFirstPaint?: boolean;
   onRuntimeClosed(input: { closingWindow: BrowserWindow }): void;
+  onShellStateChanged?(): void;
 };
 
 type ShellRuntimeTeardownOptions = {
@@ -107,19 +110,38 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
       bounds => chatWindowMotion.rememberBounds(bounds),
       bounds => screen.getDisplayMatching(bounds).workArea
     );
+    const resolveChatWorkArea = () => {
+      // 优先沿用 Chat 记忆位置所在显示器，否则跟随虚拟形象所在屏幕，不再硬拉回主屏。
+      const anchor = chatWindowMotion.rememberedExpandedBounds?.()
+        ?? (!avatarWindow.isDestroyed() ? avatarWindow.getBounds() : null);
+      if (anchor && typeof screen.getDisplayMatching === "function") {
+        return screen.getDisplayMatching(anchor).workArea;
+      }
+      return screen.getPrimaryDisplay().workArea;
+    };
     const chatLifecycle = createChatWindowLifecycleOwner({
       chatWindow,
       chatWindowMotion,
-      getWorkArea: () => screen.getPrimaryDisplay().workArea,
-      sendAvatarMode: mode => avatarWindow.webContents.send("avatar:chat-mode-changed", { mode }),
-      sendChatModeRequest: mode => chatWindow.webContents.send("chat:mode-requested", { mode }),
-      getAvatarSummonMode: () => controller.getAvatarSummonMode()
+      getWorkArea: resolveChatWorkArea,
+      sendAvatarMode: mode => {
+        if (!avatarWindow.isDestroyed() && !avatarWindow.webContents.isDestroyed()) {
+          avatarWindow.webContents.send("avatar:chat-mode-changed", { mode });
+        }
+      },
+      sendChatModeRequest: mode => {
+        if (!chatWindow.isDestroyed() && !chatWindow.webContents.isDestroyed()) {
+          chatWindow.webContents.send("chat:mode-requested", { mode });
+        }
+      },
+      getAvatarSummonMode: () => controller.getAvatarSummonMode(),
+      onModeChanged: () => input.onShellStateChanged?.()
     });
 
     attachRendererDiagnostics(avatarWindow, WINDOW_KINDS[0]);
     attachRendererDiagnostics(panelWindow, WINDOW_KINDS[1]);
     attachRendererDiagnostics(chatWindow, WINDOW_KINDS[2]);
 
+    let lastBroadcastPanelOpen: boolean | null = null;
     const controller = createShellController({
       avatarWindow: {
         show: () => input.avatarInteraction.scheduleFirstShow(avatarWindow),
@@ -135,7 +157,22 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
         },
         focus: () => panelWindow.focus()
       },
-      getDisplayBounds: avatarBounds => screen.getDisplayMatching(avatarBounds).bounds
+      onStateChange: shellState => {
+        const panelOpen = shellState.panelMode !== "closed";
+        if (panelOpen !== lastBroadcastPanelOpen) {
+          // 面板收起后清理一次性的复位撤销备份，避免许久后再打开面板仍显示过期的「撤销」条。
+          if (lastBroadcastPanelOpen === true && !panelOpen) {
+            input.avatarInteraction.clearResetBackup?.();
+          }
+          lastBroadcastPanelOpen = panelOpen;
+          if (!avatarWindow.isDestroyed() && !avatarWindow.webContents.isDestroyed()) {
+            avatarWindow.webContents.send("avatar:panel-mode-changed", { open: panelOpen });
+          }
+        }
+        input.onShellStateChanged?.();
+      },
+      // 使用 workArea 避让任务栏，避免人物面板打开到任务栏下方。
+      getDisplayBounds: avatarBounds => screen.getDisplayMatching(avatarBounds).workArea
     });
     const companionSummonController = createCompanionSummonController({
       avatarVisibilityController: controller,
@@ -170,6 +207,11 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
     });
 
     controller.start();
+    input.avatarInteraction.setLayoutStateListener?.(layoutState => {
+      if (!panelWindow.isDestroyed() && !panelWindow.webContents.isDestroyed()) {
+        panelWindow.webContents.send("panel:avatar-layout-state-changed", layoutState);
+      }
+    });
     input.avatarInteraction.applyPendingPresentationProfile(avatarWindow);
 
     const stopPanelBlurCloseGuard = createPanelDismissGuard({
@@ -178,6 +220,24 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
       delayMs: PANEL_BLUR_CLOSE_CONFIRM_DELAY_MS,
       closePanelFromExternalBlur: () => controller.closePanelFromExternalBlur()
     });
+
+    // 外接屏拔插或 DPI/任务栏变化时自动把窗口贴回当前可见工作区，并刷新虚拟形象可见区。
+    const handleDisplayLayoutChanged = () => {
+      if (input.isAppQuitting()) return;
+      input.avatarInteraction.reclampToCurrentDisplay?.(avatarWindow);
+      chatLifecycle.reclampIfVisible();
+      controller.refreshPanelPlacement();
+    };
+    const screenEvents = screen as unknown as {
+      on?(event: "display-metrics-changed" | "display-removed", listener: () => void): void;
+      removeListener?(event: "display-metrics-changed" | "display-removed", listener: () => void): void;
+    };
+    screenEvents.on?.("display-metrics-changed", handleDisplayLayoutChanged);
+    screenEvents.on?.("display-removed", handleDisplayLayoutChanged);
+    const stopDisplayChangeGuard = () => {
+      screenEvents.removeListener?.("display-metrics-changed", handleDisplayLayoutChanged);
+      screenEvents.removeListener?.("display-removed", handleDisplayLayoutChanged);
+    };
 
     /**
      * 聊天窗关闭按钮只收起聊天窗；应用整体退出时才放行真实关闭。
@@ -220,7 +280,9 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
       chatLifecycle,
       controller,
       companionSummonController,
-      stopPanelBlurCloseGuard
+      stopPanelBlurCloseGuard,
+      stopPanelWindowMotion: () => panelWindowMotion.stop(),
+      stopDisplayChangeGuard
     };
   } catch (error) {
     firstPaint?.dispose();
@@ -250,7 +312,9 @@ export function teardownShellRuntime(
     return;
   }
 
+  runtime.stopPanelWindowMotion?.();
   runtime.stopPanelBlurCloseGuard();
+  runtime.stopDisplayChangeGuard?.();
 
   if (runtime.avatarWindow !== options.closingWindow) {
     destroyWindow(runtime.avatarWindow);

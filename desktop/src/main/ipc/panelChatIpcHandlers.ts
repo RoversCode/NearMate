@@ -1,5 +1,6 @@
 import type { IpcMainInvokeEvent, Shell } from "electron";
 import { app, clipboard, nativeImage, screen } from "electron";
+import { lstatSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { resolveControlConsoleUrl } from "../../shared/controlHttpUrl";
 import type { RegisterShellIpcHandlersInput } from "./shellIpcTypes";
@@ -56,6 +57,21 @@ export function registerPanelChatIpcHandlers(
 
     runtime.controller.refreshPanelPlacement();
   });
+  ipcMain.on("panel:undo-reset-avatar-layout", PANEL_WINDOW, () => {
+    const runtime = input.getRuntime();
+
+    if (!runtime || !input.avatarInteraction.undoResetCurrentModelLayout?.(runtime.avatarWindow)) {
+      return;
+    }
+
+    runtime.controller.refreshPanelPlacement();
+  });
+  ipcMain.handle("panel:get-avatar-layout-state", PANEL_WINDOW, () => {
+    return input.avatarInteraction.getCurrentModelLayoutState?.() ?? {
+      hasCustomLayout: false,
+      canUndoReset: false
+    };
+  });
   ipcMain.on("chat:set-mode", CHAT_WINDOW, (_event, payload: unknown) => {
     const runtime = input.getRuntime();
     const mode = readChatWindowModePayload(payload);
@@ -75,7 +91,12 @@ export function registerPanelChatIpcHandlers(
       runtime.chatWindow.hide();
       return;
     }
-    runtime.chatWindow.setBounds(runtime.chatWindowMotion.resolveBounds(mode, screen.getPrimaryDisplay().workArea));
+    const anchor = runtime.chatWindowMotion.rememberedExpandedBounds?.()
+      ?? runtime.avatarWindow.getBounds?.();
+    const workArea = anchor && typeof screen.getDisplayMatching === "function"
+      ? screen.getDisplayMatching(anchor).workArea
+      : screen.getPrimaryDisplay().workArea;
+    runtime.chatWindow.setBounds(runtime.chatWindowMotion.resolveBounds(mode, workArea));
     if (runtime.controller.getAvatarSummonMode() !== "hidden") {
       runtime.chatWindow.show();
     }
@@ -158,9 +179,11 @@ export function registerPanelChatIpcHandlers(
     shell.showItemInFolder(outputPath);
     return { accepted: true };
   });
-  ipcMain.handle("materials:add-staged", AVATAR_AND_CHAT_WINDOWS, async (_event: IpcMainInvokeEvent, payload: unknown) => {
-    const items = readStagedMaterialItemsPayload(payload);
-    const result = await input.materialCommands.add(items);
+  ipcMain.handle("materials:add-staged", AVATAR_AND_CHAT_WINDOWS, async (event: IpcMainInvokeEvent, payload: unknown) => {
+    const items = normalizeDraggedMaterialKinds(readStagedMaterialItemsPayload(payload));
+    // 按调用窗口决定返回给 IPC 调用方的引导文案，避免 Chat 收到「打开聊天查看原因」覆盖自身的「请查看上方详情」。
+    const feedbackTarget = input.windowIdentities.resolve(event.sender) === "chat" ? "chat" : "avatar";
+    const result = await input.materialCommands.add(items, { feedbackTarget });
     return { accepted: true, ...result };
   });
   ipcMain.handle("materials:remove-staged", CHAT_WINDOW, async (_event: IpcMainInvokeEvent, payload: unknown) => {
@@ -188,6 +211,10 @@ export function registerPanelChatIpcHandlers(
     return { accepted: true };
   });
   ipcMain.handle("materials:get-failure-report", CHAT_WINDOW, () => input.materialFeedback.currentFailureReport());
+  ipcMain.handle("materials:clear-failure-report", CHAT_WINDOW, () => {
+    input.materialFeedback.clearFailureReport();
+    return { accepted: true };
+  });
   ipcMain.handle("materials:get-thumbnail", CHAT_WINDOW, async (_event: IpcMainInvokeEvent, payload: unknown) => {
     const path = readThumbnailPathPayload(payload);
     if (path === null) {
@@ -369,6 +396,35 @@ function readMaterialItemPayload(payload: unknown): MaterialItemPayload {
     materialItem.managed_asset_id = managedAssetId;
   }
   return materialItem;
+}
+
+/**
+ * 对来自拖放的本地路径自动通过 lstat 区分文件与文件夹，避免渲染层无法分辨目录导致拖入文件夹被拒。
+ *
+ * Args:
+ *   items: 已校验结构的本轮材料项。
+ * Returns:
+ *   拖放目录归为 dragged_folder、其余保持原样的材料数组。
+ */
+function normalizeDraggedMaterialKinds(items: MaterialItemPayload[]): MaterialItemPayload[] {
+  return items.map(item => {
+    if (item.source !== "drag_drop" || (item.kind !== "dragged_file" && item.kind !== "dragged_folder")) {
+      return item;
+    }
+    try {
+      const linkStats = lstatSync(item.path);
+      // Windows 目录 Junction / 目录软链在 lstat 下表现为 symbolicLink，二次跟随目标判断是否为目录。
+      const isDirectory = linkStats.isDirectory()
+        || (linkStats.isSymbolicLink() && statSync(item.path).isDirectory());
+      return {
+        ...item,
+        kind: isDirectory ? "dragged_folder" : "dragged_file"
+      };
+    } catch {
+      // 路径不存在、悬空软链或不可读时保留原始分类，由 Backend 统一做安全预检并返回可读原因。
+      return item;
+    }
+  });
 }
 
 function readMaterialKind(value: unknown): MaterialItemPayload["kind"] {

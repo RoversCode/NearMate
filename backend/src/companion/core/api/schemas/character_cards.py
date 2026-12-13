@@ -20,7 +20,7 @@ class WakeResponseItemRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("wake response text must not be blank")
+            raise ValueError("唤醒回复内容不能为空")
         return normalized_value
 
 
@@ -42,7 +42,7 @@ class WakeResponsePreviewRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("wake response preview text must not be blank")
+            raise ValueError("试听文本不能为空")
         return normalized_value
 
 
@@ -66,7 +66,7 @@ class WakeResponseSynthesizeRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("wake response text must not be blank")
+            raise ValueError("唤醒回复内容不能为空")
         return normalized_value
 
 
@@ -83,7 +83,7 @@ class StreamVoxExampleGenerationRequest(BaseModel):
 
         normalized_value = value.strip().lower()
         if not normalized_value:
-            raise ValueError("target_model must not be blank")
+            raise ValueError("目标语音模型不能为空")
         return normalized_value
 
 
@@ -101,5 +101,5 @@ class CharacterCardCloneRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("character card clone fields must not be blank")
+            raise ValueError("复制角色卡的编号、名称和头衔均不能为空")
         return normalized_value

@@ -19,7 +19,9 @@ export type AvatarWindowPresentationMode =
 type AvatarWindowPresentationPort = Pick<
   BrowserWindow,
   "setAlwaysOnTop" | "setIgnoreMouseEvents" | "show" | "hide"
->;
+> & {
+  showInactive?(): void;
+};
 
 /**
  * applyAvatarWindowPresentationMode 将桌宠展示模式投影到 Electron 原生窗口。
@@ -33,10 +35,14 @@ export function applyAvatarWindowPresentationMode(
 ): void {
   if (mode === "summoned") {
     /**
-     * 召回态表达用户显式要看到桌宠，因此保持置顶；
-     * 鼠标仍保持穿透，让小热区 hover 再单独接管交互。
+     * 召回态表达用户显式要看到虚拟形象，因此保持置顶；
+     * 使用 showInactive 避免抢占正在工作的应用焦点，鼠标仍保持穿透让热区按需接管。
      */
-    window.show();
+    if (typeof window.showInactive === "function") {
+      window.showInactive();
+    } else {
+      window.show();
+    }
     window.setAlwaysOnTop(true, "floating");
     window.setIgnoreMouseEvents(true, { forward: true });
     return;

@@ -32,11 +32,11 @@ def save_streamvox_role_reference_audio(
     # 业务角色名必须保留原文传给 StreamVox，但落盘目录名需要安全化，二者职责不能混用。
     normalized_role_name = role_name.strip()
     if not normalized_role_name:
-        raise ValueError("StreamVox role_name must not be blank")
+        raise ValueError("音色名称不能为空。")
 
     # 空文件没有创建音色的业务意义，提前拒绝比让 SDK 报解析错误更清晰。
     if not content:
-        raise ValueError("StreamVox reference audio file must not be empty")
+        raise ValueError("上传的参考音频文件为空，请选择有效的音频文件。")
 
     # 模型和角色目录名只用于本地文件系统，非法字符统一折叠为下划线，防止路径穿越或 Windows 保留字符。
     safe_model = _safe_path_part(model)

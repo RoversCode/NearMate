@@ -245,7 +245,7 @@ class RuntimeReconfigurationCoordinator:
 
         async with self._configuration_mutation_lock:
             if not validate_llm_settings_ready(self.settings.llm).is_ready:
-                raise StateConflict("llm config is not ready")
+                raise StateConflict("请先完成模型凭据配置并保存，再继续初始化。")
 
             try:
                 secrets = self.hub.bootstrap.normalize_secrets(
@@ -325,7 +325,7 @@ class RuntimeReconfigurationCoordinator:
             return status
 
     async def update_qweather_api_key(self, *, api_key: str, api_host: str) -> dict[str, object]:
-        """验证并保存和风天气密钥，然后刷新助手运行时。
+        """验证并保存和风天气密钥，以无损热更新生效，不重启助手进程也不中断活跃活动。
 
         Args:
             api_key: 用户提交的和风天气密钥。
@@ -336,6 +336,7 @@ class RuntimeReconfigurationCoordinator:
 
         Raises:
             InvalidRequest: 天气密钥或地址校验失败时抛出。
+            ServiceUnavailable: 外部天气服务或网络暂时故障时抛出。
             StateConflict: 联网校验期间天气配置已经被其他请求提交时抛出。
         """
 
@@ -363,37 +364,46 @@ class RuntimeReconfigurationCoordinator:
             previous_qweather_api_key = self.settings.qweather_api_key
             previous_qweather_api_host = self.settings.qweather_api_host
             persisted_secrets = self.hub.bootstrap.secret_store.snapshot_service_secrets()
-            replacement_transaction = None
-            self.settings.qweather_api_key = api_key.strip()
-            self.settings.qweather_api_host = normalize_qweather_api_host(api_host)
+            # 助手子进程中的天气工具会按需从 SQLite 热读取最新凭据，
+            # 因此保存天气密钥无需重建助手子进程，避免误杀活跃后台工作与认知活动。
             try:
-                replacement_transaction = await self._prepare_runtime_replacement(
-                    include_realtime_input=False,
-                )
                 status = self.hub.bootstrap.save_qweather_api_key(
                     api_key=api_key,
                     api_host=api_host,
                 )
-                if replacement_transaction is not None:
-                    await self._commit_configured_runtime(replacement_transaction)
-                    status = self.hub.bootstrap.status_payload()
                 self._advance_runtime_configuration_revision()
             except BaseException:
-                # 防止提交后的请求取消把 Settings 与 SQLite 恢复成旧值，造成运行时和配置分裂。
-                if (
-                    replacement_transaction is not None
-                    and replacement_transaction.state == "committed"
-                ):
-                    raise
-                if replacement_transaction is not None:
-                    await run_in_threadpool(replacement_transaction.rollback)
                 self.settings.qweather_api_key = previous_qweather_api_key
                 self.settings.qweather_api_host = previous_qweather_api_host
                 self.hub.bootstrap.secret_store.restore_service_secrets(
                     persisted_secrets,
                     keys=("qweather_api_key", "qweather_api_host"),
                 )
-                await self._fail_prepared_configuration_initialization()
+                raise
+            await self._publish_application_status()
+            return status
+
+    async def delete_qweather_api_key(self) -> dict[str, object]:
+        """清除已保存的和风天气密钥，以无损热更新生效，不重启助手进程。
+
+        Returns:
+            清除后的 Bootstrap 安全状态。
+        """
+
+        async with self._configuration_mutation_lock:
+            previous_qweather_api_key = self.settings.qweather_api_key
+            previous_qweather_api_host = self.settings.qweather_api_host
+            persisted_secrets = self.hub.bootstrap.secret_store.snapshot_service_secrets()
+            try:
+                status = self.hub.bootstrap.delete_qweather_api_key()
+                self._advance_runtime_configuration_revision()
+            except BaseException:
+                self.settings.qweather_api_key = previous_qweather_api_key
+                self.settings.qweather_api_host = previous_qweather_api_host
+                self.hub.bootstrap.secret_store.restore_service_secrets(
+                    persisted_secrets,
+                    keys=("qweather_api_key", "qweather_api_host"),
+                )
                 raise
             await self._publish_application_status()
             return status
@@ -436,6 +446,25 @@ class RuntimeReconfigurationCoordinator:
                 "retryable": False,
             }
         )
+
+    @staticmethod
+    def _map_llm_connectivity_error(
+        exception: ProviderConnectivityError,
+    ) -> InvalidRequest | ServiceUnavailable:
+        """把 LLM 厂商连通性检查结果映射为 400 或可重试的 503 错误。
+
+        Args:
+            exception: 已完成 ADR-0055 脱敏与中文说明翻译的连通性异常。
+
+        Returns:
+            全为暂时性网络/限流/服务端故障时返回 ``ServiceUnavailable``，
+            否则返回 ``InvalidRequest``。
+        """
+
+        payload = exception.to_error_payload()
+        if exception.retryable:
+            return ServiceUnavailable(payload)
+        return InvalidRequest(payload)
 
     def _capture_runtime_configuration_revision(self) -> int:
         """记录联网校验开始时的统一运行时配置代际。"""
@@ -507,7 +536,7 @@ class RuntimeReconfigurationCoordinator:
 
             validation = validate_llm_settings_ready(candidate_settings)
             if not validation.is_ready:
-                raise InvalidRequest(validation.to_payload())
+                raise InvalidRequest(validation.to_error_payload())
             previous_llm_settings = self.settings.llm.model_copy(deep=True)
             llm_snapshot = self._capture_runtime_configuration_revision()
 
@@ -515,7 +544,7 @@ class RuntimeReconfigurationCoordinator:
         try:
             await self.provider_connectivity_checker(candidate_settings)
         except ProviderConnectivityError as exception:
-            raise InvalidRequest(str(exception)) from exception
+            raise self._map_llm_connectivity_error(exception) from exception
 
         async with self._configuration_mutation_lock:
             self._require_runtime_configuration_revision(
@@ -693,11 +722,21 @@ class RuntimeReconfigurationCoordinator:
     async def configure_voice_execution(self, configuration: ExecutionConfiguration) -> dict:
         """保存用户确认的执行方式，并关闭依赖旧配置的正式运行时。
 
+        按需硬件探测放在全局配置锁之外执行，避免最长数十秒的显卡/驱动子进程探测把普通
+        设置读取、模型配置读取和运行态控制连接一并阻塞。
+
         Args:
             configuration: 已经通过设备探测的执行选择与模型目录。
         Returns:
             持久保存的执行配置。
         """
+
+        async with self._configuration_mutation_lock:
+            self._require_voice_setup_prerequisites()
+            ensure_probed = getattr(self.tts_setup, "ensure_capabilities_probed", None)
+
+        if callable(ensure_probed):
+            await run_in_threadpool(ensure_probed)
 
         async with self._configuration_mutation_lock:
             self._require_voice_setup_prerequisites()

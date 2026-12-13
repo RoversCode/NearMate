@@ -397,6 +397,23 @@ describe("backendEvents", () => {
     } = SETTINGS_CHANGED_PAYLOAD;
 
     expect(parseBackendEvent(settingsEvent)).toEqual(settingsEvent);
+    for (const llamaBackend of ["cuda", "vulkan", "cpu", null] as const) {
+      const backendVariant = {
+        ...settingsEvent,
+        payload: {
+          ...SETTINGS_CHANGED_PAYLOAD,
+          streamvox_llama_backend: llamaBackend
+        }
+      };
+      expect(parseBackendEvent(backendVariant)).toEqual(backendVariant);
+    }
+    expect(parseBackendEvent({
+      ...settingsEvent,
+      payload: {
+        ...SETTINGS_CHANGED_PAYLOAD,
+        streamvox_llama_backend: "metal"
+      }
+    })).toBeNull();
     expect(parseBackendEvent({
       ...settingsEvent,
       payload: missingFieldPayload

@@ -91,7 +91,7 @@ export function useLive2dStageModel({
      */
     if (!modelPath) {
       setRenderState("fallback");
-      setRenderHint("当前没有挂接真实 Live2D 资源，所以这里先展示一个可交互的占位舞台。");
+      setRenderHint("尚未加载虚拟形象，请稍候或在虚拟形象面板中选择。");
       /**
        * 没有真实模型时无法得出可信的可见模型边界。
        * 主应用收到 null 后会移除透明拖拽层，避免把占位内容误当成模型本体。
@@ -109,7 +109,7 @@ export function useLive2dStageModel({
       activeModelPathRef.current === modelPath
     ) {
       setRenderState("ready");
-      setRenderHint("已加载 Live2D 模型占位接口。后续替换真实资源时无需改动 UI 结构。");
+      setRenderHint("虚拟形象已就绪。");
       return;
     }
 
@@ -120,7 +120,7 @@ export function useLive2dStageModel({
     void (async () => {
       try {
         setRenderState("loading");
-        setRenderHint("正在尝试加载 Live2D 模型资源。");
+        setRenderHint("正在加载虚拟形象，请稍候。");
         reportRendererDiagnostic(diagnosticsBridge, "info", "live2d.model_load_started", {
           mode,
           modelPath,
@@ -174,10 +174,10 @@ export function useLive2dStageModel({
 
           if (activeModelRef.current) {
             setRenderState("ready");
-            setRenderHint("已加载 Live2D 模型占位接口。后续替换真实资源时无需改动 UI 结构。");
+            setRenderHint("虚拟形象已就绪。");
           } else {
             setRenderState("fallback");
-            setRenderHint("当前没有挂接真实 Live2D 资源，所以这里先展示一个可交互的占位舞台。");
+            setRenderHint("尚未加载虚拟形象，请稍候或在虚拟形象面板中选择。");
             onPetBoundsChangeRef.current?.(null);
           }
 
@@ -219,7 +219,7 @@ export function useLive2dStageModel({
         });
 
         setRenderState("ready");
-        setRenderHint("已加载 Live2D 模型占位接口。后续替换真实资源时无需改动 UI 结构。");
+        setRenderHint("虚拟形象已就绪。");
       } catch (error) {
         /**
          * onModelReady 可能在父层持久化阶段直接抛错或 reject。
@@ -240,10 +240,10 @@ export function useLive2dStageModel({
         if (!activeModelRef.current) {
           onPetBoundsChangeRef.current?.(null);
           setRenderState("failed");
-          setRenderHint("找到了模型路径，但当前没有成功完成 Live2D 载入。桌面壳仍保留占位舞台供联调。");
+          setRenderHint("虚拟形象未能正常载入，请尝试在形象面板切换或重新打开 NearMate。");
         } else {
           setRenderState("ready");
-          setRenderHint("已加载 Live2D 模型占位接口。后续替换真实资源时无需改动 UI 结构。");
+          setRenderHint("虚拟形象已就绪。");
         }
 
         onModelLoadFailedRef.current?.(modelPath, error);

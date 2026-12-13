@@ -282,6 +282,69 @@ describe("bootstrap 启动失败收口", () => {
     expect(harness.showMessageBox).toHaveBeenCalledOnce();
     expect(harness.appMock.exit).toHaveBeenCalledWith(1);
   });
+
+  it("早于日志文件创建阶段启动失败时，点击查看诊断日志会回退打开日志目录而不静默跳过", async () => {
+    const harness = await setupBootstrapHarness({
+      isPackaged: true,
+      awaitBootstrap: false,
+      isPathMissing: path => path.endsWith("icon.png") || path.endsWith(".log")
+    });
+
+    await expect(harness.bootstrapPromise).rejects.toThrow("NearMate 安装资源损坏或缺失");
+    expect(harness.showItemInFolder).not.toHaveBeenCalled();
+    expect(harness.openPath).toHaveBeenCalledOnce();
+  });
+
+  it("存在活跃后台工作时连续点击托盘退出不会叠加确认弹窗，且取消后可再次响应退出请求", async () => {
+    let reportShellStatus!: (status: {
+      bootstrapReady: boolean;
+      activeActivityCount: number;
+      ringingReminderCount: number;
+    }) => void;
+    let trayInput!: { requestQuit?(): void };
+    vi.doMock("./services/runtimeContextEventWatcher", () => ({
+      createRuntimeContextEventWatcher: vi.fn((options: { onShellStatusChanged: typeof reportShellStatus }) => {
+        reportShellStatus = options.onShellStatusChanged;
+        return {
+          start: vi.fn(async () => undefined),
+          stop: vi.fn()
+        };
+      })
+    }));
+
+    const harness = await setupBootstrapHarness({
+      attachTray: input => {
+        trayInput = input as typeof trayInput;
+        return { destroy: vi.fn() };
+      }
+    });
+    reportShellStatus({
+      bootstrapReady: true,
+      activeActivityCount: 1,
+      ringingReminderCount: 0
+    });
+
+    let resolveDialog!: (result: { response: number }) => void;
+    harness.showMessageBox.mockImplementationOnce(
+      () => new Promise(resolve => {
+        resolveDialog = resolve;
+      })
+    );
+
+    trayInput.requestQuit?.();
+    trayInput.requestQuit?.();
+    expect(harness.showMessageBox).toHaveBeenCalledOnce();
+
+    resolveDialog({ response: 0 });
+    await flushMicrotasks();
+    expect(harness.appMock.quit).not.toHaveBeenCalled();
+
+    harness.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    trayInput.requestQuit?.();
+    await flushMicrotasks();
+    expect(harness.showMessageBox).toHaveBeenCalledTimes(2);
+    expect(harness.appMock.quit).toHaveBeenCalledOnce();
+  });
 });
 
 describe("bootstrap before-quit 清理", () => {

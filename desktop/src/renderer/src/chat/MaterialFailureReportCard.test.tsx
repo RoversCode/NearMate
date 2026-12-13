@@ -2,7 +2,7 @@
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MaterialFailureReportCard } from "./MaterialFailureReportCard";
 
 describe("MaterialFailureReportCard", () => {
@@ -55,5 +55,27 @@ describe("MaterialFailureReportCard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(container.textContent).toContain("a.png");
     expect(container.textContent).toContain("b.pdf");
+  });
+
+  it("传入 onDismiss 时支持手动关闭失败报告", () => {
+    const onDismiss = vi.fn();
+    act(() => root.render(
+      <MaterialFailureReportCard
+        report={{
+          phase: "admission",
+          items: [{
+            displayName: "报告.pdf",
+            category: "unreadable",
+            reason: "invalid_or_encrypted_pdf",
+            message: "文件已损坏或加密"
+          }]
+        }}
+        onDismiss={onDismiss}
+      />
+    ));
+
+    const closeButton = container.querySelector('button[aria-label="关闭材料失败提示"]') as HTMLButtonElement;
+    act(() => closeButton.click());
+    expect(onDismiss).toHaveBeenCalledOnce();
   });
 });

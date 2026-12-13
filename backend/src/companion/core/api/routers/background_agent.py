@@ -55,7 +55,7 @@ async def submit_permission_decision(
 
     normalized_request_id = request_id.strip()
     if not normalized_request_id:
-        raise HTTPException(status_code=422, detail="invalid interaction request id")
+        raise HTTPException(status_code=422, detail="请求编号无效，请刷新页面后重试。")
     try:
         submitted = (
             container.background_agent_interaction_service.submit_permission_decision(
@@ -66,7 +66,7 @@ async def submit_permission_decision(
     except InteractionRequestNotFoundError as exception:
         raise HTTPException(
             status_code=404,
-            detail="interaction request not found",
+            detail="找不到这条待处理请求，它可能已经完成或过期。",
         ) from exception
     except InteractionRequestConflictError as exception:
         raise HTTPException(status_code=409, detail=str(exception)) from exception
@@ -75,7 +75,7 @@ async def submit_permission_decision(
     except RuntimeError as exception:
         raise HTTPException(
             status_code=503,
-            detail="assistant runtime unavailable",
+            detail="NearMate 本地服务尚未准备好，请稍后再试。",
         ) from exception
 
     # 只有权限决定已经越过 Runtime 提交边界，才允许停止对应旧播报。此时卡片决定

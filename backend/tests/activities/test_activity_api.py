@@ -207,6 +207,9 @@ def test_activity_api_maps_not_found_conflict_and_unavailable() -> None:
             f"/api/activities/{activity_id}/cancel"
         )
         assert response.status_code == expected_status
+        detail = response.json()["detail"]
+        assert detail
+        assert not detail.isascii()
 
 
 def test_activity_api_uses_strict_shared_uuid_contract() -> None:
@@ -222,5 +225,9 @@ def test_activity_api_uses_strict_shared_uuid_contract() -> None:
         "01890f3e-7cc2-7d00-0abc-1234567890ab",
         "00000000-0000-0000-0000-000000000000",
     ):
-        assert client.get(f"/api/console/activities/{invalid_id}").status_code == 422
-        assert client.post(f"/api/activities/{invalid_id}/cancel").status_code == 422
+        detail_response = client.get(f"/api/console/activities/{invalid_id}")
+        cancel_response = client.post(f"/api/activities/{invalid_id}/cancel")
+        assert detail_response.status_code == 422
+        assert cancel_response.status_code == 422
+        assert detail_response.json()["detail"] == "任务编号无效，请从任务中心重新打开。"
+        assert cancel_response.json()["detail"] == "任务编号无效，请从任务中心重新打开。"

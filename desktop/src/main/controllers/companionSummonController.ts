@@ -3,6 +3,8 @@ import type { ChatWindowLifecycleOwner } from "../windows/chatWindowLifecycle";
 
 type AvatarVisibilityController = {
   toggleAvatarSummonedVisibility(): AvatarSummonMode;
+  summonAvatar?(): AvatarSummonMode;
+  unpinAvatar?(): AvatarSummonMode;
 };
 
 type ChatWindowEntryPort = {
@@ -20,49 +22,55 @@ type CreateCompanionSummonControllerInput = {
 
 export type CompanionSummonController = {
   toggleCompanionEntryVisibility(): AvatarSummonMode;
+  summonCompanionEntry?(): AvatarSummonMode;
+  unpinCompanionEntry?(): AvatarSummonMode;
 };
 
 /**
- * createCompanionSummonController 编排桌宠入口召回动作。
+ * createCompanionSummonController 编排虚拟形象入口召回动作。
  *
  * Args:
- *   input: 桌宠显隐控制器、聊天窗端口、聊天窗定位器与主屏工作区读取函数。
+ *   input: 虚拟形象显隐控制器、聊天窗端口与聊天生命周期拥有者。
  *
  * Returns:
- *   可供快捷键和托盘复用的伴侣入口控制器。
+ *   可供快捷键、托盘和第二实例复用的入口控制器。
  */
 export function createCompanionSummonController(
   input: CreateCompanionSummonControllerInput
 ): CompanionSummonController {
+  function hideChatIfNeeded(): void {
+    if (input.chatLifecycle) {
+      input.chatLifecycle.hideChat();
+      return;
+    }
+    input.chatWindow.webContents.send("chat:mode-requested", { mode: "collapsed" });
+    input.chatWindow.hide();
+  }
+
   return {
     toggleCompanionEntryVisibility(): AvatarSummonMode {
       const summonMode = input.avatarVisibilityController.toggleAvatarSummonedVisibility();
 
-      if (summonMode !== "summoned_topmost") {
-        /**
-         * 入口组收起时，聊天 renderer 也要回到隐藏态。
-         * 下次打开时不会残留上一次展开输入框的视觉状态。
-         */
-        if (input.chatLifecycle) {
-          input.chatLifecycle.hideChat();
-        } else {
-          input.chatWindow.webContents.send("chat:mode-requested", { mode: "collapsed" });
-          input.chatWindow.hide();
-        }
+      if (summonMode === "hidden") {
+        // 入口组收起时同步隐藏聊天窗，但保留 renderer 与草稿。
+        hideChatIfNeeded();
         return summonMode;
       }
 
-      /**
-       * 用户显式召回桌宠时，保持 Chat 隐藏，不抢焦点。
-       */
-      if (input.chatLifecycle) {
-        input.chatLifecycle.hideChat();
-      } else {
-        input.chatWindow.webContents.send("chat:mode-requested", { mode: "collapsed" });
-        // collapsed 是完全隐藏态，避免恢复已经移除的独立聊天浮球。
-        input.chatWindow.hide();
-      }
+      // 显式置顶召回虚拟形象时，保留用户已经打开的聊天窗，不强行收起也不抢占焦点。
       return summonMode;
+    },
+    summonCompanionEntry(): AvatarSummonMode {
+      if (input.avatarVisibilityController.summonAvatar) {
+        return input.avatarVisibilityController.summonAvatar();
+      }
+      return input.avatarVisibilityController.toggleAvatarSummonedVisibility();
+    },
+    unpinCompanionEntry(): AvatarSummonMode {
+      if (input.avatarVisibilityController.unpinAvatar) {
+        return input.avatarVisibilityController.unpinAvatar();
+      }
+      return "passive_visible";
     }
   };
 }

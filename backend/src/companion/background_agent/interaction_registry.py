@@ -346,22 +346,22 @@ class BackgroundAgentInteractionRegistry:
             if existing is None:
                 raise InteractionRequestNotFoundError(normalized_request_id)
             if existing.runtime_epoch != current_runtime_epoch:
-                raise InteractionRequestConflictError("interaction runtime epoch expired")
+                raise InteractionRequestConflictError("这条请求所属的运行周期已结束，请重新发起任务。")
             if existing.kind != kind:
-                raise InteractionRequestConflictError("interaction kind mismatch")
+                raise InteractionRequestConflictError("请求类型不匹配，请刷新后重试。")
             if existing.state != "pending":
-                raise InteractionRequestConflictError("interaction answer already submitted")
+                raise InteractionRequestConflictError("这条请求已经处理过，无需重复提交。")
             if existing.kind == "permission" and outcome not in {
                 "allow",
                 "deny",
                 "cancel",
             }:
                 raise InteractionAnswerValidationError(
-                    "permission outcome must be allow, deny or cancel"
+                    "权限操作仅支持允许、拒绝或取消。"
                 )
             if existing.kind == "question" and outcome not in {"answer", "cancel"}:
                 raise InteractionAnswerValidationError(
-                    "question outcome must be answer or cancel"
+                    "问题回复仅支持提交答案或取消。"
                 )
             normalized_answers: dict[str, str] = {}
             if existing.kind == "question" and outcome == "answer":
@@ -371,7 +371,7 @@ class BackgroundAgentInteractionRegistry:
                 )
                 if normalized_answer_result is None:
                     raise InteractionAnswerValidationError(
-                        "question answers must exactly match pending questions"
+                        "请完整回答所有待确认问题后再提交。"
                     )
                 normalized_answers = normalized_answer_result
             claimed = replace(existing, state="answering")

@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
   BackgroundAgentConfig,
@@ -8,6 +8,7 @@ import type {
 } from "../../api/contracts/backgroundAgent";
 import type { ConsoleSettings } from "../../api/contracts/settings";
 import {
+  clearBackgroundAgentCredential,
   fetchBackgroundAgentConfig,
   updateBackgroundAgentConfig
 } from "../../api/services/backgroundAgent";
@@ -18,7 +19,10 @@ import { SettingRow } from "@/components/layout/SettingRow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -29,11 +33,18 @@ const KNOWN_ENVIRONMENT_FIELDS = [
   "ANTHROPIC_DEFAULT_HAIKU_MODEL"
 ] as const;
 
-const MODEL_ALIAS_FIELDS = KNOWN_ENVIRONMENT_FIELDS.slice(1);
+const MODEL_ALIAS_FIELDS = [
+  { key: "ANTHROPIC_DEFAULT_OPUS_MODEL", title: "Opus 别名覆盖", description: "对应 ANTHROPIC_DEFAULT_OPUS_MODEL" },
+  { key: "ANTHROPIC_DEFAULT_SONNET_MODEL", title: "Sonnet 别名覆盖", description: "对应 ANTHROPIC_DEFAULT_SONNET_MODEL" },
+  { key: "ANTHROPIC_DEFAULT_HAIKU_MODEL", title: "Haiku 别名覆盖", description: "对应 ANTHROPIC_DEFAULT_HAIKU_MODEL" }
+] as const;
+
 const RESERVED_ADVANCED_ENVIRONMENT_KEYS = new Set([
   "ANTHROPIC_MODEL",
   "CLAUDE_CODE_EFFORT_LEVEL",
-  "CLAUDE_CODE_SUBAGENT_MODEL"
+  "CLAUDE_CODE_SUBAGENT_MODEL",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN"
 ]);
 
 type KnownEnvironmentField = (typeof KNOWN_ENVIRONMENT_FIELDS)[number];
@@ -43,17 +54,20 @@ type EnvironmentDraft = Record<KnownEnvironmentField, string>;
  * 渲染当前角色后台工作使用的 Claude Code 配置面板。
  *
  * Args:
- *   baseUrl: Backend 同源地址。
+ *   baseUrl: NearMate 本地服务同源地址。
+ *   onDirtyChange: 向外汇报后台工作表单是否存在未保存修改。
  *   onSettingsChange: 保存或读取配置后同步完整的普通设置快照。
  *
  * Returns:
- *   官方环境变量、独立凭据、任务护栏和可信权限模式表单。
+ *   人话标签化、带凭据显隐/清除与高级参数校验提示的后台工作表单。
  */
 export function BackgroundAgentSettingsPanel({
   baseUrl,
+  onDirtyChange,
   onSettingsChange
 }: {
   baseUrl: string;
+  onDirtyChange?: (dirty: boolean) => void;
   /** 后台配置保存后，把提交点的完整设置快照同步回普通设置页。 */
   onSettingsChange?: (settings: ConsoleSettings) => void;
 }): JSX.Element {
@@ -66,6 +80,10 @@ export function BackgroundAgentSettingsPanel({
   const [effortLevel, setEffortLevel] = useState<BackgroundAgentEffortLevel | "">("");
   const [maxTurns, setMaxTurns] = useState<number | "">(30);
   const [permissionMode, setPermissionMode] = useState<BackgroundAgentPermissionMode>("acceptEdits");
+  const [hasLocalEdit, setHasLocalEdit] = useState(false);
+  const [isAdvancedOpen, setIsAdvancedOpen] = useState(false);
+  const [isConfirmClearCredentialOpen, setIsConfirmClearCredentialOpen] = useState(false);
+  const [clearCredentialErrorMessage, setClearCredentialErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -74,8 +92,7 @@ export function BackgroundAgentSettingsPanel({
   const onSettingsChangeRef = useRef(onSettingsChange);
 
   useEffect(() => {
-    // SettingsPage 每次渲染都会创建新的回调；单独保存最新引用，避免把它放进
-    // 配置读取 effect 的依赖后因为普通设置更新而重复请求后台配置。
+    // SettingsPage 每次渲染都会创建新的回调；单独保存最新引用，避免普通设置更新时重复拉取后台配置。
     onSettingsChangeRef.current = onSettingsChange;
   }, [onSettingsChange]);
 
@@ -89,8 +106,6 @@ export function BackgroundAgentSettingsPanel({
           return;
         }
         applyConfigToDraft(loadedConfig);
-        // 后台配置读取与普通设置读取可能乱序；响应里的完整快照是同一门禁下
-        // 冻结的权威版本，必须先写回共享状态，避免随后保存普通设置携带旧 revision。
         if (loadedConfig.settings !== undefined) {
           onSettingsChangeRef.current?.(loadedConfig.settings);
         }
@@ -105,15 +120,7 @@ export function BackgroundAgentSettingsPanel({
     };
   }, [baseUrl, loadAttempt]);
 
-  /**
-   * 把 Backend 的独立后台配置同步到表单草稿。
-   *
-   * Args:
-   *   nextConfig: 不含凭据明文的后台配置快照。
-   *
-   * Returns:
-   *   无返回值；更新表单并清空已经提交的凭据输入。
-   */
+  /** 把 Backend 的独立后台配置同步到表单草稿。 */
   function applyConfigToDraft(nextConfig: BackgroundAgentConfig): void {
     setConfig(nextConfig);
     setEnvironment(
@@ -121,31 +128,74 @@ export function BackgroundAgentSettingsPanel({
         KNOWN_ENVIRONMENT_FIELDS.map((key) => [key, nextConfig.environment[key] ?? ""])
       ) as EnvironmentDraft
     );
-    setAdvancedEnvironment(
-      Object.entries(nextConfig.environment)
-        .filter(([key]) => !KNOWN_ENVIRONMENT_FIELDS.includes(key as KnownEnvironmentField))
-        .map(([key, value]) => `${key}=${value}`)
-        .join("\n")
-    );
+    setAdvancedEnvironment(formatAdvancedEnvironment(nextConfig.environment));
     setCredentialType(nextConfig.credential_type);
     setCredentialValue("");
-    // 空模型表示尚未配置。后台接入方可能和聊天服务不同，不能用 LLM 职责
-    // 或可选别名补出主模型，必须保留用户明确保存的值。
+    // 空模型表示尚未配置；必须保留用户明确保存的值，不自动沿用聊天模型。
     setModel(nextConfig.model.trim());
     setEffortLevel(nextConfig.effort_level ?? "");
     setMaxTurns(nextConfig.max_turns);
     setPermissionMode(nextConfig.permission_mode);
+    setHasLocalEdit(false);
   }
 
-  /**
-   * 保存用户明确填写的后台配置，让新任务使用它。
-   *
-   * Args:
-   *   event: 后台配置表单的提交事件。
-   *
-   * Returns:
-   *   保存与设置快照同步结束后完成的 Promise。
-   */
+  const advancedEnvValidation = useMemo(
+    () => validateAdvancedEnvironment(advancedEnvironment),
+    [advancedEnvironment]
+  );
+  const hasValidModel = model.trim().length > 0;
+  const hasValidMaxTurns = isValidMaxTurns(maxTurns);
+  const hasAdvancedIssue = !hasValidMaxTurns || advancedEnvValidation.errors.length > 0;
+
+  useEffect(() => {
+    // 若折叠的高级运行参数里存在校验错误，自动展开避免底部保存按钮无故灰掉找不到原因。
+    if (hasAdvancedIssue) {
+      setIsAdvancedOpen(true);
+    }
+  }, [hasAdvancedIssue]);
+
+  const isDirty = useMemo(() => {
+    if (!hasLocalEdit || config === null) return false;
+    const savedEnv = Object.fromEntries(
+      KNOWN_ENVIRONMENT_FIELDS.map((key) => [key, config.environment[key] ?? ""])
+    ) as EnvironmentDraft;
+    const envChanged = KNOWN_ENVIRONMENT_FIELDS.some((key) => environment[key] !== savedEnv[key]);
+    return (
+      envChanged ||
+      advancedEnvironment !== formatAdvancedEnvironment(config.environment) ||
+      credentialType !== config.credential_type ||
+      credentialValue.trim().length > 0 ||
+      model.trim() !== config.model.trim() ||
+      effortLevel !== (config.effort_level ?? "") ||
+      maxTurns !== config.max_turns ||
+      permissionMode !== config.permission_mode
+    );
+  }, [hasLocalEdit, config, environment, advancedEnvironment, credentialType, credentialValue, model, effortLevel, maxTurns, permissionMode]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  async function syncCommittedSettings(committedSettings: ConsoleSettings | undefined): Promise<void> {
+    let resolvedSettings = committedSettings;
+    if (resolvedSettings === undefined) {
+      try {
+        resolvedSettings = await fetchSettings(baseUrl);
+      } catch (refreshError) {
+        setRefreshWarningMessage(formatSavedRefreshWarning(refreshError, "设置快照暂时不可用"));
+      }
+    }
+    if (resolvedSettings !== undefined) {
+      onSettingsChange?.(resolvedSettings);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     if (isSaving) {
@@ -157,9 +207,16 @@ export function BackgroundAgentSettingsPanel({
       return;
     }
     if (!isValidMaxTurns(maxTurns)) {
+      setIsAdvancedOpen(true);
       setErrorMessage("最大执行轮数必须是 0 到 200 之间的整数。");
       return;
     }
+    if (advancedEnvValidation.errors.length > 0) {
+      setIsAdvancedOpen(true);
+      setErrorMessage(advancedEnvValidation.errors[0]);
+      return;
+    }
+
     setIsSaving(true);
     setErrorMessage(null);
     setSavedMessage(null);
@@ -168,7 +225,7 @@ export function BackgroundAgentSettingsPanel({
       const saved = await updateBackgroundAgentConfig(baseUrl, {
         settings: {
           environment: {
-            ...parseAdvancedEnvironment(advancedEnvironment),
+            ...advancedEnvValidation.entries,
             ...Object.fromEntries(
               Object.entries(environment).filter(([, value]) => value.trim().length > 0)
             )
@@ -183,21 +240,7 @@ export function BackgroundAgentSettingsPanel({
         clear_credential: false
       });
       applyConfigToDraft(saved);
-      // 新 Backend 直接返回提交点快照；旧 Backend 没有该字段时再回读一次
-      // 权威设置，避免只改 revision 而把并发更新的普通字段带回去。
-      let committedSettings = saved.settings;
-      if (committedSettings === undefined) {
-        try {
-          committedSettings = await fetchSettings(baseUrl);
-        } catch (refreshError) {
-          // 配置本身已经保存成功；把快照回读失败单独提示，避免用户误以为
-          // 普通设置版本也已同步完成，下一次提交时才突然遇到 409。
-          setRefreshWarningMessage(formatSavedRefreshWarning(refreshError, "设置快照暂时不可用"));
-        }
-      }
-      if (committedSettings !== undefined) {
-        onSettingsChange?.(committedSettings);
-      }
+      await syncCommittedSettings(saved.settings);
       setSavedMessage("已保存；之后创建的新任务会使用这套配置，运行中的任务不受影响。");
     } catch (error: unknown) {
       setErrorMessage(error instanceof Error ? error.message : "保存后台工作配置失败");
@@ -206,20 +249,70 @@ export function BackgroundAgentSettingsPanel({
     }
   }
 
+  async function handleConfirmClearCredential(): Promise<void> {
+    if (isSaving) {
+      return;
+    }
+    setIsSaving(true);
+    setClearCredentialErrorMessage(null);
+    setErrorMessage(null);
+    setSavedMessage(null);
+    setRefreshWarningMessage(null);
+    try {
+      // 使用专用凭据删除接口，只清除密钥，绝不偷存表单中尚未保存的模型/环境草稿，也不会因模型为空触发 422。
+      const cleared = await clearBackgroundAgentCredential(baseUrl);
+      setConfig(cleared);
+      setCredentialType(cleared.credential_type);
+      setCredentialValue("");
+      await syncCommittedSettings(cleared.settings);
+      setIsConfirmClearCredentialOpen(false);
+      setSavedMessage("已清除后台工作凭据。");
+    } catch (error: unknown) {
+      setClearCredentialErrorMessage(
+        error instanceof Error ? error.message : "清除后台工作凭据失败"
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  function handleDiscardDraft(): void {
+    if (config === null) {
+      return;
+    }
+    applyConfigToDraft(config);
+    setErrorMessage(null);
+    setSavedMessage(null);
+    setRefreshWarningMessage(null);
+  }
+
   if (config === null) {
     return (
       <Card>
         <CardHeader><CardTitle>后台工作</CardTitle></CardHeader>
         <CardContent>
-          {errorMessage ? <div className="space-y-3"><p role="alert" className="text-sm text-destructive">{errorMessage}</p><Button onClick={() => setLoadAttempt(value => value + 1)} variant="outline">重新加载后台工作配置</Button></div>
-            : <EmptyState>正在读取后台工作配置。</EmptyState>}
+          {errorMessage ? (
+            <InlineBanner
+              message={errorMessage}
+              onRetry={() => setLoadAttempt((value) => value + 1)}
+              retryLabel="重新加载后台工作配置"
+              tone="error"
+            />
+          ) : (
+            <EmptyState>正在读取后台工作配置。</EmptyState>
+          )}
         </CardContent>
       </Card>
     );
   }
 
-  const hasValidModel = model.trim().length > 0;
-  const hasValidMaxTurns = isValidMaxTurns(maxTurns);
+  const submitDisabledReason = !hasValidModel
+    ? "请先填写后台工作主模型名称。"
+    : !hasValidMaxTurns
+      ? "请将「高级运行参数」中的最大执行轮数修正为 0 到 200 的整数。"
+      : advancedEnvValidation.errors.length > 0
+        ? advancedEnvValidation.errors[0]
+        : null;
 
   return (
     <Card>
@@ -228,99 +321,268 @@ export function BackgroundAgentSettingsPanel({
           <CardTitle>后台工作</CardTitle>
           <CardDescription>单独配置 Claude Code 接入方、凭据、模型和访问权限；与下方 LLM 职责配置互不继承。</CardDescription>
         </div>
-        <Badge variant={config?.credential_configured ? "success" : "secondary"}>
-          {config?.credential_configured ? "凭据已配置" : "尚未配置"}
-        </Badge>
+        <div className="flex items-center gap-2">
+          <Badge variant={config.credential_configured ? "success" : "secondary"}>
+            {config.credential_configured ? "凭据已配置" : "尚未配置"}
+          </Badge>
+          {config.credential_configured ? (
+            <Button
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={isSaving}
+              onClick={() => {
+                setClearCredentialErrorMessage(null);
+                setIsConfirmClearCredentialOpen(true);
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              清除凭据
+            </Button>
+          ) : null}
+        </div>
       </CardHeader>
       <CardContent>
-        <form className="divide-y" onChange={() => { setSavedMessage(null); setRefreshWarningMessage(null); }} onSubmit={(event) => void handleSubmit(event)}>
-          <EnvironmentField disabled={isSaving} label="ANTHROPIC_BASE_URL" value={environment.ANTHROPIC_BASE_URL} onChange={(value) => setEnvironment({ ...environment, ANTHROPIC_BASE_URL: value })} />
-          <SettingRow description="按接入方文档选择 API Key 或 Auth Token；留空会保留同类型旧凭据。" layout="field" title="Claude Code 凭据">
+        <form
+          autoComplete="off"
+          className="divide-y"
+          onChange={() => {
+            setHasLocalEdit(true);
+            setSavedMessage(null);
+            setRefreshWarningMessage(null);
+          }}
+          onSubmit={(event) => void handleSubmit(event)}
+        >
+          <SettingRow
+            description="选填；使用第三方兼容接入方时填写（对应 ANTHROPIC_BASE_URL）。"
+            layout="field"
+            title="接口地址"
+          >
+            <Input
+              aria-label="ANTHROPIC_BASE_URL"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
+              data-lpignore="true"
+              disabled={isSaving}
+              onChange={(event) => setEnvironment({ ...environment, ANTHROPIC_BASE_URL: event.target.value })}
+              placeholder="https://api.anthropic.com"
+              value={environment.ANTHROPIC_BASE_URL}
+            />
+          </SettingRow>
+
+          <SettingRow description="按接入方文档选择密钥类型；留空会保留同类型已保存凭据。" layout="field" title="认证凭据">
             <div className="space-y-2">
-              <Select aria-label="Claude Code 凭据类型" disabled={isSaving} onChange={(event) => setCredentialType(event.target.value as BackgroundAgentCredentialType)} value={credentialType}>
-                <option value="api_key">ANTHROPIC_API_KEY</option>
-                <option value="auth_token">ANTHROPIC_AUTH_TOKEN</option>
+              <Select
+                aria-label="Claude Code 凭据类型"
+                disabled={isSaving}
+                onChange={(event) => setCredentialType(event.target.value as BackgroundAgentCredentialType)}
+                value={credentialType}
+              >
+                <option value="api_key">API 密钥（ANTHROPIC_API_KEY）</option>
+                <option value="auth_token">认证令牌（ANTHROPIC_AUTH_TOKEN）</option>
               </Select>
-              <Input aria-label="Claude Code 凭据" autoComplete="off" disabled={isSaving} onChange={(event) => setCredentialValue(event.target.value)} placeholder={config?.credential_configured ? "已配置；留空保持不变" : "请输入凭据"} type="password" value={credentialValue} />
+              <PasswordInput
+                aria-label="Claude Code 凭据"
+                disabled={isSaving}
+                hideLabel="隐藏 Claude Code 凭据"
+                onChange={(event) => setCredentialValue(event.target.value)}
+                placeholder={config.credential_configured ? "已配置；留空保持不变" : "请输入凭据"}
+                showLabel="显示 Claude Code 凭据"
+                value={credentialValue}
+              />
             </div>
           </SettingRow>
-          <SettingRow description="填写此 Claude Code 接入方支持的模型名称，以接入方文档为准；不会沿用 Foreground 等 LLM 职责的模型。" layout="field" title="后台工作主模型">
+
+          <SettingRow description="必填；填写此接入方支持的模型名称，不会沿用日常对话模型。" layout="field" title="后台工作主模型">
             <Input
               aria-label="后台工作主模型"
+              autoComplete="off"
+              data-1p-ignore="true"
+              data-bwignore="true"
+              data-form-type="other"
+              data-lpignore="true"
               disabled={isSaving}
               onChange={(event) => setModel(event.target.value)}
               placeholder="请输入接入方的模型名称"
               value={model}
             />
           </SettingRow>
-          <SettingRow description="留空时使用模型默认强度；较高强度通常会消耗更多输出 token。" layout="field" title="推理强度">
-            <Select aria-label="后台工作推理强度" disabled={isSaving} onChange={(event) => setEffortLevel(event.target.value as BackgroundAgentEffortLevel | "")} value={effortLevel}>
-              <option value="">模型默认（high）</option>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
-              <option value="xhigh">xhigh</option>
-              <option value="max">max</option>
+
+          <SettingRow description="留空时使用模型默认强度；较高强度通常会消耗更多输出 Token。" layout="field" title="推理强度">
+            <Select
+              aria-label="后台工作推理强度"
+              disabled={isSaving}
+              onChange={(event) => setEffortLevel(event.target.value as BackgroundAgentEffortLevel | "")}
+              value={effortLevel}
+            >
+              <option value="">模型默认（高 / high）</option>
+              <option value="low">低（low）</option>
+              <option value="medium">中（medium）</option>
+              <option value="high">高（high）</option>
+              <option value="xhigh">极高（xhigh）</option>
+              <option value="max">最大（max）</option>
             </Select>
           </SettingRow>
+
           <div className="py-4">
             <details>
               <summary className="cursor-pointer text-sm font-medium">高级模型映射</summary>
               <p className="mt-2 text-sm text-muted-foreground">只有 Claude Code 请求 Opus、Sonnet 或 Haiku 别名时才使用这些覆盖值。</p>
               <div className="mt-2 divide-y">
-                {MODEL_ALIAS_FIELDS.map((key) => (
-                  <EnvironmentField disabled={isSaving} key={key} label={key} value={environment[key]} onChange={(value) => setEnvironment({ ...environment, [key]: value })} />
+                {MODEL_ALIAS_FIELDS.map((field) => (
+                  <SettingRow description={field.description} key={field.key} layout="field" title={field.title}>
+                    <Input
+                      aria-label={field.key}
+                      autoComplete="off"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      data-form-type="other"
+                      data-lpignore="true"
+                      disabled={isSaving}
+                      onChange={(event) => setEnvironment({ ...environment, [field.key]: event.target.value })}
+                      value={environment[field.key]}
+                    />
+                  </SettingRow>
                 ))}
               </div>
             </details>
           </div>
-          <details className="py-4">
+
+          <details
+            className="py-4"
+            onToggle={(event) => setIsAdvancedOpen((event.currentTarget as HTMLDetailsElement).open)}
+            open={isAdvancedOpen}
+          >
             <summary className="cursor-pointer text-sm font-medium">高级运行参数</summary>
-          <SettingRow description="每行一个 KEY=VALUE；只接受未被 NearMate 一等配置占用的 ANTHROPIC_ 或 CLAUDE_CODE_ 非密钥变量。" layout="field" title="高级环境变量">
-            <Textarea aria-label="Claude Code 高级环境变量" disabled={isSaving} onChange={(event) => setAdvancedEnvironment(event.target.value)} rows={5} value={advancedEnvironment} />
-          </SettingRow>
-          <SettingRow description="达到上限时结束任务；填写 0 表示不限制轮数。" layout="field" title="最大执行轮数">
-            <Input
-              aria-label="后台工作最大轮数"
-              disabled={isSaving}
-              max={200}
-              min={0}
-              onChange={(event) => {
-                const rawValue = event.target.value;
-                setMaxTurns(rawValue === "" ? "" : Number(rawValue));
-              }}
-              step={1}
-              type="number"
-              value={maxTurns}
-            />
-          </SettingRow>
+            <SettingRow
+              description="每行一个 KEY=VALUE；只接受未被上方字段占用的 ANTHROPIC_ 或 CLAUDE_CODE_ 非密钥变量。"
+              layout="field"
+              title="自定义环境变量"
+            >
+              <div className="space-y-1.5">
+                <Textarea
+                  aria-label="Claude Code 高级环境变量"
+                  disabled={isSaving}
+                  onChange={(event) => setAdvancedEnvironment(event.target.value)}
+                  placeholder="例如 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+                  rows={4}
+                  value={advancedEnvironment}
+                />
+                {advancedEnvValidation.errors.length > 0 ? (
+                  <p className="text-xs font-medium text-destructive" role="alert">
+                    {advancedEnvValidation.errors.join("；")}
+                  </p>
+                ) : null}
+              </div>
+            </SettingRow>
+            <SettingRow description="达到上限时结束任务；填写 0 表示不限制轮数（范围 0–200）。" layout="field" title="最大执行轮数">
+              <div className="space-y-1.5">
+                <Input
+                  aria-label="后台工作最大轮数"
+                  autoComplete="off"
+                  disabled={isSaving}
+                  max={200}
+                  min={0}
+                  onChange={(event) => {
+                    const rawValue = event.target.value;
+                    setMaxTurns(rawValue === "" ? "" : Number(rawValue));
+                  }}
+                  step={1}
+                  type="number"
+                  value={maxTurns}
+                />
+                {!hasValidMaxTurns ? (
+                  <p className="text-xs font-medium text-destructive" role="alert">
+                    最大执行轮数必须是 0 到 200 之间的整数。
+                  </p>
+                ) : null}
+              </div>
+            </SettingRow>
           </details>
-          <SettingRow description={permissionMode === "bypassPermissions" ? "全权限模式不会为 Bash 或文件修改请求确认，请只在你信任当前任务时开启。" : "工作区内编辑自动允许，Bash 和其它敏感操作会向你请求确认。"} layout="field" title="权限模式">
-            <Select aria-label="后台工作权限模式" disabled={isSaving} onChange={(event) => setPermissionMode(event.target.value as BackgroundAgentPermissionMode)} value={permissionMode}>
-              <option value="acceptEdits">acceptEdits（默认）</option>
-              <option value="bypassPermissions">bypassPermissions（全权限）</option>
+
+          <SettingRow
+            description={
+              permissionMode === "bypassPermissions"
+                ? "全权限模式不会为 Bash 或文件修改请求确认，请只在你信任当前任务时开启。"
+                : "工作区内文件编辑自动允许，执行命令等敏感操作会先向你请求确认。"
+            }
+            layout="field"
+            title="操作权限模式"
+          >
+            <Select
+              aria-label="后台工作权限模式"
+              disabled={isSaving}
+              onChange={(event) => setPermissionMode(event.target.value as BackgroundAgentPermissionMode)}
+              value={permissionMode}
+            >
+              <option value="acceptEdits">编辑自动允许，敏感操作询问（默认）</option>
+              <option value="bypassPermissions">全权限免确认（谨慎开启）</option>
             </Select>
           </SettingRow>
+
           {permissionMode === "bypassPermissions" ? (
-            <div className="my-3 rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900" role="alert">
-              全权限模式已开启：后台工作执行 Bash 等操作时不会再等待确认。
+            <div className="py-3">
+              <InlineBanner
+                message="全权限模式已开启：后台工作执行命令和系统操作时不会再弹窗等待你的确认，请谨慎使用。"
+                tone="warning"
+              />
             </div>
           ) : null}
-          {errorMessage !== null ? <p className="py-3 text-sm font-medium text-destructive" role="alert">{errorMessage}</p> : null}
-          {refreshWarningMessage !== null ? <p className="py-3 text-sm font-medium text-warning" role="status">{refreshWarningMessage}</p> : null}
-          {savedMessage !== null ? <p className="py-3 text-sm font-medium text-success" role="status">{savedMessage}</p> : null}
-          <div className="flex justify-end pt-4"><Button disabled={isSaving || !hasValidModel || !hasValidMaxTurns} type="submit">{isSaving ? "保存中…" : "保存后台工作配置"}</Button></div>
+
+          {errorMessage !== null ? (
+            <div className="py-3">
+              <InlineBanner message={errorMessage} onDismiss={() => setErrorMessage(null)} tone="error" />
+            </div>
+          ) : null}
+          {refreshWarningMessage !== null ? (
+            <div className="py-3">
+              <InlineBanner message={refreshWarningMessage} onDismiss={() => setRefreshWarningMessage(null)} tone="warning" />
+            </div>
+          ) : null}
+          {savedMessage !== null ? (
+            <div className="py-3">
+              <InlineBanner message={savedMessage} onDismiss={() => setSavedMessage(null)} tone="success" />
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+            <span className="text-xs text-muted-foreground" role="status">
+              {submitDisabledReason ?? (isDirty ? "有未保存的修改" : "")}
+            </span>
+            <div className="flex items-center gap-2">
+              {isDirty ? (
+                <Button disabled={isSaving} onClick={handleDiscardDraft} type="button" variant="outline">
+                  放弃修改
+                </Button>
+              ) : null}
+              <Button disabled={isSaving || submitDisabledReason !== null} type="submit">
+                {isSaving ? "保存中…" : "保存后台工作配置"}
+              </Button>
+            </div>
+          </div>
         </form>
       </CardContent>
-    </Card>
-  );
-}
 
-function EnvironmentField({ disabled, label, value, onChange }: { disabled: boolean; label: KnownEnvironmentField; value: string; onChange: (value: string) => void }): JSX.Element {
-  return (
-    <SettingRow layout="field" title={label}>
-      <Input aria-label={label} disabled={disabled} onChange={(event) => onChange(event.target.value)} value={value} />
-    </SettingRow>
+      <ConfirmDialog
+        cancelLabel="取消"
+        confirmLabel="确认清除"
+        description="清除后将删除已保存的后台工作凭据，在重新填入凭据前后台工作任务将无法启动。"
+        errorMessage={clearCredentialErrorMessage}
+        onConfirm={handleConfirmClearCredential}
+        onOpenChange={(open) => {
+          if (!open && !isSaving) {
+            setIsConfirmClearCredentialOpen(false);
+            setClearCredentialErrorMessage(null);
+          }
+        }}
+        open={isConfirmClearCredentialOpen}
+        pending={isSaving}
+        title="清除后台工作凭据？"
+        variant="destructive"
+      />
+    </Card>
   );
 }
 
@@ -328,18 +590,45 @@ function emptyEnvironmentDraft(): EnvironmentDraft {
   return Object.fromEntries(KNOWN_ENVIRONMENT_FIELDS.map((key) => [key, ""])) as EnvironmentDraft;
 }
 
-function parseAdvancedEnvironment(text: string): Record<string, string> {
-  return Object.fromEntries(
-    text.split(/\r?\n/).flatMap((line) => {
-      const separatorIndex = line.indexOf("=");
-      if (separatorIndex <= 0) {
-        return [];
-      }
-      const key = line.slice(0, separatorIndex).trim().toUpperCase();
-      const value = line.slice(separatorIndex + 1).trim();
-      return key && value && !RESERVED_ADVANCED_ENVIRONMENT_KEYS.has(key) ? [[key, value]] : [];
-    })
-  );
+function formatAdvancedEnvironment(environment: Record<string, string>): string {
+  return Object.entries(environment)
+    .filter(([key]) => !KNOWN_ENVIRONMENT_FIELDS.includes(key as KnownEnvironmentField))
+    .map(([key, value]) => `${key}=${value}`)
+    .join("\n");
+}
+
+/**
+ * 校验并解析高级环境变量文本，拒绝静默丢弃格式错误或保留键。
+ */
+function validateAdvancedEnvironment(text: string): {
+  entries: Record<string, string>;
+  errors: string[];
+} {
+  const entries: Record<string, string> = {};
+  const errors: string[] = [];
+
+  for (const [index, rawLine] of text.split(/\r?\n/).entries()) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const separatorIndex = trimmed.indexOf("=");
+    if (separatorIndex <= 0) {
+      errors.push(`第 ${index + 1} 行格式无效，请使用 KEY=VALUE 形式`);
+      continue;
+    }
+    const key = trimmed.slice(0, separatorIndex).trim().toUpperCase();
+    const value = trimmed.slice(separatorIndex + 1).trim();
+    if (!key || !value) {
+      errors.push(`第 ${index + 1} 行缺少变量名或值`);
+      continue;
+    }
+    if (RESERVED_ADVANCED_ENVIRONMENT_KEYS.has(key)) {
+      errors.push(`环境变量 ${key} 已由上方专用配置管理，请勿重复填写`);
+      continue;
+    }
+    entries[key] = value;
+  }
+
+  return { entries, errors };
 }
 
 /** 判断轮次输入是否能通过 Backend 的严格整数边界。 */

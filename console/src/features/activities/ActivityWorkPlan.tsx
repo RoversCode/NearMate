@@ -77,7 +77,7 @@ function WorkPlanItem({ item }: { item: AgentWorkPlanItem }): JSX.Element {
   return (
     <li className="flex min-w-0 gap-2 py-1.5 text-sm" data-status={item.status}>
       {item.status === "completed" ? (
-        <CheckCircle2 aria-hidden="true" className={`${iconClassName} text-emerald-600`} />
+        <CheckCircle2 aria-hidden="true" className={`${iconClassName} text-success`} />
       ) : item.status === "in_progress" ? (
         <Loader2 aria-hidden="true" className={`${iconClassName} animate-spin text-primary`} />
       ) : (

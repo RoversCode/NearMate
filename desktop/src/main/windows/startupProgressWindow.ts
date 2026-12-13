@@ -14,6 +14,11 @@ export type StartupProgressWindow = {
 
 const STARTUP_FEEDBACK_TIMEOUT_MS = 3_000;
 
+type CreateStartupProgressWindowOptions = {
+  /** 用户在启动进度窗点击取消/关闭时的回调，程序主动收口不会触发它。 */
+  onUserCancel?(): void;
+};
+
 const STARTUP_PROGRESS_HTML = `<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -34,13 +39,36 @@ const STARTUP_PROGRESS_HTML = `<!doctype html>
         display: grid;
         place-items: center;
         overflow: hidden;
+        -webkit-app-region: drag;
+        user-select: none;
         background:
           radial-gradient(circle at 15% 0%, rgba(227, 180, 92, .28), transparent 42%),
           radial-gradient(circle at 100% 100%, rgba(113, 168, 165, .22), transparent 45%),
           #f7f0e7;
       }
-      main { width: 100%; padding: 30px 34px 28px; }
-      .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 25px; }
+      main { position: relative; width: 100%; height: 100%; padding: 26px 34px 24px; display: flex; flex-direction: column; justify-content: center; }
+      .window-actions {
+        position: absolute;
+        top: 12px;
+        right: 14px;
+        display: flex;
+        gap: 6px;
+        -webkit-app-region: no-drag;
+      }
+      .window-action {
+        height: 26px;
+        padding: 0 10px;
+        border: 1px solid rgba(23, 48, 66, .14);
+        border-radius: 999px;
+        background: rgba(255, 250, 244, .74);
+        color: #4f6571;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+      }
+      .window-action:hover { background: rgba(255, 250, 244, .96); color: #173042; }
+      .window-action:focus-visible { outline: 2px solid rgba(223, 125, 87, .75); outline-offset: 2px; }
+      .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
       .mark {
         display: grid;
         width: 42px;
@@ -58,7 +86,7 @@ const STARTUP_PROGRESS_HTML = `<!doctype html>
       .status { min-height: 52px; }
       .status-title { margin: 0 0 7px; font-size: 15px; font-weight: 700; }
       .status-detail { margin: 0; color: #4f6571; font-size: 12px; line-height: 1.5; }
-      .progress-track { height: 8px; margin-top: 24px; overflow: hidden; border-radius: 999px; background: rgba(23, 48, 66, .12); }
+      .progress-track { height: 8px; margin-top: 22px; overflow: hidden; border-radius: 999px; background: rgba(23, 48, 66, .12); }
       .progress-bar { width: 0%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #71a8a5, #e3b45c, #df7d57); transition: width 180ms ease-out; }
       .progress-label { margin-top: 9px; color: #4f6571; font-size: 11px; text-align: right; }
       @media (prefers-reduced-motion: reduce) { .progress-bar { transition: none; } }
@@ -66,6 +94,10 @@ const STARTUP_PROGRESS_HTML = `<!doctype html>
   </head>
   <body>
     <main>
+      <div class="window-actions">
+        <button class="window-action" id="minimize-button" type="button" title="最小化到任务栏">最小化</button>
+        <button class="window-action" id="cancel-button" type="button" title="取消启动并退出">取消启动</button>
+      </div>
       <div class="brand"><div class="mark">N</div><div><h1>NearMate</h1><p class="subtitle">正在准备你的桌面工作搭子</p></div></div>
       <section class="status"><p class="status-title" id="status-title" aria-live="polite" aria-atomic="true">正在启动</p><p class="status-detail" id="status-detail">请稍候，NearMate 很快就会出现。</p></section>
       <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-bar" id="progress-bar"></div></div>
@@ -73,6 +105,18 @@ const STARTUP_PROGRESS_HTML = `<!doctype html>
     </main>
     <script>
       var startupCompleted = false;
+      var minimizeButton = document.getElementById("minimize-button");
+      if (minimizeButton && minimizeButton.addEventListener) {
+        minimizeButton.addEventListener("click", function () {
+          if (typeof location !== "undefined") location.hash = "minimize-" + Date.now();
+        });
+      }
+      var cancelButton = document.getElementById("cancel-button");
+      if (cancelButton && cancelButton.addEventListener) {
+        cancelButton.addEventListener("click", function () {
+          if (typeof window !== "undefined" && typeof window.close === "function") window.close();
+        });
+      }
       window.updateStartupProgress = function (state) {
         if (startupCompleted && state.progress < 100) return;
         var progress = Math.max(0, Math.min(100, Number(state.progress) || 0));
@@ -110,11 +154,16 @@ const STARTUP_PROGRESS_HTML = `<!doctype html>
 /**
  * createStartupProgressWindow 创建安装版启动时的即时反馈窗口。
  * 该窗口使用内联静态页面，不依赖 Backend、控制网关或主应用 preload，
- * 因此可以在这些慢操作开始前就显示出来。
+ * 允许用户拖动移开、最小化到任务栏或取消缓慢冷启动，不强占屏幕正中。
  *
- * @returns 可更新阶段、等待成功绘制和主动关闭的启动进度窗口控制器。
+ * Args:
+ *   options: 可选的用户主动取消回调。
+ * Returns:
+ *   可更新阶段、等待成功绘制和主动关闭的启动进度窗口控制器。
  */
-export function createStartupProgressWindow(): StartupProgressWindow {
+export function createStartupProgressWindow(
+  options: CreateStartupProgressWindowOptions = {}
+): StartupProgressWindow {
   if (typeof BrowserWindow !== "function") {
     return {
       update() {},
@@ -137,10 +186,10 @@ export function createStartupProgressWindow(): StartupProgressWindow {
       frame: false,
       resizable: false,
       movable: true,
-      minimizable: false,
+      minimizable: true,
       maximizable: false,
-      closable: false,
-      skipTaskbar: true,
+      closable: true,
+      skipTaskbar: false,
       backgroundColor: "#f7f0e7",
       title: "NearMate 正在启动",
       webPreferences: {
@@ -164,6 +213,32 @@ export function createStartupProgressWindow(): StartupProgressWindow {
   let pendingState: StartupProgressState | null = null;
   let resolveReady!: () => void;
   const ready = new Promise<void>(resolve => { resolveReady = resolve; });
+
+  const windowWithEvents = window as unknown as {
+    on?(event: "close", listener: (event: { preventDefault(): void }) => void): void;
+    minimize?(): void;
+  };
+  const webContentsWithEvents = window.webContents as unknown as {
+    on?(event: "did-navigate-in-page", listener: (_event: unknown, url: string) => void): void;
+  };
+  webContentsWithEvents.on?.("did-navigate-in-page", (_event, url) => {
+    if (!isClosed && !window.isDestroyed() && String(url).includes("#minimize-")) {
+      windowWithEvents.minimize?.();
+    }
+  });
+  windowWithEvents.on?.("close", event => {
+    if (isClosed) return;
+    // 用户点击“取消启动”或按 Alt+F4 时交回 bootstrap 统一走安全退出清理。
+    event.preventDefault();
+    isClosed = true;
+    controller.close();
+    resolveReady();
+    pendingState = null;
+    if (!window.isDestroyed()) {
+      window.destroy();
+    }
+    options.onUserCancel?.();
+  });
 
   const flushPendingState = (): void => {
     if (!isReady || isClosed || !pendingState || window.isDestroyed()) return;

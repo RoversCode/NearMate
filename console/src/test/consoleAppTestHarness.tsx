@@ -487,6 +487,20 @@ export function createConsoleFetchMock(options: ConsoleFetchMockOptions = {}): R
       });
     }
 
+    if (url.endsWith("/api/background-agent/credential") && init?.method === "DELETE") {
+      return new Response(
+        JSON.stringify({
+          ...backgroundAgentConfig,
+          credential_type: "api_key",
+          credential_configured: false
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json" }
+        }
+      );
+    }
+
     if (url.endsWith("/api/background-agent/config")) {
       return new Response(JSON.stringify(backgroundAgentConfig), {
         status: init?.method === "PUT" ? 202 : 200,

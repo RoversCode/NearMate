@@ -108,17 +108,68 @@ describe("ChatApp", () => {
     expect(chatBridge.setChatMode).toHaveBeenLastCalledWith("collapsed");
   });
 
-  it("展开态点击关闭按钮同样隐藏 Chat", () => {
+  it("加载态展示连接中提示，未初始化态透传打开控制台与收起入口", () => {
+    const openConsole = vi.fn();
+    const setChatMode = vi.fn();
+    const chatBridge = (window as Window & {
+      companionChat?: { openConsole?: typeof openConsole; setChatMode?: typeof setChatMode };
+    }).companionChat!;
+    chatBridge.openConsole = openConsole;
+    chatBridge.setChatMode = setChatMode;
+
+    useBootstrapStatusMock.mockReturnValue({
+      status: "loading",
+      reason: null,
+      retry: vi.fn()
+    });
+    act(() => {
+      root.render(<ChatApp />);
+    });
+    expect(container.textContent).toContain("连接中");
+    expect(container.textContent).not.toContain("暂不可用");
+
+    useBootstrapStatusMock.mockReturnValue({
+      status: "blocked",
+      reason: "uninitialized",
+      retry: vi.fn()
+    });
+    act(() => {
+      root.render(<ChatApp />);
+    });
+    const openButton = Array.from(container.querySelectorAll("button"))
+      .find(button => button.textContent === "打开控制台") as HTMLButtonElement;
+    const closeButton = container.querySelector('button[aria-label="收起聊天窗口"]') as HTMLButtonElement;
+    act(() => {
+      openButton.click();
+      closeButton.click();
+    });
+    expect(openConsole).toHaveBeenCalledWith({ section: "settings" });
+    expect(setChatMode).toHaveBeenCalledWith("collapsed");
+  });
+
+  it("展开态只提供单一收起按钮，并在收起再展开后保留输入草稿", () => {
     const chatBridge = (window as Window & { companionChat?: { setChatMode?: ReturnType<typeof vi.fn> } }).companionChat!;
     renderReadyChat();
+    expect(container.querySelector('button[aria-label="关闭聊天窗口"]')).toBeNull();
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    act(() => {
+      textarea.value = "尚未发出的草稿";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
 
     act(() => {
-      (container.querySelector('button[aria-label="关闭聊天窗口"]') as HTMLButtonElement).click();
+      (container.querySelector('button[aria-label="收起聊天窗口"]') as HTMLButtonElement).click();
     });
 
     expect(container.querySelector(".chat-dock-orb")).toBeNull();
     expect(container.querySelector(".chat-shell")).toBeFalsy();
     expect(chatBridge.setChatMode).toHaveBeenLastCalledWith("collapsed");
+
+    act(() => {
+      chatModeRequestListener?.("expanded");
+    });
+    expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("尚未发出的草稿");
   });
 
   it("主进程请求 collapsed 时，展开态聊天窗会回到隐藏态且不聚焦输入框", () => {
@@ -135,13 +186,8 @@ describe("ChatApp", () => {
     expect(focusSpy).not.toHaveBeenCalled();
   });
 
-  it("桌宠气泡点击事件会展开聊天并定位对应待答卡片", () => {
+  it("桌宠气泡点击事件会展开聊天并在消息容器内定位对应待答卡片", () => {
     const requestId = "123e4567-e89b-42d3-a456-426614174000";
-    const scrollIntoView = vi.fn();
-    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
-      configurable: true,
-      value: scrollIntoView
-    });
     renderReadyChat({
       state: {
         ...emptyTurnSubmissionState,
@@ -178,9 +224,54 @@ describe("ChatApp", () => {
     );
     expect(container.querySelector(".chat-shell")).toBeTruthy();
     expect(interactionCard).toBeTruthy();
-    expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
+    expect(interactionCard?.dataset.highlighted).toBe("true");
     expect(document.activeElement).toBe(interactionCard);
-    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("用户正在输入框打字时，权限卡定位只高亮滚动绝不抢占输入焦点", () => {
+    const requestId = "123e4567-e89b-42d3-a456-426614174099";
+    renderReadyChat({
+      state: {
+        ...emptyTurnSubmissionState,
+        messages: [{
+          id: `agent-interaction-${requestId}`,
+          role: "assistant",
+          senderName: "火花",
+          text: "",
+          createdAt: 1710000000000,
+          kind: "agent_interaction",
+          agentInteraction: {
+            requestId,
+            activityId: "123e4567-e89b-42d3-a456-426614174001",
+            kind: "permission",
+            toolName: "Bash",
+            inputData: {},
+            questions: [],
+            actionSummary: "运行脚本",
+            grantScope: "activity",
+            status: "pending"
+          }
+        }],
+        draftAssistantText: "",
+        companionName: "火花"
+      }
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    act(() => {
+      textarea.focus();
+    });
+    expect(document.activeElement).toBe(textarea);
+
+    act(() => {
+      backgroundInteractionFocusListener?.(requestId);
+    });
+
+    const interactionCard = container.querySelector<HTMLElement>(
+      `[data-background-interaction-id="${requestId}"]`
+    );
+    expect(interactionCard?.dataset.highlighted).toBe("true");
+    expect(document.activeElement).toBe(textarea);
   });
 
   it("隐藏态不创建聊天拖拽入口", async () => {
@@ -416,7 +507,7 @@ describe("ChatApp", () => {
     expect(removeMaterialItem).toHaveBeenCalledWith("material-2");
   });
 
-  it("近期材料使用独立区域展示，并调用 runtime 刷新和忘记动作", async () => {
+  it("近期材料默认紧凑折叠，展开自动刷新并支持二次确认忘记", async () => {
     const refreshMaterialContext = vi.fn(async () => undefined);
     const forgetRecentMaterial = vi.fn(async () => undefined);
     renderReadyChat({
@@ -437,17 +528,32 @@ describe("ChatApp", () => {
     });
 
     expect(container.textContent).toContain("NearMate 当前记得");
+    expect(container.textContent).not.toContain("目录 · 可用");
+    expect(container.querySelector(".material-shelf")).toBeNull();
+
+    await act(async () => {
+      (container.querySelector(".recent-material-shelf-toggle") as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+
+    expect(refreshMaterialContext).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("project");
     expect(container.textContent).toContain("目录 · 可用");
-    expect(container.querySelector(".material-shelf")).toBeNull();
+
     await act(async () => {
       (Array.from(container.querySelectorAll("button"))
         .find(button => button.textContent === "刷新") as HTMLButtonElement).click();
       (container.querySelector('button[aria-label="忘记 project"]') as HTMLButtonElement).click();
       await Promise.resolve();
     });
+    expect(forgetRecentMaterial).not.toHaveBeenCalled();
 
-    expect(refreshMaterialContext).toHaveBeenCalledOnce();
+    await act(async () => {
+      (container.querySelector('button[aria-label="确认忘记 project"]') as HTMLButtonElement).click();
+      await Promise.resolve();
+    });
+
+    expect(refreshMaterialContext).toHaveBeenCalledTimes(2);
     expect(forgetRecentMaterial).toHaveBeenCalledWith("G:\\workspace\\project");
   });
 
@@ -632,6 +738,242 @@ describe("ChatApp", () => {
     });
 
     expect(container.textContent).not.toContain("松开以添加到本轮材料");
+  });
+
+  it("剪贴板无图片时不误报粘贴失败", async () => {
+    renderReadyChat();
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+
+    await act(async () => {
+      textarea.dispatchEvent(new Event("paste", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("材料失败报告支持手动关闭并调用 clearMaterialFailureReport", async () => {
+    const clearMaterialFailureReport = vi.fn(async () => undefined);
+    const chatBridge = (window as Window & {
+      companionChat?: {
+        getMaterialFailureReport?(): Promise<unknown>;
+        clearMaterialFailureReport?: typeof clearMaterialFailureReport;
+      };
+    }).companionChat!;
+    chatBridge.getMaterialFailureReport = vi.fn(async () => ({
+      revision: 2,
+      report: {
+        phase: "admission",
+        items: [{
+          displayName: "bad.exe",
+          category: "unsupported",
+          reason: "unsupported_extension"
+        }]
+      }
+    }));
+    chatBridge.clearMaterialFailureReport = clearMaterialFailureReport;
+
+    renderReadyChat();
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.textContent).toContain("bad.exe");
+    act(() => {
+      (container.querySelector('button[aria-label="关闭材料失败提示"]') as HTMLButtonElement).click();
+    });
+
+    expect(container.textContent).not.toContain("bad.exe");
+    expect(clearMaterialFailureReport).toHaveBeenCalledOnce();
+  });
+
+  it("长文本自动转材料后展示专属说明，且不被主进程随后的重复广播覆盖", async () => {
+    let feedbackListener: ((payload: unknown) => void) | null = null;
+    const managedAssetId = "asset-long-paste";
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ disposition: "material" })
+    })) as unknown as typeof fetch;
+
+    try {
+      const chatBridge = (window as Window & {
+        companionChat?: {
+          createComposerTextMaterial?(text: string): Promise<unknown>;
+          onMaterialDeliveryFeedback?(listener: (payload: unknown) => void): () => void;
+        };
+      }).companionChat!;
+      chatBridge.createComposerTextMaterial = vi.fn(async () => ({
+        kind: "clipboard_text",
+        source: "composer_paste",
+        display_name: "粘贴文本.txt",
+        path: "G:\\Temp\\pasted.txt",
+        managed_asset_id: managedAssetId
+      }));
+      chatBridge.onMaterialDeliveryFeedback = vi.fn((listener: (payload: unknown) => void) => {
+        feedbackListener = listener;
+        return vi.fn();
+      });
+
+      const addStagedMaterials = vi.fn<(_: unknown[]) => Promise<StagedMaterialMutationResult>>()
+        .mockResolvedValue(makeStagedMutationResult({
+          feedback: { kind: "success", text: "已添加 1 项" },
+          stagedMaterials: [makeMaterialItem({
+            kind: "clipboard_text",
+            display_name: "粘贴文本.txt",
+            managed_asset_id: managedAssetId
+          })]
+        }));
+
+      renderReadyChat({ addStagedMaterials });
+      const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(pasteEvent, "clipboardData", {
+        value: { getData: () => "超长粘贴文本内容", files: [] }
+      });
+
+      await act(async () => {
+        textarea.dispatchEvent(pasteEvent);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(container.textContent).toContain("粘贴文本较长，已自动转为本轮材料「粘贴文本.txt」");
+
+      // 模拟主进程在 invoke 返回之后补到一条完全相同的通用广播，不能覆盖专属提示。
+      act(() => {
+        feedbackListener?.({ kind: "success", text: "已添加 1 项" });
+      });
+      expect(container.textContent).toContain("粘贴文本较长，已自动转为本轮材料「粘贴文本.txt」");
+      expect(container.textContent).not.toContain("已添加 1 项");
+
+      // 后续新操作（例如从虚拟形象拖入文件）先发 progress 再发 success，正常展示。
+      act(() => {
+        feedbackListener?.({ kind: "progress", text: "正在检查 1 项…" });
+        feedbackListener?.({ kind: "success", text: "已添加 1 项" });
+      });
+      expect(container.textContent).toContain("已添加 1 项");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("后台异步 Cognitive 活动使顶栏处于 thinking 时不在聊天流底部挂虚假思考气泡；仅前台轮次 thinking 时显示思考气泡", () => {
+    renderReadyChat({
+      voiceState: "ready",
+      companionStatus: {
+        state: "thinking",
+        label: "正在思考",
+        description: "正在整理分析。",
+        wakeMode: "followup",
+        wakeLabel: "无需再唤醒",
+        manualToggleRevision: null
+      }
+    });
+    expect(container.querySelector(".chat-message--thinking")).toBeNull();
+
+    renderReadyChat({
+      voiceState: "thinking",
+      companionStatus: {
+        state: "thinking",
+        label: "正在思考",
+        description: "正在准备回复。",
+        wakeMode: "followup",
+        wakeLabel: "无需再唤醒",
+        manualToggleRevision: null
+      }
+    });
+    expect(container.querySelector(".chat-message--thinking")).not.toBeNull();
+  });
+
+  it("阻断态支持按 Escape 收起聊天窗口并支持顶部栏拖拽移动", () => {
+    const chatBridge = (window as Window & {
+      companionChat?: {
+        setChatMode?: ReturnType<typeof vi.fn>;
+        startChatDrag?: ReturnType<typeof vi.fn>;
+        moveChatDrag?: ReturnType<typeof vi.fn>;
+        endChatDrag?: ReturnType<typeof vi.fn>;
+      };
+    }).companionChat!;
+    useBootstrapStatusMock.mockReturnValue({
+      status: "blocked",
+      reason: "uninitialized",
+      retry: vi.fn()
+    });
+    act(() => {
+      root.render(<ChatApp />);
+    });
+
+    const header = container.querySelector(".bootstrap-blocked-header") as HTMLElement;
+    act(() => {
+      header.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, screenX: 100, screenY: 100 }));
+      header.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, button: 0, screenX: 140, screenY: 130 }));
+      header.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0, screenX: 140, screenY: 130 }));
+    });
+    expect(chatBridge.startChatDrag).toHaveBeenCalledWith({ screenX: 100, screenY: 100 });
+    expect(chatBridge.moveChatDrag).toHaveBeenCalledWith({ screenX: 140, screenY: 130 });
+    expect(chatBridge.endChatDrag).toHaveBeenCalledOnce();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(chatBridge.setChatMode).toHaveBeenCalledWith("collapsed");
+  });
+
+  it("上翻历史后收起再展开聊天窗会保留并累加折叠期间到达的新助手消息未读数", () => {
+    const baseMessages = [
+      { id: "u1", role: "user" as const, senderName: "我", text: "你好", createdAt: 10 },
+      { id: "a1", role: "assistant" as const, senderName: "火花", text: "在呢", createdAt: 20 }
+    ];
+    const runtime = renderReadyChat({
+      state: {
+        ...emptyTurnSubmissionState,
+        companionName: "火花",
+        draftAssistantText: "",
+        messages: baseMessages
+      }
+    });
+
+    const list = container.querySelector(".chat-message-list") as HTMLElement;
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 400 });
+    list.scrollTop = 80;
+    act(() => {
+      list.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+
+    // 展开时收到第 1 条新助手消息 -> 未读 1 条。
+    runtime.state = {
+      ...runtime.state,
+      messages: [
+        ...baseMessages,
+        { id: "a2", role: "assistant" as const, senderName: "火花", text: "展开期消息", createdAt: 30 }
+      ]
+    };
+    act(() => {
+      root.render(<ChatApp />);
+    });
+    expect(container.textContent).toContain("回到底部（1 条新消息）");
+
+    // 收起聊天窗，折叠期间再到达第 2 条新助手消息，重新展开后累计显示 2 条新消息。
+    act(() => {
+      chatModeRequestListener?.("collapsed");
+    });
+    runtime.state = {
+      ...runtime.state,
+      messages: [
+        ...runtime.state.messages,
+        { id: "a3", role: "assistant" as const, senderName: "火花", text: "折叠期消息", createdAt: 40 }
+      ]
+    };
+    act(() => {
+      root.render(<ChatApp />);
+      chatModeRequestListener?.("expanded");
+    });
+    expect(container.textContent).toContain("回到底部（2 条新消息）");
   });
 
   function renderReadyChat(

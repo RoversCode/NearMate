@@ -16,7 +16,7 @@ from typing import Callable
 from uuid import uuid4
 
 from companion.background_agent.config_commit_lock import BackgroundAgentConfigCommitLock
-from companion.core.application.errors import StateConflict
+from companion.core.application.errors import StateConflict, is_safe_chinese_error_message
 from companion.core.execution_config import (
     ExecutionConfiguration,
     ExecutionSelection,
@@ -29,11 +29,39 @@ from companion.core.settings import Settings
 from companion.core.tts_setup_worker import run_tts_setup_job, run_tts_model_download_job
 from companion.core.voice_caption_calibration import invalidate_changed_voice_caption_timing
 from companion.core.voice_setup_assets import MODEL_NAMES, inspect_model_installation, read_model_catalog, sha256_file, validate_model_directory, voice_context
+from companion.observability.logging_config import get_backend_logger
 
 
+logger = get_backend_logger(__name__)
 RUNNING_PHASES = frozenset({'queued', 'download', 'copy', 'verify', 'publish', 'load', 'prepare_voice', 'preview', 'release'})
 RETRYABLE_PHASES = frozenset({'failed', 'cancelled', 'interrupted', 'repair_required'})
 PREVIEW_TEXT = '我在这里，听见你说话了。'
+
+
+def _format_tts_user_error(error: Exception) -> str:
+    """把语音配置底层异常转换为不暴露本地路径的中文提示。
+
+    Args:
+        error: 校验或任务执行过程中捕获到的异常。
+
+    Returns:
+        可直接展示给用户的中文失败说明和下一步建议。
+    """
+
+    if isinstance(error, StateConflict):
+        return str(error)
+    if isinstance(error, FileNotFoundError):
+        logger.warning("本地语音模型或试听文件缺失：%s", error)
+        return '本地语音模型或试听文件缺失，请重新准备或修复语音。'
+    if isinstance(error, PermissionError):
+        logger.warning("本地语音文件读写权限受限：%s", error)
+        return '无法读写本地语音文件，文件可能被占用或权限不足，请关闭占用程序后重试。'
+    if isinstance(error, ValueError):
+        raw = str(error).strip()
+        if is_safe_chinese_error_message(raw):
+            return raw
+    logger.warning("语音配置发生异常：%s", error, exc_info=True)
+    return '本地语音准备出现异常，请稍后重试；若反复失败可尝试切换执行方式或重新下载模型。'
 
 
 class TtsSetupService:
@@ -64,6 +92,7 @@ class TtsSetupService:
         self._capability_probe = capability_probe
         self._capabilities: dict | None = None
         self._lock = RLock()
+        self._probe_lock = RLock()
         self._commit_lock = BackgroundAgentConfigCommitLock(settings.user_settings_path)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='nearmate-voice-owner')
         self._process = None
@@ -113,13 +142,41 @@ class TtsSetupService:
     def probe_capabilities(self) -> dict:
         """运行设备探测，失败记录仅描述可用性，不提交用户选择。"""
 
-        result = self._capability_probe()
+        with self._probe_lock:
+            result = self._capability_probe()
+            with self._lock:
+                self._capabilities = result
+            return result
+
+    def ensure_capabilities_probed(self) -> dict:
+        """在空闲前提下按需完成首次能力探测，并以单飞锁避免并发重复拉起探测子进程。
+
+        Returns:
+            已缓存或刚探测完成的本机硬件加速能力字典。
+
+        Raises:
+            StateConflict: 当前已有语音配置任务正在运行或释放资源。
+        """
+
         with self._lock:
-            self._capabilities = result
-        return result
+            self._require_idle()
+            if self._capabilities is not None:
+                return self._capabilities
+        with self._probe_lock:
+            with self._lock:
+                self._require_idle()
+                if self._capabilities is not None:
+                    return self._capabilities
+            result = self._capability_probe()
+            with self._lock:
+                self._capabilities = result
+            return result
 
     def configure(self, configuration: ExecutionConfiguration) -> dict:
         """校验用户选择并持久保存，变更后必须重新准备试听。
+
+        若重启后内存中尚无硬件探测缓存，自动按需执行一次单飞只读探测，避免逼用户
+        在修改模型目录或执行方式前手动重跑检测。
 
         Args:
             configuration: 用户已选择的执行方式和模型目录。
@@ -127,14 +184,16 @@ class TtsSetupService:
             持久化后的执行配置。
         """
 
+        self.ensure_capabilities_probed()
+
         with self._lock, self._commit_lock.hold():
             self._require_idle()
             if self._capabilities is None:
-                raise StateConflict('请先检测本机执行方式')
+                raise StateConflict('暂时无法检测本机加速能力，请稍后重试')
             available = {(item['kind'], item['backend']) for item in self._capabilities['backends'] if item['available']}
             selection = configuration.selection
             if ('onnx', selection.onnx_provider) not in available or ('llama', selection.llama_backend) not in available:
-                raise StateConflict('所选执行方式不可用，请查看检测原因并修复或重新选择')
+                raise StateConflict('所选执行方式在当前电脑上不可用，请根据检测结果改选其他加速方式')
             root = validate_model_directory(configuration.model_directory)
             configuration = configuration.model_copy(update={'model_directory': str(root)})
             previous = read_execution_configuration(self._configuration_path)
@@ -177,7 +236,7 @@ class TtsSetupService:
                            'bundle_version': pin['revision'] if pin else None,
                            'manifest_sha256': pin['manifest_sha256'] if pin else None,
                            'download_available': pin is not None,
-                           'verification_status': '数值与实机未验证' if pin else '发行模型清单缺失，请修复安装资源',
+                           'verification_status': '已绑定官方发行校验清单，下载后会自动校验文件完整性。' if pin else '当前安装缺少该模型清单，请修复或重新安装 NearMate 资源。',
                            'backend_note': 'DirectML 模式下音频解码固定使用 CPU' if model_id == 'moss-tts-nano-onnx' else None,
                            'is_current': model_id == current_model, **installation})
             return {'provider': 'local_streamvox', 'models': models, 'configured_model': self._state.get('model_id'),
@@ -197,7 +256,11 @@ class TtsSetupService:
                 try:
                     self._verify_context()
                 except (OSError, ValueError, TypeError, KeyError, StateConflict) as error:
-                    self._state.update(phase='repair_required', is_ready=False, error=str(error))
+                    self._state.update(
+                        phase='repair_required',
+                        is_ready=False,
+                        error=_format_tts_user_error(error),
+                    )
                     self._persist()
             result = {key: self._state.get(key) for key in ('model_id', 'role_name', 'task_id', 'progress', 'error', 'actual_backends')}
             phase = self._state.get('phase', 'unconfigured')
@@ -530,7 +593,11 @@ class TtsSetupService:
                     state.update(phase='interrupted' if self._closing else 'cancelled', is_ready=False,
                                        error=failure or '语音配置已取消，下载缓存已保留')
                 elif failure or completion is None or process.exitcode != 0:
-                    state.update(phase='failed', is_ready=False, error=failure or f'配置进程异常退出：{process.exitcode}')
+                    state.update(
+                        phase='failed',
+                        is_ready=False,
+                        error=failure or '语音准备进程异常中断，请点击重试；若反复失败可切换执行方式后再试。',
+                    )
                 else:
                     if download_only:
                         state.update(phase='completed', is_ready=False, error=None)
@@ -542,7 +609,11 @@ class TtsSetupService:
                 persist()
         except Exception as error:
             with self._lock:
-                state.update(phase='failed', is_ready=False, error=str(error))
+                state.update(
+                    phase='failed',
+                    is_ready=False,
+                    error=_format_tts_user_error(error),
+                )
                 persist()
         finally:
             if process.is_alive():

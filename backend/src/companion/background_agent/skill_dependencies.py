@@ -16,6 +16,10 @@ from companion.background_agent.skill_models import (
     SkillDependencySpec,
     SkillDependencyStatus,
 )
+from companion.observability.logging_config import get_backend_logger
+
+
+logger = get_backend_logger(__name__)
 
 
 _VERSION_PATTERN = re.compile(r"(?<![\d.])\d+(?:\.\d+)*(?![\d.])")
@@ -214,9 +218,24 @@ class SkillDependencyChecker:
             return SkillDependencyStatus(
                 specification=specification,
                 ready=False,
-                reason=f"系统找不到命令 {specification.name}",
+                reason=f"系统未找到命令 {specification.name}，请先安装 {specification.name} 并确认已加入系统 PATH 后重启 NearMate 本地服务。",
             )
-        resolved_path = str(Path(executable_path).resolve())
+        try:
+            resolved_path = str(Path(executable_path).resolve())
+        except PermissionError:
+            logger.warning("Skill 依赖 %s 路径解析权限不足", specification.name)
+            return SkillDependencyStatus(
+                specification=specification,
+                ready=False,
+                reason=f"没有权限访问 {specification.name}，请检查程序安装权限或安全软件拦截。",
+            )
+        except OSError as exception:
+            logger.warning("无法解析 Skill 依赖 %s 路径：%s", specification.name, exception)
+            return SkillDependencyStatus(
+                specification=specification,
+                ready=False,
+                reason=f"无法访问 {specification.name} 安装路径，请重新安装并确认在终端中可正常运行。",
+            )
         if specification.minimum_version is None:
             return SkillDependencyStatus(
                 specification=specification,
@@ -233,12 +252,29 @@ class SkillDependencyChecker:
                 timeout=self.timeout_seconds,
                 check=False,
             )
-        except (OSError, subprocess.SubprocessError) as exception:
+        except subprocess.TimeoutExpired:
+            logger.warning("Skill 依赖 %s 版本检查超时", specification.name)
             return SkillDependencyStatus(
                 specification=specification,
                 ready=False,
                 executable_path=resolved_path,
-                reason=f"无法读取 {specification.name} 版本：{exception}",
+                reason=f"检查 {specification.name} 版本超时，请确认该命令在终端中可正常响应。",
+            )
+        except PermissionError:
+            logger.warning("Skill 依赖 %s 版本检查权限不足", specification.name)
+            return SkillDependencyStatus(
+                specification=specification,
+                ready=False,
+                executable_path=resolved_path,
+                reason=f"没有权限执行 {specification.name}，请检查程序安装权限或安全软件拦截。",
+            )
+        except (OSError, subprocess.SubprocessError) as exception:
+            logger.warning("无法读取 Skill 依赖 %s 版本：%s", specification.name, exception)
+            return SkillDependencyStatus(
+                specification=specification,
+                ready=False,
+                executable_path=resolved_path,
+                reason=f"无法执行 {specification.name} 检查版本，请重新安装并确认在终端中可正常运行。",
             )
         if completed.returncode != 0:
             return SkillDependencyStatus(

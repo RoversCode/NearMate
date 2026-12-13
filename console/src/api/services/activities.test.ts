@@ -234,32 +234,51 @@ describe("activities service", () => {
   });
 
   it("接受后台智能体公开的稳定故障码", async () => {
-    const failure = {
-      stage_code: "processing",
-      stage_label: "分析与处理",
-      code: "agent_cli_crash",
-      summary: "Claude Code 运行时意外中断，后台任务未能完成。",
-      technical_detail: "",
-      suggested_action: "请重新发起任务。"
-    } as const;
-    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
-      ...compact,
-      status: "failed",
-      failure_summary: failure.summary,
-      finished_at: "2026-07-18T10:02:00+08:00",
-      can_cancel: false,
-      goal: "运行后台任务",
-      stage_plan: stagePlan,
-      stage_timeline: [],
-      result_text: "",
-      failure,
-      failure_reason: null,
-      work_plan: null
-    })));
+    for (const failure of [
+      {
+        stage_code: "processing",
+        stage_label: "分析与处理",
+        code: "agent_cli_crash",
+        summary: "Claude Code 运行时意外中断，后台任务未能完成。",
+        technical_detail: "",
+        suggested_action: "请重新发起任务。"
+      },
+      {
+        stage_code: "processing",
+        stage_label: "分析与处理",
+        code: "agent_transport_overflow",
+        summary: "后台工作单条通信消息超出传输上限，任务未能完成。",
+        technical_detail: "",
+        suggested_action: "请拆分大文件或减少单次输出体积后重新发起任务。"
+      },
+      {
+        stage_code: "processing",
+        stage_label: "分析与处理",
+        code: "correction_session_resume_failed",
+        summary: "未能恢复上次后台任务会话，无法继续纠偏。",
+        technical_detail: "",
+        suggested_action: "请直接重新发起一个新任务。"
+      }
+    ] as const) {
+      vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({
+        ...compact,
+        status: "failed",
+        failure_summary: failure.summary,
+        finished_at: "2026-07-18T10:02:00+08:00",
+        can_cancel: false,
+        goal: "运行后台任务",
+        stage_plan: stagePlan,
+        stage_timeline: [],
+        result_text: "",
+        failure,
+        failure_reason: null,
+        work_plan: null
+      })));
 
-    await expect(
-      fetchActivityDetail("http://localhost", compact.activity_id)
-    ).resolves.toMatchObject({ failure: { code: "agent_cli_crash" } });
+      await expect(
+        fetchActivityDetail("http://localhost", compact.activity_id)
+      ).resolves.toMatchObject({ failure: { code: failure.code } });
+    }
   });
 
   it("接受 Cognitive 自主失败详情并保留具体失败原因", async () => {

@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useReducer, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import sharedDefaultSettings from "../../../../../shared/default-settings.json";
 import {
   readMaterialContextSnapshot,
@@ -85,6 +85,9 @@ type CompanionChatBridge = {
   forgetRecentMaterial?(path: string): Promise<unknown>;
   confirmMaterialRemoved?(materialId: string, displayName: string): Promise<unknown>;
   onMaterialDeliveryFeedback?(listener: (payload: unknown) => void): () => void;
+  getMaterialFailureReport?(): Promise<unknown>;
+  onMaterialFailureReportChanged?(listener: (payload: unknown) => void): () => void;
+  clearMaterialFailureReport?(): Promise<unknown>;
   captureClipboardImageMaterial?(): Promise<unknown>;
   createComposerTextMaterial?(text: string): Promise<unknown>;
   getPathForFile?(file: File): string;
@@ -127,6 +130,7 @@ export type ChatRuntime = {
   textSubmitError: string | null;
   materialContext: MaterialContextSnapshot | null;
   materialMutationError: string | null;
+  clearMaterialMutationError?(): void;
   submitText(messageText: string): Promise<void>;
   editTurnSubmission(submissionId: string, messageText: string): Promise<void>;
   deleteTurnSubmission(submissionId: string): Promise<void>;
@@ -147,6 +151,8 @@ export type ChatRuntime = {
     requestingReminderIds: ReadonlySet<string>;
     errors: { activity: string | null; reminder: string | null };
     runtimeRestartMessage: string | null;
+    dismissRuntimeRestartMessage?(): void;
+    clearWorkspaceError?(scope: "activity" | "reminder"): void;
     enabledSkills: readonly ChatEnabledSkill[];
     llmAccountStatus?: LlmAccountStatusSnapshot;
     llmAccountStatusError?: string | null;
@@ -191,6 +197,7 @@ export function useChatRuntime(): ChatRuntime {
   const reminderRef = useRef<TimedReminderSnapshot | null>(null);
   const activityRequests = useRef(new Set<string>());
   const reminderRequests = useRef(new Set<string>());
+  const restartedScopesRef = useRef<{ activity: boolean; reminder: boolean }>({ activity: false, reminder: false });
   const chatVoiceProjectionRef = useRef<ChatVoiceProjection>(createInitialChatVoiceProjection());
   const disposedRef = useRef(false);
   const materialContextGenerationRef = useRef(0);
@@ -362,7 +369,8 @@ export function useChatRuntime(): ChatRuntime {
             // 新运行期的 ID 可能与旧进程重复；旧请求不能继续锁住新任务卡片。
             activityRequests.current.clear();
             setRequestingActivityIds(new Set());
-            setRuntimeRestartMessage("Backend 已重启，上一运行期的任务已清空。");
+            restartedScopesRef.current.activity = true;
+            setRuntimeRestartMessage(formatRuntimeRestartMessage(restartedScopesRef.current));
           }
           activityRef.current = event.payload;
           setActivitySnapshot(event.payload);
@@ -384,7 +392,8 @@ export function useChatRuntime(): ChatRuntime {
             return;
           }
           if (current && current.runtime_id !== event.payload.runtime_id) {
-            setRuntimeRestartMessage("Backend 已重启，上一运行期的提醒已清空。");
+            restartedScopesRef.current.reminder = true;
+            setRuntimeRestartMessage(formatRuntimeRestartMessage(restartedScopesRef.current));
             reminderRequests.current.clear();
           }
           reminderRef.current = event.payload;
@@ -430,6 +439,7 @@ export function useChatRuntime(): ChatRuntime {
           setReminderSnapshot(EMPTY_REMINDER_SNAPSHOT);
           setRequestingActivityIds(new Set());
           setRequestingReminderIds(new Set());
+          restartedScopesRef.current = { activity: false, reminder: false };
           setRuntimeRestartMessage(null);
           // Settings 事件会重新触发安全 Skill 投影；在此之前不保留上一运行期的名称。
           skillFetchGenerationRef.current += 1;
@@ -479,6 +489,7 @@ export function useChatRuntime(): ChatRuntime {
       return;
     }
     const requestRuntimeId = current.runtime_id;
+    setWorkspaceErrors(currentErrors => ({ ...currentErrors, activity: null }));
     activityRequests.current.add(activityId);
     setRequestingActivityIds(new Set(activityRequests.current));
     try {
@@ -511,6 +522,7 @@ export function useChatRuntime(): ChatRuntime {
       return;
     }
     const requestRuntimeId = current.runtime_id;
+    setWorkspaceErrors(currentErrors => ({ ...currentErrors, reminder: null }));
     reminderRequests.current.add(reminderId);
     setRequestingReminderIds(new Set(reminderRequests.current));
     try {
@@ -541,6 +553,7 @@ export function useChatRuntime(): ChatRuntime {
       return;
     }
     const requestRuntimeId = current.runtime_id;
+    setWorkspaceErrors(currentErrors => ({ ...currentErrors, reminder: null }));
     reminderRequests.current.add(reminderId);
     setRequestingReminderIds(new Set(reminderRequests.current));
     try {
@@ -576,6 +589,7 @@ export function useChatRuntime(): ChatRuntime {
     ) {
       return;
     }
+    setWorkspaceErrors(currentErrors => ({ ...currentErrors, reminder: null }));
     reminderIds.forEach(id => reminderRequests.current.add(id));
     setRequestingReminderIds(new Set(reminderRequests.current));
     try {
@@ -668,11 +682,25 @@ export function useChatRuntime(): ChatRuntime {
     }
   }
 
+  const clearMaterialMutationError = useCallback(() => {
+    setMaterialMutationError(null);
+  }, []);
+
+  const dismissRuntimeRestartMessage = useCallback(() => {
+    restartedScopesRef.current = { activity: false, reminder: false };
+    setRuntimeRestartMessage(null);
+  }, []);
+
+  const clearWorkspaceError = useCallback((scope: "activity" | "reminder") => {
+    setWorkspaceErrors(currentErrors => ({ ...currentErrors, [scope]: null }));
+  }, []);
+
   return {
     state,
     textSubmitError,
     materialContext,
     materialMutationError,
+    clearMaterialMutationError,
     voiceState: projectLegacyChatVoiceState(companionStatusState),
     companionStatus: projectCompanionStatus(companionStatusState, activitySnapshot.active),
     liveTranscript,
@@ -683,6 +711,8 @@ export function useChatRuntime(): ChatRuntime {
       requestingReminderIds,
       errors: workspaceErrors,
       runtimeRestartMessage,
+      dismissRuntimeRestartMessage,
+      clearWorkspaceError,
       enabledSkills,
       llmAccountStatus,
       llmAccountStatusError,
@@ -839,4 +869,23 @@ function readRemovedDisplayName(payload: unknown): string {
     throw new Error("material remove response is missing display name");
   }
   return displayName.trim();
+}
+
+/**
+ * 合并任务与提醒的重启提示，避免两条重启快照互相覆盖并统一产品术语。
+ *
+ * Args:
+ *   scopes: 当前重启周期内已观察到变化的工作区类别。
+ *
+ * Returns:
+ *   面向用户的自然中文重启提示。
+ */
+function formatRuntimeRestartMessage(scopes: { activity: boolean; reminder: boolean }): string {
+  if (scopes.activity && scopes.reminder) {
+    return "NearMate 本地服务已重启，上一运行期的任务和提醒已清空。";
+  }
+  if (scopes.activity) {
+    return "NearMate 本地服务已重启，上一运行期的任务已清空。";
+  }
+  return "NearMate 本地服务已重启，上一运行期的提醒已清空。";
 }

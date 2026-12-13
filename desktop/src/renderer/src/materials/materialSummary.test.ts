@@ -40,6 +40,7 @@ describe("materialSummary", () => {
           kind: "selected_text",
           mediaClass: "text",
           displayName: "选中文本.txt",
+          fullDisplayName: "选中文本.txt",
           path: "G:\\docs\\report.md",
           thumbnailDataUrl: null
         },
@@ -48,6 +49,7 @@ describe("materialSummary", () => {
           kind: "selected_image",
           mediaClass: "text",
           displayName: "选中图片.png",
+          fullDisplayName: "选中图片.png",
           path: "G:\\docs\\report.md",
           thumbnailDataUrl: null
         }

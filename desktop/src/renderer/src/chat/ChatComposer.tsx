@@ -1,4 +1,14 @@
-import { type ChangeEvent, type FormEvent, type KeyboardEvent, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type Dispatch,
+  type FormEvent,
+  type KeyboardEvent,
+  type SetStateAction,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState
+} from "react";
 import { Paperclip } from "lucide-react";
 import {
   type ComposerPasteDisposition,
@@ -23,8 +33,12 @@ export type ChatComposerAttachment = {
 export type ChatComposerProps = {
   errorMessage: string | null;
   isSubmissionDisabled?: boolean;
+  hasStagedMaterials?: boolean;
+  draft?: string;
+  onDraftChange?(draft: string): void;
   onPasteText?(text: string): Promise<ComposerPasteDisposition>;
-  onPasteImage?(): Promise<void>;
+  onPasteImage?(): Promise<"material" | "empty" | void>;
+  onPasteFiles?(files: File[]): Promise<boolean>;
   onSelectFiles?(files: File[]): Promise<void>;
   onFocus?(): void;
   onSubmit(input: { messageText: string }): Promise<void>;
@@ -37,13 +51,29 @@ export type ChatComposerProps = {
 export function ChatComposer({
   errorMessage,
   isSubmissionDisabled = false,
+  hasStagedMaterials = false,
+  draft: controlledDraft,
+  onDraftChange,
   onPasteText,
   onPasteImage,
+  onPasteFiles,
   onSelectFiles,
   onFocus,
   onSubmit
 }: ChatComposerProps) {
-  const [draft, setDraft] = useState("");
+  const [uncontrolledDraft, setUncontrolledDraft] = useState("");
+  const isControlled = controlledDraft !== undefined && onDraftChange !== undefined;
+  const draft = isControlled ? controlledDraft : uncontrolledDraft;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const setDraft: Dispatch<SetStateAction<string>> = useCallback(next => {
+    const resolved = typeof next === "function" ? next(draftRef.current) : next;
+    if (isControlled) {
+      onDraftChange(resolved);
+      return;
+    }
+    setUncontrolledDraft(resolved);
+  }, [isControlled, onDraftChange]);
   const [localIsSubmitting, setLocalIsSubmitting] = useState(false);
   const submitInFlightRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -53,11 +83,36 @@ export function ChatComposer({
     setDraft,
     textareaRef,
     onPasteText,
-    onPasteImage
+    onPasteImage,
+    onPasteFiles
   });
   const trimmedDraft = draft.trim();
   const isSubmitLocked = localIsSubmitting || pasteTransaction.isResolving;
   const canSubmit = !isSubmissionDisabled && !isSubmitLocked && trimmedDraft.length > 0;
+  const activeErrorMessage = pasteTransaction.errorMessage ?? errorMessage;
+  const submitButtonTitle = isSubmissionDisabled
+    ? (errorMessage ?? "助手当前暂时无法回复")
+    : pasteTransaction.isResolving
+      ? "正在处理粘贴内容"
+      : localIsSubmitting
+        ? "正在发送消息"
+        : !trimmedDraft
+          ? (hasStagedMaterials ? "请先输入你想对材料说的话" : "输入消息后即可发送")
+          : "发送（Enter）";
+
+  // 粘贴多行短文本或窗口收起再展开恢复草稿时不会触发 onInput，需随 draft 同步高度。
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      return;
+    }
+    if (!draft) {
+      textarea.style.height = "44px";
+      return;
+    }
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.max(44, Math.min(textarea.scrollHeight, 112))}px`;
+  }, [draft]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -88,9 +143,13 @@ export function ChatComposer({
 
   /**
    * handleComposerKeyDown 让 Enter 符合聊天软件直觉：直接发送；Shift+Enter 留给换行。
+   * 拦截输入法组合期回车，避免中文拼音选词或上屏英文时误发半截消息。
    * 提交仍复用表单 submit 逻辑，保证按钮发送和键盘发送共享同一套锁与错误处理。
    */
   function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
     if (event.key !== "Enter" || event.shiftKey) {
       return;
     }
@@ -113,14 +172,19 @@ export function ChatComposer({
 
   return (
     <form className="chat-composer" onSubmit={handleSubmit}>
+      {activeErrorMessage ? (
+        <p className="chat-composer-error" role="alert">
+          {activeErrorMessage}
+        </p>
+      ) : null}
       <div className="chat-composer-input-row">
         <div className="chat-composer-tools" aria-label="输入材料操作">
           <button
             type="button"
             className="chat-composer-icon-button"
             aria-label="添加文件"
-            title="添加文件"
-            disabled={localIsSubmitting || !onSelectFiles}
+            title={pasteTransaction.isResolving ? "正在处理粘贴内容" : "添加文件"}
+            disabled={isSubmitLocked || !onSelectFiles}
             onClick={() => fileInputRef.current?.click()}
           >
             <Paperclip size={21} strokeWidth={1.8} aria-hidden="true" />
@@ -132,13 +196,11 @@ export function ChatComposer({
           disabled={localIsSubmitting}
           readOnly={pasteTransaction.isResolving}
           rows={1}
-          placeholder="输入消息..."
+          placeholder={hasStagedMaterials ? "补充你想对这些材料说的话..." : "输入消息..."}
           onFocus={onFocus}
           onInput={event => {
             pasteTransaction.clearError();
             setDraft(event.currentTarget.value);
-            event.currentTarget.style.height = "auto";
-            event.currentTarget.style.height = `${Math.min(event.currentTarget.scrollHeight, 112)}px`;
           }}
           onKeyDown={handleComposerKeyDown}
           onPaste={pasteTransaction.handlePaste}
@@ -154,14 +216,7 @@ export function ChatComposer({
         />
       </div>
       <div className="chat-composer-footer">
-        {pasteTransaction.errorMessage || errorMessage ? (
-          <p className="chat-composer-error" role="alert">
-            {pasteTransaction.errorMessage ?? errorMessage}
-          </p>
-        ) : (
-          <span />
-        )}
-        <button type="submit" disabled={!canSubmit}>
+        <button type="submit" disabled={!canSubmit} title={submitButtonTitle}>
           {pasteTransaction.isResolving ? "处理中" : isSubmitLocked ? "发送中" : "发送"}
         </button>
       </div>

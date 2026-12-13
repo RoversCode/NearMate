@@ -226,15 +226,15 @@ describe("LlmConfigPanel", () => {
 
     render(<ProviderJourney />);
     expect(screen.queryByLabelText("Qwen API Key")).toBeNull();
-    expect(screen.getByRole("link", { name: "查看本步完整教程" }).getAttribute("href")).toContain("#deepseek");
-    expect(screen.getByText(/刷新或关闭页面后，未保存的 API Key 需要重新填写/)).toBeTruthy();
+    expect(screen.getByText(/未保存的输入仅暂存在当前页面内存/)).toBeTruthy();
+    // 首次引导中 DeepSeek 默认官方服务地址折叠在可展开区域内，聚焦 API Key 输入。
+    expect((screen.getByText(/自定义服务地址/).parentElement as HTMLDetailsElement).open).toBe(false);
     const next = screen.getByRole("button", { name: "下一步：连接 Qwen" }) as HTMLButtonElement;
     expect(next.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("DeepSeek API Key"), { target: { value: " deepseek-draft " } });
     fireEvent.click(next);
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("DeepSeek API Key")).toBeNull();
-    expect(screen.getByRole("link", { name: "查看本步完整教程" }).getAttribute("href")).toContain("#qwen");
     fireEvent.change(screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）"), { target: { value: " workspace_next " } });
     fireEvent.change(screen.getByLabelText("Qwen API Key"), { target: { value: " qwen-draft " } });
     fireEvent.click(screen.getByRole("button", { name: "验证两家连接并继续" }));
@@ -250,11 +250,11 @@ describe("LlmConfigPanel", () => {
     expect((screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）") as HTMLInputElement).value).toBe(" workspace_next ");
   });
 
-  it("初始化说明两家服务的用途、独立计费和获取方式，并显示真正的字段标签", () => {
+  it("初始化说明两家服务的用途、独立计费和获取方式，并显示真正的字段标签与密钥显隐", () => {
     renderPanel(createLlmConfig("workspace_123"), undefined, "onboarding");
 
-    expect(screen.getByText(/DeepSeek 负责日常对话和对话记忆/)).toBeTruthy();
-    expect(screen.getByText(/API Key 是模型厂商给你的访问密钥/).textContent).toContain("厂商单独计费");
+    expect(screen.getByText(/DeepSeek 负责日常对话和记忆压缩/)).toBeTruthy();
+    expect(screen.getByText(/第三方厂商独立计费/)).toBeTruthy();
     for (const label of ["没有 API Key？查看获取步骤", "没有 API Key 或工作空间 ID？查看获取步骤"]) {
       const help = screen.getByText(label);
       expect((help.parentElement as HTMLDetailsElement).open).toBe(false);
@@ -268,8 +268,32 @@ describe("LlmConfigPanel", () => {
       const input = screen.getByLabelText(name) as HTMLInputElement;
       expect(Array.from(input.labels ?? []).map((label) => label.textContent)).toContain(name);
     }
-    expect(screen.getAllByText("已保存 API Key，留空会保留；填写新值才会替换。")).toHaveLength(2);
+    const deepseekKey = screen.getByLabelText("DeepSeek API Key") as HTMLInputElement;
+    expect(deepseekKey.type).toBe("password");
+    fireEvent.click(screen.getByRole("button", { name: "显示 DeepSeek API Key" }));
+    expect(deepseekKey.type).toBe("text");
+    expect(screen.getAllByText("已保存密钥，留空会保留；填写新值才会替换。")).toHaveLength(2);
     expect((screen.getByText("高级：模型与职责绑定").parentElement as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it("第 2 步报错指向 DeepSeek 时提供返回修改 DeepSeek 的快捷按钮", () => {
+    const onBack = vi.fn();
+    render(
+      <LlmConfigPanel
+        config={createLlmConfig("workspace_123")}
+        description="测试说明"
+        errorMessage="DeepSeek 鉴权失败，请检查 API Key"
+        isSaving={false}
+        mode="onboarding"
+        onBack={onBack}
+        onSubmit={vi.fn(async () => false)}
+        onboardingProvider="qwen"
+        supportedModels={createSupportedModels()}
+        title="连接 Qwen"
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回修改 DeepSeek" }));
+    expect(onBack).toHaveBeenCalledOnce();
   });
 
   it("初始化必须填写 Qwen 工作空间 ID，即使 API Key 已经保存", () => {
@@ -321,7 +345,7 @@ describe("LlmConfigPanel", () => {
     renderPanel(config, onSubmit, "onboarding");
 
     expect((screen.getByText("高级：模型与职责绑定").parentElement as HTMLDetailsElement).open).toBe(true);
-    expect(screen.getByRole("alert").textContent).toContain("之前选择的部分模型已停用");
+    expect(screen.getByText(/之前选择的部分模型已停用/)).toBeTruthy();
     expect((screen.getByLabelText("foreground 模型") as HTMLSelectElement).value).toBe(retiredId);
     fireEvent.click(screen.getByRole("button", { name: "验证并继续" }));
     await waitFor(() => expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -368,12 +392,12 @@ describe("LlmConfigPanel", () => {
     expect((screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）") as HTMLInputElement).value).toBe("new-workspace");
   });
 
-  it("展示保存接口返回的 Provider 连通性错误", () => {
-    render(
+  it("展示保存接口返回的 Provider 连通性错误且不叠加双前缀", () => {
+    const { rerender } = render(
       <LlmConfigPanel
         config={createLlmConfig("workspace_123")}
         description="测试说明"
-        errorMessage="保存 LLM 配置失败：LLM Provider 连通性检查失败：Qwen [qwen]：authentication_failed"
+        errorMessage="保存 LLM 配置失败：Qwen 鉴权失败，请检查 API Key。"
         isSaving={false}
         onSubmit={vi.fn()}
         supportedModels={createSupportedModels()}
@@ -381,11 +405,23 @@ describe("LlmConfigPanel", () => {
       />
     );
 
-    expect(
-      screen.getByText(
-        "LLM 配置保存失败：保存 LLM 配置失败：LLM Provider 连通性检查失败：Qwen [qwen]：authentication_failed"
-      )
-    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("保存 LLM 配置失败：Qwen 鉴权失败，请检查 API Key。");
+
+    rerender(
+      <LlmConfigPanel
+        config={createLlmConfig("workspace_123")}
+        description="测试说明"
+        errorMessage="保存 LLM 配置失败：Qwen 鉴权失败，请检查 API Key。"
+        isSaving={false}
+        mode="onboarding"
+        onSubmit={vi.fn()}
+        submitLabel="验证并继续"
+        supportedModels={createSupportedModels()}
+        title="连接模型服务"
+      />
+    );
+
+    expect(screen.getByRole("alert").textContent).toBe("连接验证未通过：Qwen 鉴权失败，请检查 API Key。");
   });
 
   it("Qwen 凭据只展示 WorkspaceId，并以 schema v2 保存", async () => {
@@ -405,10 +441,10 @@ describe("LlmConfigPanel", () => {
       />
     );
 
-    const workspaceInput = screen.getByLabelText("qwen WorkspaceId") as HTMLInputElement;
+    const workspaceInput = screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）") as HTMLInputElement;
     expect(workspaceInput.value).toBe("workspace_123");
     fireEvent.change(workspaceInput, { target: { value: " workspace_next " } });
-    fireEvent.change(screen.getByLabelText("qwen API Key"), { target: { value: " qwen-key " } });
+    fireEvent.change(screen.getByLabelText("Qwen API Key"), { target: { value: " qwen-key " } });
     fireEvent.click(screen.getByRole("button", { name: "保存 LLM 配置" }));
 
     await waitFor(() => {
@@ -437,9 +473,9 @@ describe("LlmConfigPanel", () => {
   it("Qwen 完整 URL 反解析失败时保留原值并提示异常", () => {
     renderPanel(createLlmConfig("https://legacy-qwen.example.com/compatible-mode/v1"));
 
-    const workspaceInput = screen.getByLabelText("qwen WorkspaceId") as HTMLInputElement;
+    const workspaceInput = screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）") as HTMLInputElement;
     expect(workspaceInput.value).toBe("https://legacy-qwen.example.com/compatible-mode/v1");
-    expect(screen.getByText("当前 Qwen 地址无法识别，请重新填写 WorkspaceId。")).toBeTruthy();
+    expect(screen.getByText("当前 Qwen 地址无法识别，请直接填写工作空间 ID（WorkspaceId）。")).toBeTruthy();
   });
 
   it("用户开始编辑后，迟到的配置刷新不能覆盖当前草稿", async () => {
@@ -456,8 +492,8 @@ describe("LlmConfigPanel", () => {
         title="LLM 配置"
       />
     );
-    const workspaceInput = screen.getByLabelText("qwen WorkspaceId") as HTMLInputElement;
-    const apiKeyInput = screen.getByLabelText("qwen API Key") as HTMLInputElement;
+    const workspaceInput = screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）") as HTMLInputElement;
+    const apiKeyInput = screen.getByLabelText("Qwen API Key") as HTMLInputElement;
 
     fireEvent.change(workspaceInput, { target: { value: "workspace_user_draft" } });
     fireEvent.change(apiKeyInput, { target: { value: "user-secret" } });
@@ -552,11 +588,11 @@ describe("LlmConfigPanel", () => {
     });
   });
 
-  it("Cognitive 缺少 Qwen 凭据时阻止保存", () => {
+  it("Cognitive 缺少 Qwen 凭据时阻止保存并用中文提示缺失项", () => {
     renderPanel(createLlmConfig("workspace_123", false));
 
-    expect(screen.getByText("LLM 配置未完成：qwen.api_key")).toBeTruthy();
-    expect(screen.getByText("请补齐所有现役模型绑定所需的厂商端点和 API Key。")).toBeTruthy();
+    expect(screen.getByText("LLM 配置未完成：缺少 Qwen API Key")).toBeTruthy();
+    expect(screen.getByText("请补齐所有现役模型绑定所需的厂商地址与 API Key。")).toBeTruthy();
     expect((screen.getByRole("button", { name: "保存 LLM 配置" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -603,6 +639,42 @@ describe("LlmConfigPanel", () => {
         })
       );
     });
+  });
+
+  it("修改后手动改回已保存值自动解除脏状态，点击放弃修改可一键还原输入与绑定", () => {
+    const onDirtyChange = vi.fn();
+    const onClearFeedback = vi.fn();
+    render(
+      <LlmConfigPanel
+        config={createLlmConfig("workspace_123")}
+        description="测试说明"
+        errorMessage="保存 LLM 配置失败：网络超时"
+        isSaving={false}
+        onClearFeedback={onClearFeedback}
+        onDirtyChange={onDirtyChange}
+        onSubmit={vi.fn().mockResolvedValue(true)}
+        supportedModels={createSupportedModels()}
+        title="LLM 配置"
+      />
+    );
+
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    const workspaceInput = screen.getByLabelText("Qwen 工作空间 ID（WorkspaceId）") as HTMLInputElement;
+    const summarySelect = screen.getByLabelText("summary 模型") as HTMLSelectElement;
+
+    fireEvent.change(workspaceInput, { target: { value: "workspace_edited" } });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(onClearFeedback).toHaveBeenCalled();
+
+    // 用户手动把输入改回原值后，脏状态必须自动恢复为 false，不能黏着阻拦切页。
+    fireEvent.change(workspaceInput, { target: { value: "workspace_123" } });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.change(summarySelect, { target: { value: FLASH_ID } });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+    fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+    expect(summarySelect.value).toBe(PRO_ID);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
   });
 });
 

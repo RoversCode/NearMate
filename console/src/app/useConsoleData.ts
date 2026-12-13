@@ -23,7 +23,8 @@ import { connectControlSocket } from "../lib/controlSocket";
 import {
   initialConsoleData,
   type ConsoleData,
-  type ConsoleLoadState
+  type ConsoleLoadState,
+  type ControlConnectionState
 } from "./consoleTypes";
 
 /**
@@ -41,13 +42,14 @@ export type ConsoleDataController = {
   setBootstrapStatus: React.Dispatch<React.SetStateAction<BootstrapStatus | null>>;
   isConsoleAvailable: boolean;
   loadState: ConsoleLoadState;
+  connectionState: ControlConnectionState;
   isLoadingCharacterCard: boolean;
   characterCardLoadErrorMessage: string | null;
   streamVoxLoadErrorMessage: string | null;
   audioDeviceApplyResult: AudioDeviceApplyResult | null;
   loadConsoleData: (baseUrl: string, shouldApplyResult?: () => boolean) => Promise<void>;
   loadStreamVoxRuntimeData: (baseUrl: string, shouldApplyResult?: () => boolean) => Promise<void>;
-  loadCharacterCardData: (baseUrl: string) => Promise<void>;
+  loadCharacterCardData: (baseUrl: string, force?: boolean) => Promise<void>;
   handleSelectCharacterCard: (cardId: string) => Promise<void>;
 };
 
@@ -67,6 +69,7 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
     status: "loading",
     errorMessage: null
   });
+  const [connectionState, setConnectionState] = useState<ControlConnectionState>("connected");
   const [isLoadingCharacterCard, setIsLoadingCharacterCard] = useState(false);
   const [characterCardLoadErrorMessage, setCharacterCardLoadErrorMessage] = useState<string | null>(null);
   const [streamVoxLoadErrorMessage, setStreamVoxLoadErrorMessage] = useState<string | null>(null);
@@ -234,6 +237,7 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
         characterCards: null,
         activeCharacterCard: null,
         streamVoxRuntime: null,
+        wakeResponseCardId: null,
         wakeResponseConfig: initialConsoleData.wakeResponseConfig,
         logs
       }));
@@ -243,7 +247,11 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
       });
       consoleDataLoadedRef.current = true;
 
-      void loadStreamVoxRuntimeData(requestBaseUrl, canApplyResult);
+      if (nextBootstrapStatus.voice.is_ready) {
+        void loadStreamVoxRuntimeData(requestBaseUrl, canApplyResult);
+      } else {
+        setStreamVoxLoadErrorMessage(null);
+      }
     } catch (error) {
       if (!canApplyResult()) {
         return;
@@ -266,8 +274,8 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
    * Returns:
    *   写入角色卡卡槽和当前编辑卡。
    */
-  async function loadCharacterCardData(requestBaseUrl: string): Promise<void> {
-    if (consoleData.characterCards !== null && consoleData.activeCharacterCard !== null) {
+  async function loadCharacterCardData(requestBaseUrl: string, force = false): Promise<void> {
+    if (!force && consoleData.characterCards !== null && consoleData.activeCharacterCard !== null) {
       return;
     }
     const requestId = ++characterCardSelectionRequestRef.current;
@@ -279,10 +287,11 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
         fetchCharacterCards(requestBaseUrl),
         fetchActiveCharacterCard(requestBaseUrl)
       ]);
+      const activeCardId = activeCharacterCard.card?.meta.card_id ?? null;
       const wakeResponseConfig =
-        activeCharacterCard.card === null
+        activeCardId === null
           ? initialConsoleData.wakeResponseConfig
-          : await fetchWakeResponseConfig(requestBaseUrl, activeCharacterCard.card.meta.card_id);
+          : await fetchWakeResponseConfig(requestBaseUrl, activeCardId);
 
       if (requestId !== characterCardSelectionRequestRef.current) {
         return;
@@ -291,6 +300,7 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
         ...currentData,
         characterCards,
         activeCharacterCard,
+        wakeResponseCardId: activeCardId,
         wakeResponseConfig
       }));
     } catch (error) {
@@ -317,6 +327,17 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
   async function handleSelectCharacterCard(cardId: string): Promise<void> {
     const requestId = ++characterCardSelectionRequestRef.current;
     setCharacterCardLoadErrorMessage(null);
+    // 切换到另一张角色卡时立即清除旧卡的唤醒配置归属，避免请求在途或失败期间把 A 卡短句错绑到 B 卡。
+    setConsoleData((currentData) => {
+      if (currentData.wakeResponseCardId === cardId) {
+        return currentData;
+      }
+      return {
+        ...currentData,
+        wakeResponseCardId: null,
+        wakeResponseConfig: initialConsoleData.wakeResponseConfig
+      };
+    });
     try {
       const nextConfig = await fetchWakeResponseConfig(baseUrl, cardId);
       if (requestId !== characterCardSelectionRequestRef.current) {
@@ -324,12 +345,18 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
       }
       setConsoleData((currentData) => ({
         ...currentData,
+        wakeResponseCardId: cardId,
         wakeResponseConfig: nextConfig
       }));
     } catch (error) {
       if (requestId !== characterCardSelectionRequestRef.current) {
         return;
       }
+      setConsoleData((currentData) => ({
+        ...currentData,
+        wakeResponseCardId: null,
+        wakeResponseConfig: initialConsoleData.wakeResponseConfig
+      }));
       setCharacterCardLoadErrorMessage(error instanceof Error ? error.message : "未知角色卡唤醒回复读取错误");
     }
   }
@@ -346,6 +373,7 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
       bootstrapStatusSocketSequenceRef.current = 0;
       consoleAvailableRef.current = null;
       bootstrapVoiceReadyRef.current = null;
+      setConnectionState("connected");
       setConsoleData(initialConsoleData);
     }
     let isActive = true;
@@ -371,7 +399,14 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
 
   useEffect(() => {
     const connection = connectControlSocket(baseUrl, {
+      onOpen() {
+        setConnectionState("connected");
+      },
+      onClose() {
+        setConnectionState("reconnecting");
+      },
       onMessage(message) {
+        setConnectionState("connected");
         // Bootstrap 已明确失效后，旧连接上迟到的普通业务事件也不能重新填充已淘汰快照。
         if (
           message.type !== "bootstrap.status_changed"
@@ -408,6 +443,14 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
               streamVoxLoadRequestRef.current += 1;
               setConsoleData(currentData => ({ ...currentData, streamVoxRuntime: null }));
               setStreamVoxLoadErrorMessage(null);
+              if (!consoleDataLoadedRef.current) {
+                // 若首屏恰逢断线失败尚未载入基础设置，重连收到可继续管理的语音重配状态时必须补拉基础数据。
+                setLoadState({
+                  status: "loading",
+                  errorMessage: null
+                });
+                void loadConsoleData(baseUrl, undefined, message.payload);
+              }
               return;
             }
             // Bootstrap 失效意味着普通控制台快照已经不再可信；
@@ -483,6 +526,7 @@ export function useConsoleData(baseUrl: string): ConsoleDataController {
     setBootstrapStatus,
     isConsoleAvailable: bootstrapStatus !== null && isConsoleAvailableForStatus(bootstrapStatus, consoleDataLoadedRef.current),
     loadState,
+    connectionState,
     isLoadingCharacterCard,
     characterCardLoadErrorMessage,
     streamVoxLoadErrorMessage,

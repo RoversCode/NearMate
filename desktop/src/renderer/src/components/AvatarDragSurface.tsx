@@ -38,10 +38,35 @@ export function AvatarDragSurface({
    * draggingRef 保存当前透明拖拽层是否已经接管一轮拖拽。
    * 使用 ref 而不是 state，是为了避免高频 pointermove 触发 React 重渲染影响拖拽手感。
    */
+  const pointerDownRef = useRef(false);
+  const primaryButtonReportedRef = useRef(false);
   const draggingRef = useRef(false);
   const dragStartPointRef = useRef<AvatarDragPoint | null>(null);
   const movedBeyondTapThresholdRef = useRef(false);
   const pointerTapHandledRef = useRef(false);
+
+  function abortActivePointerGesture(target?: EventTarget & HTMLDivElement, pointerId?: number): void {
+    if (!pointerDownRef.current) {
+      return;
+    }
+    const wasDragging = draggingRef.current;
+    pointerDownRef.current = false;
+    primaryButtonReportedRef.current = false;
+    draggingRef.current = false;
+    dragStartPointRef.current = null;
+    movedBeyondTapThresholdRef.current = false;
+    pointerTapHandledRef.current = false;
+    if (target && typeof pointerId === "number") {
+      try {
+        target.releasePointerCapture?.(pointerId);
+      } catch {
+        // 浏览器已主动收回指针捕获时忽略重复释放异常。
+      }
+    }
+    if (wasDragging) {
+      onDragEnd?.();
+    }
+  }
 
   /**
    * 模型尚未加载或 fallback 尚未提供可靠边界时，不创建拖拽层。
@@ -66,32 +91,44 @@ export function AvatarDragSurface({
         }
 
         event.preventDefault();
-        draggingRef.current = true;
+        pointerDownRef.current = true;
+        primaryButtonReportedRef.current = (event.buttons & 1) === 1;
+        draggingRef.current = false;
         dragStartPointRef.current = { screenX: event.screenX, screenY: event.screenY };
         movedBeyondTapThresholdRef.current = false;
         pointerTapHandledRef.current = false;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        onDragStart?.({ screenX: event.screenX, screenY: event.screenY });
       }}
       onPointerMove={event => {
         /**
-         * 只有已经由左键按下开启的拖拽，才把移动坐标继续交给主进程。
-         * 这能避免单纯悬停在模型上时持续发送窗口移动 IPC。
+         * 只有位移超过轻点阈值（4px）后才真正通知主进程开启拖拽，
+         * 避免每次普通轻点都触发主进程 drag-start/drag-end 同步写盘。
          */
-        if (!draggingRef.current) {
+        if (!pointerDownRef.current) {
+          return;
+        }
+        // 拖拽途中若因 Alt+Tab / 快捷键隐藏而在窗外松开左键，回到窗口上方时主动收口，杜绝无按键粘连移动。
+        if (primaryButtonReportedRef.current && (event.buttons & 1) === 0) {
+          abortActivePointerGesture(event.currentTarget, event.pointerId);
           return;
         }
 
         const startPoint = dragStartPointRef.current;
-        if (
-          startPoint !== null &&
-          Math.hypot(
-            event.screenX - startPoint.screenX,
-            event.screenY - startPoint.screenY
-          ) > TAP_MOVEMENT_THRESHOLD_PX
-        ) {
+        if (!draggingRef.current) {
+          if (
+            startPoint === null ||
+            Math.hypot(
+              event.screenX - startPoint.screenX,
+              event.screenY - startPoint.screenY
+            ) <= TAP_MOVEMENT_THRESHOLD_PX
+          ) {
+            return;
+          }
           movedBeyondTapThresholdRef.current = true;
+          draggingRef.current = true;
+          onDragStart?.(startPoint);
         }
+
         onDragMove?.({ screenX: event.screenX, screenY: event.screenY });
       }}
       onPointerCancel={event => {
@@ -99,23 +136,17 @@ export function AvatarDragSurface({
          * 系统取消指针序列时必须主动结束拖拽。
          * 否则窗口穿透状态可能停留在 dragging，导致后续悬停与点击表现不一致。
          */
-        if (!draggingRef.current) {
-          return;
-        }
-
-        draggingRef.current = false;
-        dragStartPointRef.current = null;
-        movedBeyondTapThresholdRef.current = false;
-        pointerTapHandledRef.current = false;
-        event.currentTarget.releasePointerCapture?.(event.pointerId);
-        onDragEnd?.();
+        abortActivePointerGesture(event.currentTarget, event.pointerId);
+      }}
+      onLostPointerCapture={() => {
+        // 系统切焦或窗口隐藏丢失指针捕获但未派发 pointerup 时，同步收口主进程拖拽态。
+        abortActivePointerGesture();
       }}
       onPointerUp={event => {
         /**
-         * 鼠标释放代表本轮窗口拖拽结束。
-         * 这里释放指针捕获，并通知主进程把壳层状态从 dragging 收回到悬停锚点。
+         * 鼠标释放代表本轮交互结束：真正拖过才通知主进程落盘，否则按轻点处理。
          */
-        if (!draggingRef.current) {
+        if (!pointerDownRef.current) {
           return;
         }
 
@@ -125,11 +156,20 @@ export function AvatarDragSurface({
           event.screenY - startPoint.screenY
         ) > TAP_MOVEMENT_THRESHOLD_PX;
         movedBeyondTapThresholdRef.current ||= releasedBeyondTapThreshold;
+        const wasDragging = draggingRef.current;
         const shouldTriggerTap = !movedBeyondTapThresholdRef.current;
+        pointerDownRef.current = false;
+        primaryButtonReportedRef.current = false;
         draggingRef.current = false;
         dragStartPointRef.current = null;
-        event.currentTarget.releasePointerCapture?.(event.pointerId);
-        onDragEnd?.();
+        try {
+          event.currentTarget.releasePointerCapture?.(event.pointerId);
+        } catch {
+          // 捕获已被提前释放时忽略异常。
+        }
+        if (wasDragging) {
+          onDragEnd?.();
+        }
         if (shouldTriggerTap) {
           pointerTapHandledRef.current = true;
           onTap?.();

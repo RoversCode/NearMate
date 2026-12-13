@@ -1,4 +1,5 @@
-import { app, clipboard, dialog, globalShortcut, screen, shell, type BrowserWindow, type Tray } from "electron";
+import { app, clipboard, dialog, globalShortcut, Notification, screen, shell, type BrowserWindow, type Tray } from "electron";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerAppLifecycleHandlers } from "./appLifecycle";
@@ -27,7 +28,7 @@ import { createMaterialDeliveryFeedbackService } from "./services/materialDelive
 import { createMaterialCommandService } from "./services/materialCommandService";
 import { createMaterialsClient } from "./services/materialsClient";
 import { createManagedMaterialAssetStore } from "./services/managedMaterialAssetStore";
-import { createRuntimeContextEventWatcher } from "./services/runtimeContextEventWatcher";
+import { createRuntimeContextEventWatcher, type RuntimeShellActivityStatus } from "./services/runtimeContextEventWatcher";
 import { createActiveWindowTitleProvider } from "./services/windowsActiveWindow";
 import { createTurnSubmissionService } from "./services/turnSubmissionService";
 import { createTurnSubmissionsClient } from "./services/turnSubmissionsClient";
@@ -51,7 +52,8 @@ import {
 import { createAvatarModelLayoutStore } from "./stores/avatarModelLayoutStore";
 import {
   createTrayRuntime,
-  destroyTrayRuntime
+  destroyTrayRuntime,
+  updateTrayRuntime
 } from "./trayRuntime";
 import {
   createAvatarWindowInteractionController
@@ -97,6 +99,8 @@ let liveKitSupervisor: ManagedLiveKitSupervisor | null = null;
 let hasFinishedBootstrap = false;
 let pendingRuntimeTermination: { termination: BackendUnexpectedTermination; service: "backend" | "livekit" } | null = null;
 let isRuntimeFailureNoticeVisible = false;
+let isQuitConfirmationOpen = false;
+const activeBackgroundNotifications = new Set<Notification>();
 
 /**
  * windowIdentities 在窗口创建时记录可信 WebContents 身份，供所有 renderer 上行 IPC 授权。
@@ -138,7 +142,29 @@ const managedMaterialAssetStore = createManagedMaterialAssetStore({
  */
 const materialDeliveryFeedbackService = createMaterialDeliveryFeedbackService({
   getAvatarWindow: () => runtime?.avatarWindow ?? null,
-  getChatWindow: () => runtime?.chatWindow ?? null
+  getChatWindow: () => runtime?.chatWindow ?? null,
+  onBackgroundNotification(feedback) {
+    try {
+      if (typeof Notification !== "function" || !Notification.isSupported?.()) {
+        return;
+      }
+      const notification = new Notification({
+        title: "NearMate 选区材料",
+        body: feedback.text,
+        silent: true
+      });
+      activeBackgroundNotifications.add(notification);
+      const releaseNotification = () => {
+        activeBackgroundNotifications.delete(notification);
+      };
+      notification.on?.("click", releaseNotification);
+      notification.on?.("close", releaseNotification);
+      notification.on?.("failed", releaseNotification);
+      notification.show();
+    } catch {
+      // 通知不可用时保留本地日志，不打断用户操作。
+    }
+  }
 });
 
 /**
@@ -170,6 +196,13 @@ const avatarInteraction = createAvatarWindowInteractionController(
  * tray 作为系统级常驻入口，必须由 bootstrap 显式持有并在重建前主动销毁。
  */
 let tray: Tray | null = null;
+let unsubscribeTraySettings: (() => void) | null = null;
+let avatarVisibilityShortcutLabel: string | null = null;
+let runtimeShellActivityStatus: RuntimeShellActivityStatus = {
+  bootstrapReady: false,
+  activeActivityCount: 0,
+  ringingReminderCount: 0
+};
 
 const appLifecycle = registerAppLifecycleHandlers({
   getRuntime: () => runtime,
@@ -193,7 +226,13 @@ export async function bootstrap(): Promise<void> {
   app.on("second-instance", () => {
     // 启动交接前仍由进度窗承载反馈，重复启动不能绕过首次显示门闩。
     if (!hasFinishedBootstrap || appLifecycle.isAppQuitting()) return;
-    const avatarWindow = runtime?.avatarWindow;
+    if (!runtime) return;
+    // 经由状态机统一召回至置顶态，避免虚拟形象隐藏时直接 show 造出交互失效的僵尸窗口。
+    if (runtime.companionSummonController.summonCompanionEntry) {
+      runtime.companionSummonController.summonCompanionEntry();
+      return;
+    }
+    const avatarWindow = runtime.avatarWindow;
     if (!avatarWindow || avatarWindow.isDestroyed()) return;
     avatarWindow.showInactive();
     avatarWindow.moveTop();
@@ -201,7 +240,11 @@ export async function bootstrap(): Promise<void> {
   try {
     if (app.isPackaged) {
       avatarInteraction.holdFirstShow();
-      startupProgressWindow = createStartupProgressWindow();
+      startupProgressWindow = createStartupProgressWindow({
+        onUserCancel: () => {
+          app.quit();
+        }
+      });
       updateStartupProgress(4, "正在启动 NearMate", "正在检查安装资源和本机运行环境。", 12);
     }
     if (app.isPackaged) {
@@ -240,6 +283,7 @@ export async function bootstrap(): Promise<void> {
     }
     updateStartupProgress(85, "正在准备运行环境", "正在整理本次启动需要的本地材料。", 90);
     await managedMaterialAssetStore.prepareRuntime();
+    if (appLifecycle.isAppQuitting()) return;
     void cleanupLegacyEnvironmentSnapshots(app.getPath("userData")).catch(error => {
       console.warn("[companion-main] legacy environment snapshot cleanup failed", error);
     });
@@ -251,6 +295,7 @@ export async function bootstrap(): Promise<void> {
       app.setAppUserModelId("desktop.virtual.companion");
     }
 
+    if (appLifecycle.isAppQuitting()) return;
     registerShellIpcHandlers({
       windowIdentities,
       getRuntime: () => runtime,
@@ -264,8 +309,10 @@ export async function bootstrap(): Promise<void> {
     });
     updateStartupProgress(90, "正在读取桌面设置", "正在同步设置和运行期状态。", 94);
     await services.controlSettingsSyncService.start();
+    if (appLifecycle.isAppQuitting()) return;
     updateStartupProgress(94, "正在注册快捷键", "正在接通桌面入口。", 97);
     await services.desktopShortcutRegistryService.start();
+    if (appLifecycle.isAppQuitting()) return;
     updateStartupProgress(97, "正在准备桌面窗口", "正在后台加载 NearMate 的桌面入口。", 99);
     await services.runtimeContextEventWatcher.start();
 
@@ -308,6 +355,14 @@ export async function bootstrap(): Promise<void> {
  */
 async function notifyRuntimeServiceTermination(termination: BackendUnexpectedTermination, service: "backend" | "livekit" = "backend"): Promise<void> {
   if (appLifecycle.isAppQuitting()) return;
+  if (service === "backend") {
+    runtimeShellActivityStatus = {
+      ...runtimeShellActivityStatus,
+      activeActivityCount: 0,
+      ringingReminderCount: 0
+    };
+    refreshTray();
+  }
   if (!hasFinishedBootstrap) {
     pendingRuntimeTermination = { termination, service };
     return;
@@ -320,17 +375,21 @@ async function notifyRuntimeServiceTermination(termination: BackendUnexpectedTer
   try {
     const result = await dialog.showMessageBox({
       type: "error",
-      title: service === "livekit" ? "NearMate 语音服务已停止" : "NearMate 后台服务已停止",
-      message: service === "livekit" ? "本地语音服务意外停止" : "NearMate 后台服务意外停止",
-      detail: `聊天和初始化暂时无法继续。请退出并重新打开 NearMate；如果再次出现，请查看诊断日志。\n\n退出码：${exitCode}`,
-      buttons: ["查看诊断日志", "退出 NearMate", "稍后处理"],
-      defaultId: 0,
-      cancelId: 2,
+      title: service === "livekit" ? "NearMate 本地语音服务已停止" : "NearMate 本地服务已停止",
+      message: service === "livekit" ? "本地语音服务意外停止" : "NearMate 本地服务意外停止",
+      detail: `聊天和初始化暂时无法继续。你可以重新启动 NearMate，或查看诊断日志排查原因。\n\n退出码：${exitCode}`,
+      buttons: ["查看诊断日志", "退出 NearMate", "重启 NearMate", "稍后处理"],
+      defaultId: 2,
+      cancelId: 3,
       noLink: true
     });
     if (appLifecycle.isAppQuitting()) return;
-    if (result.response === 0) shell.showItemInFolder(termination.logPath);
+    if (result.response === 0) await revealDiagnosticLog(termination.logPath);
     if (result.response === 1) app.quit();
+    if (result.response === 2) {
+      app.relaunch?.();
+      app.quit();
+    }
   } catch {
     // 原生对话框不可用时保留监督器已写入的日志，不能再制造未处理异常。
     console.error("[companion-main] 无法显示运行组件退出提示");
@@ -430,7 +489,11 @@ function ensureDesktopServices(): DesktopServices {
     httpBaseUrl: controlHttpBaseUrl,
     environmentSnapshot: environmentSnapshotService,
     managedAssetStore: managedMaterialAssetStore,
-    materialFeedback: materialDeliveryFeedbackService
+    materialFeedback: materialDeliveryFeedbackService,
+    onShellStatusChanged(status) {
+      runtimeShellActivityStatus = status;
+      refreshTray();
+    }
   });
 
   /**
@@ -438,6 +501,13 @@ function ensureDesktopServices(): DesktopServices {
    */
   const controlSettingsSyncService = createControlSettingsSyncService({
     httpBaseUrl: controlHttpBaseUrl
+  });
+  unsubscribeTraySettings?.();
+  unsubscribeTraySettings = controlSettingsSyncService.subscribe(settings => {
+    avatarVisibilityShortcutLabel = settings.avatarVisibilityShortcut.enabled
+      ? settings.avatarVisibilityShortcut.accelerator
+      : null;
+    refreshTray();
   });
 
   /**
@@ -483,12 +553,15 @@ function ensureDesktopServices(): DesktopServices {
         try {
           const items = await selectedContentCaptureService.captureSelectedContent();
           if (items.length === 0) {
-            materialDeliveryFeedbackService.notifyMaterialWarning("未检测到可添加的选中内容");
+            const feedback = materialDeliveryFeedbackService.notifyMaterialWarning("未检测到可添加的选中内容");
+            materialDeliveryFeedbackService.notifySelectionFallbackIfHidden?.(feedback);
             return;
           }
-          await materialCommandService.add(items);
+          const result = await materialCommandService.add(items);
+          materialDeliveryFeedbackService.notifySelectionFallbackIfHidden?.(result?.feedback ?? null);
         } catch (error) {
-          materialDeliveryFeedbackService.notifyMaterialWarning("添加选中内容失败，请重试");
+          const feedback = materialDeliveryFeedbackService.notifyMaterialWarning("添加选中内容失败，请重试");
+          materialDeliveryFeedbackService.notifySelectionFallbackIfHidden?.(feedback);
           throw error;
         }
       }
@@ -538,6 +611,9 @@ async function createRuntime(): Promise<ShellRuntime> {
       isAppQuitting: appLifecycle.isAppQuitting,
       onRuntimeClosed: input => {
         teardownRuntime(input);
+      },
+      onShellStateChanged: () => {
+        refreshTray();
       },
       waitForFirstPaint: app.isPackaged
     });
@@ -613,6 +689,8 @@ function teardownRuntime(input?: { closingWindow?: BrowserWindow }): void {
 async function teardownBeforeQuit(): Promise<void> {
   avatarInteraction.holdFirstShow();
   avatarInteraction.reset();
+  unsubscribeTraySettings?.();
+  unsubscribeTraySettings = null;
   closeStartupProgressWindow();
   const deadline = Date.now() + 5_000;
   await runTeardownStep("停止 AEC sidecar", () => {
@@ -746,11 +824,44 @@ async function runTeardownRecovery(
 async function abortStartup(error: unknown): Promise<never> {
   avatarInteraction.holdFirstShow();
   const message = error instanceof Error ? error.message : String(error);
-  const isStartupTimeout = error instanceof Error && "failureCode" in error && error.failureCode === "startup_timeout";
-  // 超时有明确的模型加载阶段说明，不能再附加“重新安装”让用户误以为安装资源已损坏。
-  const timeoutMessage = isStartupTimeout && error.cause instanceof Error
+  const failureCode = error instanceof Error && "failureCode" in error && typeof error.failureCode === "string"
+    ? error.failureCode
+    : null;
+  const isStartupTimeout = failureCode === "startup_timeout";
+  const isPortOccupied = failureCode === "control_port_occupied" || message.includes("端口") && message.includes("占用");
+  const isResourceCorrupted =
+    message.includes("安装资源损坏或缺失") ||
+    message.includes("托盘图标资源无效") ||
+    message.includes("Unable to resolve window asset path");
+  const isLiveKitError = message.includes("本地语音服务");
+  const logPath = error instanceof Error && "logPath" in error && typeof error.logPath === "string"
+    ? error.logPath
+    : join(app.getPath("userData"), "logs", isLiveKitError ? "livekit-runtime.log" : "backend-startup.log");
+
+  // 按故障类型提供精准建议，避免端口占用或超时误导用户重装整个安装包。
+  const timeoutMessage = isStartupTimeout && error instanceof Error && error.cause instanceof Error
     ? error.cause.message
-    : "本地模型未能在限定时间内完成加载。请重新打开 NearMate；若反复出现，请查看诊断日志。";
+    : "本地模型未能在限定时间内完成加载。请点击“重试启动”；若反复出现，请查看诊断日志。";
+  const humanizedMessage = message
+    .replace(/NearMate Backend/g, "NearMate 本地服务")
+    .replace(/。诊断日志：[^\n]+$/u, "");
+  const dialogTitle = isStartupTimeout
+    ? "NearMate 启动超时"
+    : isPortOccupied
+      ? "NearMate 已在运行或端口被占用"
+      : "NearMate 启动失败";
+  const dialogMessage = isStartupTimeout
+    ? "本地模型未能及时完成启动"
+    : isPortOccupied
+      ? "本地服务端口被占用"
+      : "NearMate 启动失败";
+  const dialogDetail = isStartupTimeout
+    ? timeoutMessage
+    : isPortOccupied
+      ? `${humanizedMessage}\n\n请先关闭任务管理器中残留的 NearMate 进程，再点击“重试启动”。`
+      : isResourceCorrupted
+        ? `${humanizedMessage}\n\n如反复出现，请重新安装 NearMate。`
+        : `${humanizedMessage}\n\n可以点击“重试启动”，或打开诊断日志排查具体原因。`;
   console.error("[companion-main] NearMate 启动失败", error);
   closeStartupProgressWindow();
   try {
@@ -764,21 +875,38 @@ async function abortStartup(error: unknown): Promise<never> {
   try {
     const result = await dialog.showMessageBox({
       type: "error",
-      title: isStartupTimeout ? "NearMate 启动超时" : "NearMate 启动失败",
-      message: isStartupTimeout ? "本地模型未能及时完成启动" : "NearMate 启动失败",
-      detail: isStartupTimeout ? timeoutMessage : `${message}\n\n如反复出现，请关闭所有 NearMate 进程后重试，或重新安装 NearMate。`,
-      buttons: isStartupTimeout ? ["查看诊断日志", "退出"] : ["退出"],
-      cancelId: isStartupTimeout ? 1 : 0,
+      title: dialogTitle,
+      message: dialogMessage,
+      detail: dialogDetail,
+      buttons: ["查看诊断日志", "重试启动", "退出"],
+      defaultId: 1,
+      cancelId: 2,
       noLink: true
     });
-    if (isStartupTimeout && result.response === 0) {
-      shell.showItemInFolder(join(app.getPath("userData"), "logs", "backend-startup.log"));
+    if (result.response === 0) {
+      await revealDiagnosticLog(logPath);
+    } else if (result.response === 1) {
+      app.relaunch?.();
     }
   } catch {
     // 测试环境和极早期 Electron 生命周期可能没有可用的原生对话框。
   }
   app.exit(1);
   throw error;
+}
+
+/**
+ * 打开诊断日志所在目录：日志文件已落盘时直接高亮定位文件，早于日志创建阶段失败时回退打开日志或用户数据目录。
+ */
+async function revealDiagnosticLog(logPath: string): Promise<void> {
+  if (existsSync(logPath)) {
+    shell.showItemInFolder(logPath);
+    return;
+  }
+  if (typeof shell.openPath === "function") {
+    const logDirectory = dirname(logPath);
+    await shell.openPath(existsSync(logDirectory) ? logDirectory : app.getPath("userData"));
+  }
 }
 
 /**
@@ -805,19 +933,111 @@ function closeStartupProgressWindow(): void {
 }
 
 /**
- * recreateTray 为当前 shell runtime 创建新的系统托盘入口。
+ * buildTrayRuntimeInput 汇总当前托盘菜单需要的动作回调与动态状态。
  */
-function recreateTray(currentRuntime: ShellRuntime): void {
-  destroyTray();
-  tray = createTrayRuntime({
+function buildTrayRuntimeInput(currentRuntime: ShellRuntime) {
+  return {
     platformBridge: requireDesktopServices().platformBridge,
     controlHttpUrl: process.env["COMPANION_CONTROL_HTTP_URL"],
     toggleAvatarVisibility: () => {
       // 托盘与快捷键采用同一交接边界，避免提前显示或在退出中重新召回。
       if (!hasFinishedBootstrap || appLifecycle.isAppQuitting()) return;
       currentRuntime.companionSummonController.toggleCompanionEntryVisibility();
+    },
+    unpinAvatar: () => {
+      if (!hasFinishedBootstrap || appLifecycle.isAppQuitting()) return;
+      currentRuntime.companionSummonController.unpinCompanionEntry?.();
+    },
+    toggleChat: () => {
+      if (!hasFinishedBootstrap || appLifecycle.isAppQuitting()) return;
+      if (currentRuntime.controller.getAvatarSummonMode() === "hidden") {
+        currentRuntime.companionSummonController.summonCompanionEntry?.();
+      }
+      currentRuntime.chatLifecycle?.toggleChat();
+    },
+    resetAvatarLayout: () => {
+      if (!hasFinishedBootstrap || appLifecycle.isAppQuitting()) return;
+      if (currentRuntime.controller.getAvatarSummonMode() === "hidden") {
+        currentRuntime.companionSummonController.summonCompanionEntry?.();
+      }
+      if (avatarInteraction.resetCurrentModelLayout(currentRuntime.avatarWindow)) {
+        currentRuntime.controller.refreshPanelPlacement();
+      }
+    },
+    requestQuit: () => {
+      void requestGuardedAppQuit();
+    },
+    getState: () => ({
+      avatarSummonMode: currentRuntime.controller.getAvatarSummonMode?.() ?? "passive_visible",
+      chatExpanded: currentRuntime.chatLifecycle?.currentMode() === "expanded",
+      bootstrapReady: runtimeShellActivityStatus.bootstrapReady,
+      avatarVisibilityShortcut: avatarVisibilityShortcutLabel,
+      activeActivityCount: runtimeShellActivityStatus.activeActivityCount,
+      ringingReminderCount: runtimeShellActivityStatus.ringingReminderCount
+    })
+  };
+}
+
+/**
+ * 托盘退出前检查是否存在活跃后台任务或响铃提醒；若有则弹轻量确认，防止误点丢工作进度。
+ */
+async function requestGuardedAppQuit(): Promise<void> {
+  if (appLifecycle.isAppQuitting() || isQuitConfirmationOpen) {
+    return;
+  }
+  const { activeActivityCount, ringingReminderCount } = runtimeShellActivityStatus;
+  if (activeActivityCount === 0 && ringingReminderCount === 0) {
+    app.quit();
+    return;
+  }
+  const reasons: string[] = [];
+  if (activeActivityCount > 0) {
+    reasons.push(`${activeActivityCount} 项后台工作正在运行`);
+  }
+  if (ringingReminderCount > 0) {
+    reasons.push(`${ringingReminderCount} 项定时提醒正在响铃`);
+  }
+  isQuitConfirmationOpen = true;
+  try {
+    const result = await dialog.showMessageBox({
+      type: "warning",
+      title: "确认退出 NearMate",
+      message: "确定要退出 NearMate 吗？",
+      detail: `当前有${reasons.join("、")}。退出后这些任务会立即停止，未处理的运行期记录也会清空。`,
+      buttons: ["继续运行", "仍然退出"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    });
+    if (appLifecycle.isAppQuitting() || result.response === 1) {
+      app.quit();
     }
-  });
+  } catch (error) {
+    console.error("[companion-main] 退出确认对话框失败", error);
+    if (appLifecycle.isAppQuitting()) {
+      app.quit();
+    }
+  } finally {
+    isQuitConfirmationOpen = false;
+  }
+}
+
+/**
+ * refreshTray 根据最新状态同步托盘右键菜单与悬停提示。
+ */
+function refreshTray(): void {
+  if (!tray || !runtime || !desktopServices) {
+    return;
+  }
+  updateTrayRuntime(tray, buildTrayRuntimeInput(runtime));
+}
+
+/**
+ * recreateTray 为当前 shell runtime 创建新的系统托盘入口。
+ */
+function recreateTray(currentRuntime: ShellRuntime): void {
+  destroyTray();
+  tray = createTrayRuntime(buildTrayRuntimeInput(currentRuntime));
 }
 
 /**

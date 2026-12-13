@@ -42,7 +42,7 @@ async def acknowledge_assistant_playout_delivery(
             failure_message=body.failure_message,
         )
     except PlayoutDeliveryNotFoundError as exception:
-        raise HTTPException(status_code=404, detail="playout delivery not found") from exception
+        raise HTTPException(status_code=404, detail="找不到对应的播报记录，可能已过期。") from exception
     except PlayoutDeliveryConflictError as exception:
         raise HTTPException(status_code=409, detail=str(exception)) from exception
 

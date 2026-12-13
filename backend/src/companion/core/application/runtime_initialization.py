@@ -564,8 +564,11 @@ def install_runtime_initialization(app, container) -> None:
     async def gate(request: Request, call_next):
         """资源尚未就绪时保留配置和诊断入口，业务请求保持阻断。"""
         path = request.url.path
-        allowed = (path.startswith(("/api/runtime/", "/api/bootstrap/", "/api/llm/", "/api/settings", "/console"))
-                   or path in {"/healthz", "/api/runtime-logs"} or request.method == "OPTIONS")
+        allowed = (
+            path.startswith(("/api/runtime/", "/api/bootstrap/", "/api/llm/", "/api/settings/", "/console"))
+            or path in {"/healthz", "/api/settings", "/api/console/logs", "/api/service-keys/qweather"}
+            or request.method == "OPTIONS"
+        )
         registered = any(getattr(route, "path_regex", None) is not None and route.path_regex.fullmatch(path)
                          for route in app.router.routes)
         if registered and path.startswith("/api/") and not allowed and runtime.bootstrap.runtime_blocked:

@@ -544,9 +544,15 @@ describe("backend supervisor", () => {
       }) as unknown as typeof fetch,
     });
 
-    await expect(supervisor.start()).rejects.toThrow(
-      `NearMate Backend 启动失败：Backend 在健康检查前退出，退出码 1。诊断日志：${join(userDataDir, "logs", "backend-startup.log")}`,
+    const failure = await supervisor.start().catch(error => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure.message).toBe(
+      "NearMate 本地服务启动失败：NearMate 本地服务在就绪前意外退出（退出码 1）"
     );
+    expect(failure).toMatchObject({
+      failureCode: "process_exited",
+      logPath: join(userDataDir, "logs", "backend-startup.log")
+    });
     const log = await readFile(join(userDataDir, "logs", "backend-startup.log"), "utf8");
     const failureLine = log.split("\n").find(line => line.includes('"event":"backend.start_failed"'));
     expect(failureLine).toContain('"failure_code":"process_exited"');
@@ -642,9 +648,11 @@ describe("backend supervisor", () => {
       }
     });
 
-    await expect(harness.supervisor.start()).rejects.toThrow(
-      /控制端口 8765 已被另一个正在运行的 NearMate Backend 实例占用.*请关闭所有 NearMate 进程后重试/s
+    const occupiedFailure = await harness.supervisor.start().catch(error => error);
+    expect(occupiedFailure.message).toMatch(
+      /本地端口 8765 已被另一个正在运行的 NearMate 本地服务占用.*请先关闭所有已打开的 NearMate 窗口或后台进程后重试/s
     );
+    expect(occupiedFailure).toMatchObject({ failureCode: "control_port_occupied" });
   });
 
   it("僵尸实例一直抢答且本次 child 不退场时，超时后仍报端口占用", async () => {
@@ -653,9 +661,11 @@ describe("backend supervisor", () => {
       startupTimeoutMs: 30
     });
 
-    await expect(harness.supervisor.start()).rejects.toThrow(
-      "控制端口 8765 已被另一个正在运行的 NearMate Backend 实例占用（健康检查超时）"
+    const timeoutOccupied = await harness.supervisor.start().catch(error => error);
+    expect(timeoutOccupied.message).toContain(
+      "本地端口 8765 已被另一个正在运行的 NearMate 本地服务占用（健康检查超时）"
     );
+    expect(timeoutOccupied).toMatchObject({ failureCode: "control_port_occupied" });
   });
 
   it("健康响应缺少身份字段时按占用处理，不被未知应答挂接", async () => {
@@ -666,9 +676,11 @@ describe("backend supervisor", () => {
       }
     });
 
-    await expect(harness.supervisor.start()).rejects.toThrow(
-      "控制端口 8765 已被另一个正在运行的 NearMate Backend 实例占用"
+    const unknownOccupied = await harness.supervisor.start().catch(error => error);
+    expect(unknownOccupied.message).toContain(
+      "本地端口 8765 已被另一个正在运行的 NearMate 本地服务占用"
     );
+    expect(unknownOccupied).toMatchObject({ failureCode: "control_port_occupied" });
   });
 
   it("单次 fetch 永不返回时仍受总启动超时约束", async () => {

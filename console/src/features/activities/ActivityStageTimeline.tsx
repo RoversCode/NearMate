@@ -10,11 +10,14 @@ type ActivityStageTimelineProps = {
   terminalStatus: string;
 };
 
-type StageRenderState = "done" | "current" | "skipped" | "pending";
+type StageRenderState = "done" | "current" | "failed" | "interrupted" | "cancelled" | "skipped" | "pending";
 
 const STATE_BADGE: Record<StageRenderState, { text: string; className: string }> = {
-  done: { text: "已完成", className: "bg-emerald-500/15 text-emerald-700" },
-  current: { text: "当前", className: "bg-amber-500/15 text-amber-700" },
+  done: { text: "已完成", className: "bg-success/15 text-success" },
+  current: { text: "进行中", className: "bg-warning/15 text-warning" },
+  failed: { text: "失败于此", className: "bg-destructive/15 text-destructive" },
+  interrupted: { text: "中断于此", className: "bg-destructive/15 text-destructive" },
+  cancelled: { text: "取消于此", className: "bg-muted text-muted-foreground" },
   skipped: { text: "已跳过", className: "bg-muted text-muted-foreground" },
   pending: { text: "未进入", className: "bg-muted text-muted-foreground" }
 };
@@ -26,7 +29,7 @@ const STATE_BADGE: Record<StageRenderState, { text: string; className: string }>
  *   props: Backend 返回的完整阶段计划、实际阶段时间线和终态状态。
  *
  * Returns:
- *   已完成、当前、已跳过与未进入阶段一目了然的时间线。
+ *   已完成、进行中、失败/中断/取消落点、已跳过与未进入阶段一目了然的时间线。
  */
 export function ActivityStageTimeline({
   stagePlan,
@@ -38,7 +41,7 @@ export function ActivityStageTimeline({
     <ol className="space-y-3">
       {stagePlan.map((entry, index) => {
         const state = states[index];
-        const period = stageTimeline.find(item => item.stage_code === entry.stage_code);
+        const period = findLatestStagePeriod(stageTimeline, entry.stage_code);
         return (
           <li className="flex items-start gap-3" key={entry.stage_code}>
             <span
@@ -50,7 +53,15 @@ export function ActivityStageTimeline({
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{entry.stage_label}</span>
-                <span className="text-xs text-muted-foreground">{STATE_BADGE[state].text}</span>
+                <span
+                  className={
+                    state === "failed" || state === "interrupted"
+                      ? "text-xs font-medium text-destructive"
+                      : "text-xs text-muted-foreground"
+                  }
+                >
+                  {STATE_BADGE[state].text}
+                </span>
               </div>
               {period !== undefined ? (
                 <p className="mt-0.5 text-xs text-muted-foreground">
@@ -69,8 +80,8 @@ export function ActivityStageTimeline({
 /**
  * 推导每个计划阶段的展示状态。
  *
- * 已进入过的阶段为已完成（终态时全部关闭），时间线最后一项在活动未结束时为当前；
- * 排在最高已进入阶段之前但未进入的为已跳过；其余为未进入。
+ * 规则：进行中活动把尚未闭合的已进入阶段标为“进行中”；失败/中断/取消终态把最后停留的
+ * 阶段标为对应异常终态，避免出现“阶段标绿已完成却在下方报该阶段失败”的自相矛盾。
  */
 function resolveStageStates(
   stagePlan: ActivityStagePlan,
@@ -82,14 +93,31 @@ function resolveStageStates(
   const highestEnteredIndex = stageTimeline.length === 0
     ? -1
     : Math.max(...stageTimeline.map(period => planCodes.indexOf(period.stage_code)));
+  const lastEnteredCode = stageTimeline.length > 0
+    ? stageTimeline[stageTimeline.length - 1].stage_code
+    : null;
+  const terminalLandingIndex = lastEnteredCode !== null && planCodes.includes(lastEnteredCode)
+    ? planCodes.indexOf(lastEnteredCode)
+    : highestEnteredIndex;
   const isTerminal = terminalStatus !== "running" &&
     terminalStatus !== "waiting_user" &&
     terminalStatus !== "cancelling";
   return planCodes.map((code, index) => {
     if (enteredCodes.has(code)) {
-      const period = stageTimeline.find(item => item.stage_code === code);
+      const period = findLatestStagePeriod(stageTimeline, code);
       if (!isTerminal && period !== undefined && period.finished_at === null) {
         return "current";
+      }
+      if (isTerminal && index === terminalLandingIndex) {
+        if (terminalStatus === "failed") {
+          return "failed";
+        }
+        if (terminalStatus === "interrupted") {
+          return "interrupted";
+        }
+        if (terminalStatus === "cancelled") {
+          return "cancelled";
+        }
       }
       return "done";
     }
@@ -98,4 +126,19 @@ function resolveStageStates(
     }
     return "pending";
   });
+}
+
+/**
+ * 读取某个阶段最近一次进入的时间记录，兼容阶段回退或重入场景。
+ */
+function findLatestStagePeriod(
+  stageTimeline: ActivityStagePeriod[],
+  stageCode: ActivityStagePeriod["stage_code"]
+): ActivityStagePeriod | undefined {
+  for (let index = stageTimeline.length - 1; index >= 0; index -= 1) {
+    if (stageTimeline[index].stage_code === stageCode) {
+      return stageTimeline[index];
+    }
+  }
+  return undefined;
 }

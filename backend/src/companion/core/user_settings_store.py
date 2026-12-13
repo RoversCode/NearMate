@@ -309,10 +309,10 @@ def _normalize_nullable_streamvox_llama_backend(candidate_value: Any, fallback_v
         fallback_value: Settings 当前兜底值。
 
     Returns:
-        None、cuda 或 vulkan；旧配置中的 auto 会回到兜底值。
+        None、cuda、vulkan 或 cpu；旧配置中的 auto 会回到兜底值。
     """
 
-    fallback_backend = fallback_value if fallback_value in {"cuda", "vulkan", None} else None
+    fallback_backend = fallback_value if fallback_value in {"cuda", "vulkan", "cpu", None} else None
     if candidate_value is None:
         return None
     if not isinstance(candidate_value, str):
@@ -321,7 +321,7 @@ def _normalize_nullable_streamvox_llama_backend(candidate_value: Any, fallback_v
     normalized_value = candidate_value.strip().lower()
     if not normalized_value:
         return None
-    if normalized_value in {"cuda", "vulkan"}:
+    if normalized_value in {"cuda", "vulkan", "cpu"}:
         return normalized_value
     return fallback_backend
 

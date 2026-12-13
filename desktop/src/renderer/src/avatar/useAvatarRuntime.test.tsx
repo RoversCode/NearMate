@@ -623,7 +623,7 @@ describe("useAvatarRuntime LiveKit session", () => {
     const capturedRuntime = latestRuntime as AvatarRuntime;
     expect(capturedRuntime.bottomBubble).toEqual({
       kind: "notice",
-      text: "麦克风不可用，去 Console 选择设备。",
+      text: "麦克风不可用，点击打开控制台选择设备。",
       ttlMs: 12000
     });
     expect(liveKitRoom.connect).toHaveBeenCalledWith(
@@ -1633,7 +1633,8 @@ describe("useAvatarRuntime LiveKit session", () => {
 
     expect(openBackgroundAgentInteraction).toHaveBeenCalledTimes(1);
     expect(openBackgroundAgentInteraction).toHaveBeenCalledWith(
-      "123e4567-e89b-42d3-a456-426614174010"
+      "123e4567-e89b-42d3-a456-426614174010",
+      { autoTriggered: true }
     );
   });
 

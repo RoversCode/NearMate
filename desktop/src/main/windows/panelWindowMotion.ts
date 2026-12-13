@@ -15,7 +15,9 @@ type PanelWindowMotionOptions = {
 type PanelWindowMotionPort = Pick<
   BrowserWindow,
   "getBounds" | "setBounds" | "show" | "isVisible"
->;
+> & {
+  isDestroyed?(): boolean;
+};
 
 /**
  * createPanelWindowMotion 创建侧边窗位移控制器。
@@ -45,6 +47,10 @@ export function createPanelWindowMotion(
     animationTimer = null;
   }
 
+  function isWindowDestroyed(): boolean {
+    return typeof window.isDestroyed === "function" && window.isDestroyed();
+  }
+
   /**
    * readTargetBounds 把 placement 合并成真实窗口 setBounds 所需结构。
    */
@@ -70,6 +76,9 @@ export function createPanelWindowMotion(
       panelSize: { width: number; height: number }
     ): void {
       clearAnimation();
+      if (isWindowDestroyed()) {
+        return;
+      }
 
       const targetBounds = readTargetBounds(placement, panelSize);
 
@@ -83,6 +92,12 @@ export function createPanelWindowMotion(
       const startedAt = Date.now();
 
       const step = () => {
+        // 退出或壳重建可能在 140ms 动画窗口内销毁面板窗，回调触发前必须守卫存活状态。
+        if (isWindowDestroyed()) {
+          clearAnimation();
+          return;
+        }
+
         const elapsedMs = Date.now() - startedAt;
         const progress = Math.min(1, elapsedMs / durationMs);
         const easedProgress = 1 - Math.pow(1 - progress, 3);

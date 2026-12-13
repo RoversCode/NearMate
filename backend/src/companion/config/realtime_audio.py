@@ -50,8 +50,8 @@ class AsrEngineYamlConfig:
 
     # Qwen ASR encoder 的 ONNX provider 策略；auto 会按 CUDA、DML、CPU 顺序自动选择。
     onnx_provider: str = "auto"
-    # Qwen ASR 的 GGUF LLM backend 策略；auto 会根据显卡和 DLL 自动选择。
-    llm_backend: Literal["vulkan", "cuda", "auto"] = "auto"
+    # Qwen ASR 的 GGUF LLM backend 策略；auto 会根据显卡和 DLL 自动选择，也允许纯 CPU 机器显式选 cpu。
+    llm_backend: Literal["vulkan", "cuda", "cpu", "auto"] = "auto"
     # 是否打印 Qwen ASR 内部推理日志，便于排查编码、解码和热词后处理链路。
     verbose: bool = True
 
@@ -271,15 +271,21 @@ def apply_execution_configuration(
             "directml": "DmlExecutionProvider",
             "cpu": "CPUExecutionProvider",
         }[normalized_onnx_provider]
-    onnx_policy = "dml" if onnx_provider == "DmlExecutionProvider" else "cpu"
+    # 按用户确认的 ONNX 提供方映射 ASR 编码器策略；Text EOU、VAD 和 Smart Turn 固定留在 CPU，
+    # 与 runtime_profile 声明和 ADR-0087 对齐，避免 GPU 浮点差异破坏轮次结束判断。
+    onnx_policy = {
+        "CUDAExecutionProvider": "cuda",
+        "DmlExecutionProvider": "dml",
+        "CPUExecutionProvider": "cpu",
+    }.get(onnx_provider, "cpu")
     return replace(
         config,
         wakeword=replace(config.wakeword, provider="cpu"),
-        vad=replace(config.vad, provider=onnx_provider),
+        vad=replace(config.vad, provider="CPUExecutionProvider"),
         asr=replace(config.asr, engine=replace(config.asr.engine, onnx_provider=onnx_policy, llm_backend=llama_backend)),
         speaker_verification=replace(config.speaker_verification, provider="cpu"),
-        smart_turn=replace(config.smart_turn, provider=onnx_provider),
-        text_eou=replace(config.text_eou, provider=onnx_provider),
+        smart_turn=replace(config.smart_turn, provider="CPUExecutionProvider"),
+        text_eou=replace(config.text_eou, provider="CPUExecutionProvider"),
     )
 
 
@@ -767,12 +773,12 @@ def _read_optional_llm_backend(
     value: Any,
     *,
     field_name: str,
-) -> Literal["vulkan", "cuda", "auto"]:
+) -> Literal["vulkan", "cuda", "cpu", "auto"]:
     """读取 YAML 中的 LLM backend 配置字段。"""
 
     normalized = _read_optional_string(value, field_name=field_name)
-    if normalized not in {"vulkan", "cuda", "auto"}:
-        raise ValueError(f"{field_name} 只能是 vulkan、cuda 或 auto")
+    if normalized not in {"vulkan", "cuda", "cpu", "auto"}:
+        raise ValueError(f"{field_name} 只能是 vulkan、cuda、cpu 或 auto")
     return normalized
 
 

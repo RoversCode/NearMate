@@ -169,10 +169,11 @@ describe("console app settings", () => {
       saveErrorMessage: null,
       audioDeviceApplyResult: null,
       bootstrapStatus: createBootstrapStatusPayload(true),
-      isSavingBootstrap: false,
-      bootstrapSaveErrorMessage: null,
+      isSavingLlm: false,
+      llmSaveErrorMessage: null,
+      isSavingQWeather: false,
+      qweatherSaveErrorMessage: null,
       onSave: vi.fn(async () => true),
-      onBootstrapSubmit: vi.fn(async () => true),
       onLlmConfigSubmit: vi.fn(async () => true),
       onQWeatherSubmit: vi.fn(async () => true)
     };
@@ -335,7 +336,7 @@ describe("console app settings", () => {
       fireEvent.click(await screen.findByRole("tab", { name: "AI 与服务" }));
 
     const effortSelect = (await screen.findByLabelText("后台工作推理强度")) as HTMLSelectElement;
-    expect(effortSelect.selectedOptions[0]?.textContent).toBe("模型默认（high）");
+    expect(effortSelect.selectedOptions[0]?.textContent).toBe("模型默认（高 / high）");
     fireEvent.click(screen.getByRole("button", { name: "保存后台工作配置" }));
 
     await waitFor(() => {
@@ -371,7 +372,7 @@ describe("console app settings", () => {
       target: { value: "0" }
     });
     expect(screen.getByText(/全权限模式不会为 Bash/)).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("执行 Bash 等操作时不会再等待确认");
+    expect(screen.getByText(/全权限模式已开启：后台工作执行命令和系统操作时不会再弹窗等待你的确认/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "保存后台工作配置" }));
 
     await waitFor(() => {
@@ -761,14 +762,14 @@ describe("console app settings", () => {
       });
     });
 
-  it("设置页可以录入并保存桌宠召回快捷键", async () => {
+  it("设置页可以录入并保存虚拟形象召回快捷键", async () => {
       const fetchMock = createConsoleFetchMock();
       vi.stubGlobal("fetch", fetchMock);
 
       render(<App />);
 
-      expect(await screen.findByText("桌宠召回快捷键")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "录入桌宠召回快捷键" }));
+      expect(await screen.findByText("虚拟形象召回快捷键")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "录入虚拟形象召回快捷键" }));
       fireEvent.keyDown(screen.getByLabelText("快捷键录入区"), {
         key: "v",
         code: "KeyV",
@@ -788,13 +789,13 @@ describe("console app settings", () => {
       });
     });
 
-  it("设置页可以关闭桌宠召回快捷键", async () => {
+  it("设置页可以关闭虚拟形象召回快捷键", async () => {
       const fetchMock = createConsoleFetchMock();
       vi.stubGlobal("fetch", fetchMock);
 
       render(<App />);
 
-      fireEvent.click(await screen.findByRole("switch", { name: "关闭桌宠召回快捷键" }));
+      fireEvent.click(await screen.findByRole("switch", { name: "关闭虚拟形象召回快捷键" }));
 
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledWith(
@@ -895,32 +896,27 @@ describe("console app settings", () => {
       expect(screen.getByText("当前设备不可用")).toBeTruthy();
     });
 
-  it("录入 NearMate 内部重复快捷键时提示冲突但仍允许保存", async () => {
+  it("录入 NearMate 内部重复快捷键时实时拦截并阻止保存", async () => {
       const fetchMock = createConsoleFetchMock();
       vi.stubGlobal("fetch", fetchMock);
 
       render(<App />);
 
       await screen.findByText("追问快捷键");
-      fireEvent.click(screen.getByRole("button", { name: "录入桌宠召回快捷键" }));
-      fireEvent.keyDown(screen.getByLabelText("快捷键录入区"), {
+      fireEvent.click(screen.getByRole("button", { name: "录入虚拟形象召回快捷键" }));
+      const dialog = screen.getByRole("dialog", { name: "修改虚拟形象召回快捷键" });
+      fireEvent.keyDown(within(dialog).getByLabelText("快捷键录入区"), {
         key: " ",
         code: "Space",
         ctrlKey: true,
         altKey: true
       });
-      fireEvent.click(screen.getByRole("button", { name: "使用此快捷键" }));
 
-      expect(await screen.findAllByText("与 NearMate 其它快捷键重复")).toHaveLength(2);
-      await waitFor(() => {
-        expect(fetchMock).toHaveBeenCalledWith(
-          expect.stringMatching(/\/api\/settings$/),
-          expect.objectContaining({
-            method: "POST",
-            body: expect.stringContaining('"avatar_visibility_shortcut":"CommandOrControl+Alt+Space"')
-          })
-        );
-      });
+      expect(within(dialog).getByRole("alert").textContent).toContain("与「追问快捷键」重复");
+      expect((within(dialog).getByRole("button", { name: "使用此快捷键" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(
+        fetchMock.mock.calls.some(([input, init]) => input.toString().endsWith("/api/settings") && init?.method === "POST")
+      ).toBe(false);
     });
 
   it("设置页不再暴露全局唤醒词和角色名设置源", async () => {
@@ -1029,7 +1025,7 @@ describe("console app settings", () => {
       expect(await screen.findByText("音频设备")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "开始 3 秒测试" }));
 
-      expect(await screen.findByText("麦克风不可用：format_incompatible")).toBeTruthy();
+      expect(await screen.findByText("麦克风不可用：格式不兼容")).toBeTruthy();
     });
 
   it("音频设备测试会提示用户说话并展示回放音频", async () => {
@@ -1081,24 +1077,21 @@ describe("console app settings", () => {
       expect(audio.src).toContain("data:audio/wav;base64,UklGRgAAAAA=");
     });
 
-  it("系统默认模式会显示当前默认麦克风和扬声器参考", async () => {
+  it("系统默认模式会以只读摘要显示当前默认麦克风和扬声器参考，不展示禁用下拉框", async () => {
       vi.stubGlobal("fetch", createConsoleFetchMock());
 
       render(<App />);
       fireEvent.click(await screen.findByRole("tab", { name: "声音与语音" }));
 
-      const microphoneSelect = (await screen.findByLabelText("麦克风")) as HTMLSelectElement;
-      const speakerLoopbackSelect = screen.getByLabelText("扬声器参考") as HTMLSelectElement;
-
       await waitFor(() => {
-        expect(microphoneSelect.value).toBe("mic-k66");
-        expect(speakerLoopbackSelect.value).toBe("speaker-default");
+        expect(screen.getByText(/麦克风 \(K66\)/)).toBeTruthy();
+        expect(screen.getByText(/扬声器 \(Realtek\) loopback/)).toBeTruthy();
       });
-      expect(microphoneSelect.disabled).toBe(true);
-      expect(speakerLoopbackSelect.disabled).toBe(true);
+      expect(screen.queryByLabelText("麦克风")).toBeNull();
+      expect(screen.queryByLabelText("扬声器参考（回声消除）")).toBeNull();
     });
 
-  it("手动模式未选择麦克风时禁用麦克风测试", async () => {
+  it("手动模式切入时自动预填默认麦克风，清空选择后禁用测试和更改按钮", async () => {
       vi.stubGlobal("fetch", createConsoleFetchMock());
 
       render(<App />);
@@ -1110,6 +1103,10 @@ describe("console app settings", () => {
           value: "manual"
         }
       });
+
+      const microphoneSelect = screen.getByLabelText("麦克风") as HTMLSelectElement;
+      expect(microphoneSelect.value).toBe("mic-k66");
+      fireEvent.change(microphoneSelect, { target: { value: "" } });
 
       const testButton = screen.getByRole("button", { name: "开始 3 秒测试" }) as HTMLButtonElement;
       const submitButton = screen.getByRole("button", { name: "更改音频设备" }) as HTMLButtonElement;
@@ -1154,7 +1151,7 @@ describe("console app settings", () => {
       await chooseManualUsbMicrophone();
       fireEvent.click(screen.getByRole("button", { name: "更改音频设备" }));
 
-      expect(await screen.findByText("已保存，正在应用到桌宠语音会话")).toBeTruthy();
+      expect(await screen.findByText("已保存，正在应用到 NearMate 桌面端语音会话…")).toBeTruthy();
       expect(websocketInstances).toHaveLength(1);
 
       act(() => {
@@ -1170,7 +1167,7 @@ describe("console app settings", () => {
         });
       });
 
-      expect(await screen.findByText("音频设备已应用到桌宠语音会话")).toBeTruthy();
+      expect(await screen.findByText("音频设备已应用到 NearMate 桌面端语音会话。")).toBeTruthy();
     });
 
   it("音频设备提交后快捷键使用后端返回的新 settings_revision", async () => {
@@ -1181,7 +1178,7 @@ describe("console app settings", () => {
       fireEvent.click(await screen.findByRole("tab", { name: "声音与语音" }));
       await chooseManualUsbMicrophone();
       fireEvent.click(screen.getByRole("button", { name: "更改音频设备" }));
-      await screen.findByText("已保存，正在应用到桌宠语音会话");
+      await screen.findByText("已保存，正在应用到 NearMate 桌面端语音会话…");
 
       fireEvent.click(screen.getByRole("tab", { name: "常用" }));
       fireEvent.click(await screen.findByRole("button", { name: "录入快捷键" }));
@@ -1213,7 +1210,7 @@ describe("console app settings", () => {
       expect(await screen.findByText("音频设备")).toBeTruthy();
       await chooseManualUsbMicrophone();
       fireEvent.click(screen.getByRole("button", { name: "更改音频设备" }));
-      expect(await screen.findByText("已保存，正在应用到桌宠语音会话")).toBeTruthy();
+      expect(await screen.findByText("已保存，正在应用到 NearMate 桌面端语音会话…")).toBeTruthy();
 
       act(() => {
         websocketInstances[0].emitMessage({
@@ -1246,13 +1243,13 @@ describe("console app settings", () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(screen.getByText("已保存，正在应用到桌宠语音会话")).toBeTruthy();
+      expect(screen.getByText("已保存，正在应用到 NearMate 桌面端语音会话…")).toBeTruthy();
 
       act(() => {
         vi.advanceTimersByTime(8000);
       });
 
-      expect(screen.getByText("已保存，但未收到桌宠应用结果；请确认 desktop 正在运行")).toBeTruthy();
+      expect(screen.getByText("已保存，但暂未收到桌面端应用结果；请确认 NearMate 桌面端正在运行。")).toBeTruthy();
       vi.useRealTimers();
     });
 
@@ -1306,6 +1303,7 @@ describe("console app settings", () => {
       fireEvent.click(screen.getByRole("button", { name: "管理说话人样本" }));
       expect(screen.getByLabelText("白名单片段 1 音频")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "删除 sample-1" }));
+      fireEvent.click(await screen.findByRole("button", { name: "确认删除" }));
 
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledWith(
@@ -1660,5 +1658,141 @@ describe("console app settings", () => {
     await waitFor(() => {
       expect(screen.getAllByText("可用")).toHaveLength(3);
     });
+  });
+
+  it("和风天气保存失败错误只显示在天气卡片中，不会串到 LLM 配置面板", async () => {
+    const defaultFetch = createConsoleFetchMock({ isInitialized: true });
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (input.toString().endsWith("/api/service-keys/qweather") && init?.method === "POST") {
+        return Promise.resolve(new Response(JSON.stringify({ detail: "和风天气凭据无效" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        }));
+      }
+      return defaultFetch(input, init);
+    }));
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "AI 与服务" }));
+    fireEvent.change(await screen.findByLabelText("和风天气 API Host"), { target: { value: "bad.qweatherapi.com" } });
+    fireEvent.change(screen.getByLabelText("和风天气 API Key"), { target: { value: "bad-key" } });
+    fireEvent.click(screen.getByRole("button", { name: "验证并保存" }));
+
+    expect(await screen.findByText(/和风天气凭据无效/)).toBeTruthy();
+    expect(screen.getAllByText(/和风天气凭据无效/)).toHaveLength(1);
+    expect(screen.queryByText(/连接验证未通过/)).toBeNull();
+  });
+
+  it("控制面 WebSocket 断连时顶部显示重连中状态和温和横幅，不清空未保存草稿", async () => {
+    const sockets = installConsoleControlWebSocketMock();
+    vi.stubGlobal("fetch", createConsoleFetchMock({ isInitialized: true }));
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "我的信息" }));
+    const selfIntroInput = (await screen.findByLabelText("自我简介")) as HTMLTextAreaElement;
+    fireEvent.change(selfIntroInput, { target: { value: "正在输入的草稿不能丢" } });
+
+    expect(sockets).toHaveLength(1);
+    act(() => sockets[0].emitClose());
+
+    expect(await screen.findByText("重连中")).toBeTruthy();
+    expect(screen.getByText(/与 NearMate 本地服务的实时连接已断开/)).toBeTruthy();
+    expect(selfIntroInput.value).toBe("正在输入的草稿不能丢");
+  });
+
+  it("后台工作助手清除凭据走独立 DELETE 接口，模型为空时不会 422 且不偷提交草稿，失败错误在确认弹窗内可见", async () => {
+    let deleteAttempts = 0;
+    const defaultFetch = createConsoleFetchMock({
+      isInitialized: true,
+      backgroundAgentConfig: {
+        environment: {},
+        model: "",
+        effort_level: null,
+        max_turns: 30,
+        permission_mode: "acceptEdits",
+        credential_type: "api_key",
+        credential_configured: true
+      }
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (url.endsWith("/api/background-agent/credential") && init?.method === "DELETE") {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ detail: "本地凭据文件正被其他进程占用" }), {
+              status: 500,
+              headers: { "Content-Type": "application/json" }
+            })
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              environment: {},
+              model: "",
+              effort_level: null,
+              max_turns: 30,
+              permission_mode: "acceptEdits",
+              credential_type: "api_key",
+              credential_configured: false
+            }),
+            { headers: { "Content-Type": "application/json" } }
+          )
+        );
+      }
+      return defaultFetch(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "AI 与服务" }));
+    const modelInput = (await screen.findByLabelText("后台工作主模型")) as HTMLInputElement;
+    fireEvent.change(modelInput, { target: { value: "unsaved-draft-model" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "清除凭据" }));
+    const dialog = await screen.findByRole("dialog", { name: "清除后台工作凭据？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认清除" }));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("本地凭据文件正被其他进程占用");
+    expect(
+      fetchMock.mock.calls.some(([calledInput, init]) => calledInput.toString().endsWith("/api/background-agent/config") && init?.method === "PUT")
+    ).toBe(false);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认清除" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "清除后台工作凭据？" })).toBeNull());
+    expect(modelInput.value).toBe("unsaved-draft-model");
+  });
+
+  it("语音模型切换期间刷新控制台不会请求未就绪的 StreamVox runtime 也不误报红色运行错误", async () => {
+    const defaultFetch = createConsoleFetchMock({
+      streamVoxRuntimeError: "语音子进程切换中不可用"
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (input.toString().endsWith("/api/bootstrap/status")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ...createBootstrapStatusPayload(true),
+              is_initialized: false,
+              voice: {
+                ...createBootstrapStatusPayload(true).voice,
+                is_ready: false,
+                phase: "load"
+              }
+            }),
+            { headers: { "Content-Type": "application/json" } }
+          )
+        );
+      }
+      return defaultFetch(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "语音与音色" })).toBeTruthy();
+    expect(screen.queryByText(/语音子进程切换中不可用/)).toBeNull();
+    expect(fetchMock.mock.calls.some(([calledInput]) => calledInput.toString().endsWith("/api/streamvox/runtime"))).toBe(false);
   });
 });

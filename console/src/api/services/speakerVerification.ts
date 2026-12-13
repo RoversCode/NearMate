@@ -4,7 +4,7 @@ import {
   isSpeakerVerificationProfile
 } from "../contracts/speakerVerification";
 import { normalizeConsoleSettings } from "../contracts/settings";
-import { fetchJson, fetchJsonWithInit, postJson, readHttpErrorDetail } from "../httpClient";
+import { fetchJson, fetchJsonWithInit, normalizeFetchError, postJson, readHttpErrorDetail } from "../httpClient";
 
 /**
  * 读取说话人确认白名单状态。
@@ -78,10 +78,15 @@ export async function createSpeakerVerificationSample(
     formData.append("replace_sample_id", payload.replace_sample_id);
   }
 
-  const response = await fetch(`${normalizedBaseUrl}/api/speaker-verification/samples`, {
-    method: "POST",
-    body: formData
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${normalizedBaseUrl}/api/speaker-verification/samples`, {
+      method: "POST",
+      body: formData
+    });
+  } catch (error) {
+    throw normalizeFetchError(error, "保存说话人白名单录音失败");
+  }
 
   if (!response.ok) {
     throw new Error(`保存说话人白名单录音失败：${await readHttpErrorDetail(response)}`);

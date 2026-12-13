@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -31,6 +32,22 @@ RETIRED_RECORD_TABLES = (
     "task_events",
     "task_rows",
 )
+
+
+@dataclass(frozen=True, slots=True)
+class QWeatherCredentialSnapshot:
+    """单事务读取的和风天气持久化凭据快照。
+
+    Args:
+        api_key: 已持久化的非空 API Key；未配置或已显式清除时为空。
+        api_host: 已持久化的非空 API Host；未配置或已显式清除时为空。
+        is_explicitly_cleared: 用户是否曾显式执行过清除操作（落有空串墓碑），
+            用于覆盖 ``env.yaml`` 或进程环境变量中的初始密钥。
+    """
+
+    api_key: str | None
+    api_host: str | None
+    is_explicitly_cleared: bool = False
 
 
 class BootstrapSecretStore:
@@ -163,6 +180,51 @@ class BootstrapSecretStore:
             }
         )
 
+    def delete_qweather_api_key(self) -> None:
+        """显式清除和风天气 API Key 与 API Host，并写入空串墓碑覆盖环境变量初始值。"""
+
+        self._upsert_many(
+            {
+                "qweather_api_key": "",
+                "qweather_api_host": "",
+            }
+        )
+
+    def get_qweather_credentials(self) -> QWeatherCredentialSnapshot:
+        """在单一 SQLite 连接与事务快照中原子读取和风天气凭据与清除墓碑。
+
+        Returns:
+            消除跨连接撕裂读的 ``QWeatherCredentialSnapshot``。
+        """
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT config_key, config_value
+                FROM bootstrap_secrets
+                WHERE config_key IN (?, ?)
+                """,
+                ("qweather_api_key", "qweather_api_host"),
+            ).fetchall()
+        if not rows:
+            return QWeatherCredentialSnapshot(
+                api_key=None,
+                api_host=None,
+                is_explicitly_cleared=False,
+            )
+        stored_values = {
+            str(row["config_key"]): str(row["config_value"]).strip()
+            for row in rows
+        }
+        api_key = stored_values.get("qweather_api_key") or None
+        api_host = stored_values.get("qweather_api_host") or None
+        is_explicitly_cleared = api_key is None and api_host is None
+        return QWeatherCredentialSnapshot(
+            api_key=api_key,
+            api_host=api_host,
+            is_explicitly_cleared=is_explicitly_cleared,
+        )
+
     def save_background_agent_credential(
         self,
         *,
@@ -257,7 +319,12 @@ class BootstrapSecretStore:
                 "SELECT config_value FROM bootstrap_secrets WHERE config_key = ?",
                 (key,),
             ).fetchone()
-        return None if row is None else str(row["config_value"])
+        if row is None:
+            return None
+        value = str(row["config_value"])
+        if key in {"qweather_api_key", "qweather_api_host"} and not value.strip():
+            return None
+        return value
 
     def snapshot_service_secrets(self) -> dict[str, str | None]:
         """读取全部启动配置的精确持久化快照。
@@ -338,12 +405,13 @@ class BootstrapSecretStore:
     def get_bootstrap_status(self) -> dict[str, object]:
         """根据必需凭据是否齐全推导初始化状态。"""
 
+        placeholders = ",".join("?" for _ in SERVICE_SECRET_KEYS)
         with self._connect() as connection:
             rows = connection.execute(
-                """
+                f"""
                 SELECT config_key, config_value
                 FROM bootstrap_secrets
-                WHERE config_key IN (?, ?, ?, ?, ?, ?)
+                WHERE config_key IN ({placeholders})
                 """,
                 SERVICE_SECRET_KEYS,
             ).fetchall()

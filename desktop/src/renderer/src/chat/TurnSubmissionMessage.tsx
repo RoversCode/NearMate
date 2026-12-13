@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Check,
   CircleAlert,
   Clock3,
+  LoaderCircle,
   Pause,
   Pencil,
   Play,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { LinkifiedText } from "../components/LinkifiedText";
 import type { ChatMessage } from "./chatReducer";
+import { useInlineConfirm } from "./useInlineConfirm";
 
 type TurnSubmissionMessageProps = {
   message: ChatMessage;
@@ -30,6 +32,13 @@ const SUBMISSION_STATUS_LABELS = {
   failed: "发送准备失败",
   awaiting_final: "正在确认发送"
 } as const;
+
+const ACTIVE_OPERATION_LABELS: Record<SubmissionOperation, string> = {
+  edit: "正在保存修改…",
+  delete: "正在删除…",
+  resume: "正在恢复发送…",
+  retry: "正在重试发送…"
+};
 
 /**
  * 渲染一条尚未正式派发的用户文本。
@@ -51,6 +60,10 @@ export function TurnSubmissionMessage({
   const [editingText, setEditingText] = useState(message.text);
   const [activeOperation, setActiveOperation] = useState<SubmissionOperation | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
+  const operationInFlightRef = useRef(false);
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const deleteConfirm = useInlineConfirm();
+  const isDeleteArmed = deleteConfirm.isArmed();
   const isAcknowledged = message.submissionAcknowledged === true;
   const trimmedEditingText = editingText.trim();
   const submissionId = message.submissionId;
@@ -59,6 +72,13 @@ export function TurnSubmissionMessage({
   useEffect(() => {
     if (!isEditing) {
       setEditingText(message.text);
+      return;
+    }
+    const textarea = editorRef.current;
+    if (textarea) {
+      textarea.focus();
+      const length = textarea.value.length;
+      textarea.setSelectionRange(length, length);
     }
   }, [isEditing, message.text]);
 
@@ -76,9 +96,10 @@ export function TurnSubmissionMessage({
     operation: SubmissionOperation,
     callback: (() => Promise<void>) | undefined
   ): Promise<void> {
-    if (!callback || activeOperation !== null) {
+    if (!callback || operationInFlightRef.current || activeOperation !== null) {
       return;
     }
+    operationInFlightRef.current = true;
     setActiveOperation(operation);
     setOperationError(null);
     try {
@@ -89,6 +110,7 @@ export function TurnSubmissionMessage({
     } catch {
       setOperationError("操作失败，请重试。");
     } finally {
+      operationInFlightRef.current = false;
       setActiveOperation(null);
     }
   }
@@ -96,48 +118,83 @@ export function TurnSubmissionMessage({
   if (!submissionId || !submissionState) {
     return null;
   }
+  const activeSubmissionId = submissionId;
 
-  const StatusIcon = submissionState === "failed"
-    ? CircleAlert
-    : submissionState === "paused"
-      ? Pause
-      : Clock3;
-  const statusText = submissionState === "failed" && message.submissionError
-    ? message.submissionError
-    : SUBMISSION_STATUS_LABELS[submissionState];
+  function cancelEdit(): void {
+    setEditingText(message.text);
+    setIsEditing(false);
+    setOperationError(null);
+  }
+
+  function saveEdit(): void {
+    if (!trimmedEditingText || activeOperation !== null) {
+      return;
+    }
+    if (trimmedEditingText === message.text) {
+      setIsEditing(false);
+      setOperationError(null);
+      return;
+    }
+    void runOperation(
+      "edit",
+      onEdit ? () => onEdit(activeSubmissionId, trimmedEditingText) : undefined
+    );
+  }
+
+  function handleEditorKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelEdit();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      saveEdit();
+    }
+  }
+
+  const StatusIcon = activeOperation !== null
+    ? LoaderCircle
+    : submissionState === "failed"
+      ? CircleAlert
+      : submissionState === "paused"
+        ? Pause
+        : Clock3;
+  const statusText = activeOperation !== null
+    ? ACTIVE_OPERATION_LABELS[activeOperation]
+    : submissionState === "failed" && message.submissionError
+      ? message.submissionError
+      : SUBMISSION_STATUS_LABELS[submissionState];
 
   return (
     <div className="chat-turn-submission" data-state={submissionState}>
       {isEditing ? (
         <div className="chat-turn-submission-editor">
           <textarea
+            ref={editorRef}
             aria-label="编辑待发文本"
             value={editingText}
             disabled={activeOperation !== null}
             rows={2}
             onChange={event => setEditingText(event.currentTarget.value)}
+            onKeyDown={handleEditorKeyDown}
           />
           <div className="chat-turn-submission-editor-actions">
+            <span className="chat-turn-submission-editor-hint">Ctrl+Enter 保存 · Esc 取消</span>
             <IconButton
               label="保存修改"
               disabled={!trimmedEditingText || activeOperation !== null}
-              onClick={() => void runOperation(
-                "edit",
-                onEdit
-                  ? () => onEdit(submissionId, trimmedEditingText)
-                  : undefined
-              )}
+              onClick={saveEdit}
             >
               <Check size={15} aria-hidden="true" />
             </IconButton>
             <IconButton
               label="取消编辑"
               disabled={activeOperation !== null}
-              onClick={() => {
-                setEditingText(message.text);
-                setIsEditing(false);
-                setOperationError(null);
-              }}
+              onClick={cancelEdit}
             >
               <X size={15} aria-hidden="true" />
             </IconButton>
@@ -149,56 +206,84 @@ export function TurnSubmissionMessage({
 
       <div className="chat-turn-submission-footer">
         <span className="chat-turn-submission-status" role="status">
-          <StatusIcon size={13} aria-hidden="true" />
+          <StatusIcon
+            size={13}
+            className={activeOperation !== null ? "chat-spin" : undefined}
+            aria-hidden="true"
+          />
           <span>{statusText}</span>
         </span>
         {isAcknowledged && submissionState !== "awaiting_final" && !isEditing ? (
           <div className="chat-turn-submission-actions">
             {submissionState === "paused" ? (
-              <IconButton
-                label="恢复发送"
+              <button
+                type="button"
+                className="chat-turn-submission-pill-button"
+                aria-label="恢复发送"
                 disabled={activeOperation !== null}
-                onClick={() => void runOperation(
-                  "resume",
-                  onResume ? () => onResume(submissionId) : undefined
-                )}
+                onClick={() => {
+                  deleteConfirm.reset();
+                  void runOperation(
+                    "resume",
+                    onResume ? () => onResume(submissionId) : undefined
+                  );
+                }}
               >
-                <Play size={14} aria-hidden="true" />
-              </IconButton>
+                <Play size={12} aria-hidden="true" />
+                <span>恢复发送</span>
+              </button>
             ) : null}
             {submissionState === "failed" ? (
-              <IconButton
-                label="重试发送"
+              <button
+                type="button"
+                className="chat-turn-submission-pill-button"
+                aria-label="重试发送"
                 disabled={activeOperation !== null}
-                onClick={() => void runOperation(
-                  "retry",
-                  onRetry ? () => onRetry(submissionId) : undefined
-                )}
+                onClick={() => {
+                  deleteConfirm.reset();
+                  void runOperation(
+                    "retry",
+                    onRetry ? () => onRetry(submissionId) : undefined
+                  );
+                }}
               >
-                <RotateCcw size={14} aria-hidden="true" />
-              </IconButton>
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>重试</span>
+              </button>
             ) : null}
             <IconButton
               label="编辑待发文本"
               disabled={activeOperation !== null}
               onClick={() => {
+                deleteConfirm.reset();
                 setOperationError(null);
                 setIsEditing(true);
               }}
             >
               <Pencil size={14} aria-hidden="true" />
             </IconButton>
-            <IconButton
-              label="删除待发文本"
+            {/* 保持同一个原生 <button> 实例切换确认态，防止组件类型切换卸载 DOM 导致键盘 Tab/Enter 焦点丢失。 */}
+            <button
+              type="button"
+              className={isDeleteArmed ? "chat-turn-submission-pill-button" : "chat-turn-submission-icon-button"}
+              data-tone={isDeleteArmed ? "danger-confirm" : "danger"}
+              aria-label={isDeleteArmed ? "确认删除待发文本" : "删除待发文本"}
+              title={isDeleteArmed ? "确认删除待发文本" : "删除待发文本"}
               disabled={activeOperation !== null}
-              tone="danger"
-              onClick={() => void runOperation(
-                "delete",
-                onDelete ? () => onDelete(submissionId) : undefined
-              )}
+              onClick={() => {
+                if (!isDeleteArmed) {
+                  deleteConfirm.arm();
+                  return;
+                }
+                deleteConfirm.reset();
+                void runOperation(
+                  "delete",
+                  onDelete ? () => onDelete(submissionId) : undefined
+                );
+              }}
             >
-              <Trash2 size={14} aria-hidden="true" />
-            </IconButton>
+              {isDeleteArmed ? <span>确认删除</span> : <Trash2 size={14} aria-hidden="true" />}
+            </button>
           </div>
         ) : null}
       </div>

@@ -30,10 +30,16 @@ describe("background agent usage date range", () => {
     });
   });
 
-  it("拒绝倒置的自定义日期", () => {
+  it("拒绝倒置、未输完四位年份或晚于今天的自定义日期", () => {
     expect(() =>
       validateUsageDateRange({ fromDate: "2026-08-03", toDate: "2026-08-02" })
     ).toThrow("结束日期不能早于开始日期");
+    expect(() =>
+      validateUsageDateRange({ fromDate: "2026-08-01", toDate: "0002-08-02" }, "2026-08-03")
+    ).toThrow("请输入完整的四位年份");
+    expect(() =>
+      validateUsageDateRange({ fromDate: "2026-08-04", toDate: "2026-08-04" }, "2026-08-03")
+    ).toThrow("查询日期不能晚于今天");
   });
 
   it("计算午夜刷新延迟和不受当前时区影响的日期间距", () => {

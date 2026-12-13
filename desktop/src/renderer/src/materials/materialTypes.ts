@@ -13,6 +13,7 @@ export type MaterialShelfItemView = {
   kind: MaterialKind;
   mediaClass: MaterialAttachment["media_class"];
   displayName: string;
+  fullDisplayName: string;
   path: string | null;
   thumbnailDataUrl?: string | null;
 };

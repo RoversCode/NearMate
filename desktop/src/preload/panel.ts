@@ -50,10 +50,47 @@ contextBridge.exposeInMainWorld("companionPanel", {
     ipcRenderer.send("panel:request-model-switch", { modelId, ...(requestId === undefined ? {} : { requestId }) });
   },
   /**
-   * 请求主进程把当前人物恢复到默认窗口位置与尺寸。
+   * 请求主进程把当前虚拟形象恢复到默认窗口位置与尺寸。
    */
   resetAvatarLayout(): void {
     ipcRenderer.send("panel:reset-avatar-layout");
+  },
+  /**
+   * 撤销最近一次“恢复默认位置与大小”操作。
+   */
+  undoResetAvatarLayout(): void {
+    ipcRenderer.send("panel:undo-reset-avatar-layout");
+  },
+  /**
+   * 读取当前虚拟形象是否存在自定义位置/尺寸或可撤销重置。
+   */
+  getAvatarLayoutState(): Promise<{ hasCustomLayout: boolean; canUndoReset: boolean }> {
+    return ipcRenderer.invoke("panel:get-avatar-layout-state");
+  },
+  /**
+   * 订阅主进程推送的虚拟形象布局自定义/可撤销状态变化。
+   */
+  onAvatarLayoutStateChanged(
+    listener: (state: { hasCustomLayout: boolean; canUndoReset: boolean }) => void
+  ): () => void {
+    const channel = "panel:avatar-layout-state-changed";
+    const wrappedListener = (_event: unknown, payload: unknown) => {
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return;
+      }
+      const candidate = payload as { hasCustomLayout?: unknown; canUndoReset?: unknown };
+      if (
+        typeof candidate.hasCustomLayout === "boolean" &&
+        typeof candidate.canUndoReset === "boolean"
+      ) {
+        listener({
+          hasCustomLayout: candidate.hasCustomLayout,
+          canUndoReset: candidate.canUndoReset
+        });
+      }
+    };
+    ipcRenderer.on(channel, wrappedListener);
+    return () => ipcRenderer.removeListener(channel, wrappedListener);
   },
   /**
    * panel 订阅 avatar 侧实际切换状态，用于后续更新 pending 状态与失败提示。

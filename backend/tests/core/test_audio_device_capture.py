@@ -112,7 +112,8 @@ def test_rdp_capture_failure_cannot_fall_back_to_soundcard_noise(monkeypatch):
     payload = audio_devices._test_microphone_recording(Microphone())
     assert payload["status"] == "unavailable"
     assert payload["audio_wav_b64"] is None
-    assert payload["error_message"] == "RDP microphone unavailable"
+    assert "远程桌面麦克风" in str(payload["error_message"])
+    assert "RDP microphone unavailable" not in str(payload["error_message"])
 
 
 @pytest.mark.asyncio
@@ -203,3 +204,96 @@ def test_mono_console_capture_uses_the_same_healthy_host_api_as_sidecar(monkeypa
     assert 1 in closed
     if first_candidate != "open_failed":
         assert 0 in closed
+
+
+def test_inspect_devices_marks_default_speaker_loopback_and_falls_back_by_microphone_name() -> None:
+    """设备探测标记系统默认扬声器 loopback，且旧 ID 失效时按名称兜底解析麦克风。"""
+
+    from types import SimpleNamespace
+
+    default_mic = SimpleNamespace(id="mic-new-id", name="USB 耳机麦克风", channels=1, isloopback=False)
+    default_speaker = SimpleNamespace(id="spk-1", name="桌面扬声器")
+    loopback_default = SimpleNamespace(id="spk-1", name="桌面扬声器", channels=2, isloopback=True)
+    loopback_other = SimpleNamespace(id="spk-2", name="显示器音频", channels=2, isloopback=True)
+
+    class StubBackend:
+        def default_microphone(self):
+            return default_mic
+
+        def default_speaker(self):
+            return default_speaker
+
+        def all_microphones(self, *, include_loopback: bool):
+            return [default_mic, loopback_default, loopback_other] if include_loopback else [default_mic]
+
+        def all_speaker_loopbacks(self):
+            return [loopback_default, loopback_other]
+
+    service = audio_devices.AudioDeviceProbeService(backend=StubBackend())
+    inspected = service.inspect_devices(selection={"mode": "system_default"}, probe_microphones=False)
+
+    assert [item["is_default"] for item in inspected["speaker_loopbacks"]] == [True, False]
+    resolved = service._resolve_microphone(
+        microphone_id="stale-usb-id",
+        microphone_name="USB 耳机麦克风",
+    )
+    assert resolved is default_mic
+    assert service._resolve_microphone(microphone_id="missing-id", microphone_name=None) is None
+    permission_payload = audio_devices._failed_probe_payload(
+        "unavailable",
+        PermissionError("Access is denied (0x80070005)"),
+        include_levels=False,
+    )
+    assert "隐私" in str(permission_payload["error_message"])
+    assert "0x80070005" not in str(permission_payload["error_message"])
+
+
+def test_inspect_devices_strips_whitespace_deduplicates_identical_speaker_names_and_sanitizes_chinese_device_leak() -> None:
+    """设备名称必须统一去首尾空白；多台同名显示器仅将 ID 匹配项标为默认，且英文底层异常夹带中文设备名不外泄。"""
+
+    from types import SimpleNamespace
+
+    padded_mic = SimpleNamespace(id="mic-padded", name="  阵列麦克风 (Realtek)  ", channels=1, isloopback=False)
+    default_speaker = SimpleNamespace(id="spk-2", name="  DELL U2723QE  ")
+    monitor_first = SimpleNamespace(id="spk-1", name="DELL U2723QE", channels=2, isloopback=True)
+    monitor_second = SimpleNamespace(id="spk-2", name="  DELL U2723QE  ", channels=2, isloopback=True)
+
+    class StubBackend:
+        def default_microphone(self):
+            return padded_mic
+
+        def default_speaker(self):
+            return default_speaker
+
+        def all_microphones(self, *, include_loopback: bool):
+            return [padded_mic, monitor_first, monitor_second] if include_loopback else [padded_mic]
+
+        def all_speaker_loopbacks(self):
+            return [monitor_first, monitor_second]
+
+    service = audio_devices.AudioDeviceProbeService(backend=StubBackend())
+    inspected = service.inspect_devices(selection={"mode": "system_default"}, probe_microphones=False)
+
+    assert inspected["microphones"][0]["name"] == "阵列麦克风 (Realtek)"
+    assert [item["name"] for item in inspected["speaker_loopbacks"]] == ["DELL U2723QE", "DELL U2723QE"]
+    # 即使两台显示器同名，也只能把 ID 等于 default_speaker.id (spk-2) 的第二台标为默认。
+    assert [item["is_default"] for item in inspected["speaker_loopbacks"]] == [False, True]
+
+    # 保存端已 trim 的名称能精确回退匹配到底层带空格的麦克风。
+    assert (
+        service._resolve_microphone(
+            microphone_id="stale-id",
+            microphone_name="阵列麦克风 (Realtek)",
+        )
+        is padded_mic
+    )
+
+    # 英文 PortAudio 错误回显中文麦克风名称时，不得误判成中文文案原样透传给前端。
+    leaked_payload = audio_devices._failed_probe_payload(
+        "test_failed",
+        RuntimeError("Error opening InputStream on '麦克风阵列': Unanticipated host error [PaErrorCode -9999]"),
+        include_levels=False,
+    )
+    assert "PaErrorCode" not in str(leaked_payload["error_message"])
+    assert "Error opening" not in str(leaked_payload["error_message"])
+    assert "无法启动录音" in str(leaked_payload["error_message"])

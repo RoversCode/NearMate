@@ -337,3 +337,65 @@ def _ready_profile() -> MaterialWorkloadProfile:
     """生成限内且可提供产物工具的画像。"""
 
     return MaterialWorkloadProfile(True, 1, 0, 5, 5, False, 0, ())
+
+
+def test_large_chinese_utf8_text_crossing_64k_boundary_passes_preflight(tmp_path: Path) -> None:
+    """超过 64 KiB 且 3 字节中文字符跨切片边界的合法 UTF-8 文件不能被误判为非法编码。"""
+
+    from companion.materials.failure_reasons import describe_material_failure
+
+    # 30000 个汉字约 90000 字节；65536 并非 3 的倍数，必定在 head 结尾和 tail 开头劈中汉字。
+    large_utf8 = tmp_path / "large-chinese.txt"
+    large_utf8.write_text("中文测试内容" * 5000, encoding="utf-8")
+    result = inspect_material_batch([_attachment("large-cn", large_utf8, "text")])
+    assert result.status == "ready"
+    assert result.failures == ()
+
+    # 带 UTF-8 BOM 的大中文文件同样应直接通过。
+    large_bom = tmp_path / "large-bom.txt"
+    large_bom.write_text("带签名中文文档" * 4000, encoding="utf-8-sig")
+    bom_result = inspect_material_batch([_attachment("large-bom", large_bom, "text")])
+    assert bom_result.status == "ready"
+    assert bom_result.failures == ()
+
+    # 真正的 GBK 编码文本仍被拦截，并给出明确的另存为 UTF-8 提示。
+    gbk_file = tmp_path / "legacy-gbk.txt"
+    gbk_file.write_bytes("这是 GBK 编码文本".encode("gbk"))
+    gbk_result = inspect_material_batch([_attachment("gbk", gbk_file, "text")])
+    assert gbk_result.profile.local_file_count == 0
+    assert [failure.reason for failure in gbk_result.failures] == ["invalid_text_encoding"]
+    assert "另存为 UTF-8" in describe_material_failure("invalid_text_encoding")
+
+
+def test_text_preflight_catches_64k_seam_corruption_rfc3629_violations_and_allows_4byte_emoji(
+    tmp_path: Path,
+) -> None:
+    """验证 64 KiB 接缝损坏与 RFC 3629 非法前导字节被精准拦截，同时跨界 4 字节 Emoji 正常放行。"""
+
+    # 1. 恰好 128 KiB 文件且损坏序列精准骑在 65535..65537 接缝上：整段读取不得漏检。
+    seam_corrupt = tmp_path / "seam-corrupt.txt"
+    seam_corrupt.write_bytes(b"A" * 65535 + b"\xe4\x80A" + b"A" * 65534)
+    seam_result = inspect_material_batch([_attachment("seam", seam_corrupt, "text")])
+    assert [failure.reason for failure in seam_result.failures] == ["invalid_text_encoding"]
+
+    # 2. >128 KiB 大文件中，head 末尾（第 65535 字节）若出现 0xC0/0xF5 或代理项前缀必须立刻拒绝。
+    for index, bad_tail in enumerate((b"\xc0", b"\xf5", b"\xed\xa0")):
+        bad_head_file = tmp_path / f"bad-head-{index}.txt"
+        prefix_len = 65536 - len(bad_tail)
+        bad_head_file.write_bytes(b"A" * prefix_len + bad_tail + b"B" * 80000)
+        bad_result = inspect_material_batch([_attachment(f"bad-{index}", bad_head_file, "text")])
+        assert [failure.reason for failure in bad_result.failures] == ["invalid_text_encoding"]
+
+    # 3. 真实文件末尾截断半个 UTF-8 字符必须拒绝，不能误当作切片截断放行。
+    eof_truncated = tmp_path / "eof-truncated.txt"
+    eof_truncated.write_bytes(b"hello world" + b"\xe4\xb8")
+    eof_result = inspect_material_batch([_attachment("eof", eof_truncated, "text")])
+    assert [failure.reason for failure in eof_result.failures] == ["invalid_text_encoding"]
+
+    # 4. >128 KiB 大文件中 4 字节 Emoji 跨越 64 KiB 头部切片与尾部切片边界时必须放行。
+    emoji_large = tmp_path / "emoji-large.txt"
+    emoji_bytes = "😀测试".encode("utf-8")  # 4 + 6 = 10 字节，与 65536 不整除
+    emoji_large.write_bytes(emoji_bytes * 15000)  # 150000 字节 > 128 KiB
+    emoji_result = inspect_material_batch([_attachment("emoji", emoji_large, "text")])
+    assert emoji_result.status == "ready"
+    assert emoji_result.failures == ()

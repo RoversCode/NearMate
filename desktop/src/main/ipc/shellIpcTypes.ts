@@ -24,12 +24,18 @@ type ShellIpcRuntime = {
   chatWindowDrag: ChatWindowDragController;
   chatWindowResize: ChatWindowResizeController;
   chatLifecycle?: ChatWindowLifecycleOwner;
+  companionSummonController?: {
+    summonCompanionEntry?(): AvatarSummonMode;
+  };
   controller: {
     hoverEnter(): void;
     hoverLeave(): void;
     getAvatarSummonMode(): AvatarSummonMode;
+    isPanelOpen?(): boolean;
     toggleAvatarSummonedVisibility(): AvatarSummonMode;
+    summonAvatar?(): AvatarSummonMode;
     openPanel(view: PanelView): void;
+    togglePanel?(view: PanelView): boolean;
     startDrag(): void;
     endDrag(): void;
     startMaterialDrop(): void;

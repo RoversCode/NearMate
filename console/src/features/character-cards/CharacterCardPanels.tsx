@@ -1,6 +1,7 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
-import { Button, buttonVariants } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { CharacterCard, CharacterCardPayload } from "../../api/contracts/characterCards";
 import { buildCharacterCardCoverUrl } from "./characterCardCoverUrl";
@@ -87,6 +88,7 @@ export function CoverPanel({
 }): JSX.Element {
   const coverUrl = buildCharacterCardCoverUrl(card);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   function handleCoverChanged(event: React.ChangeEvent<HTMLInputElement>): void {
     const selectedFile = event.target.files?.[0] ?? null;
@@ -95,6 +97,15 @@ export function CoverPanel({
       return;
     }
     void onUploadCover(card.meta.card_id, selectedFile);
+  }
+
+  async function handleConfirmDelete(): Promise<void> {
+    if (onDeleteCover === undefined) {
+      setConfirmDeleteOpen(false);
+      return;
+    }
+    await onDeleteCover(card.meta.card_id);
+    setConfirmDeleteOpen(false);
   }
 
   return (
@@ -116,7 +127,7 @@ export function CoverPanel({
             </span>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <Button
             disabled={disabled || onUploadCover === undefined}
             onClick={() => coverInputRef.current?.click()}
@@ -134,15 +145,28 @@ export function CoverPanel({
             ref={coverInputRef}
             type="file"
           />
-          <button
-            className={buttonVariants({ variant: "outline" })}
-            disabled={disabled || coverUrl === null || onDeleteCover === undefined}
-            onClick={() => void onDeleteCover?.(card.meta.card_id)}
-            type="button"
-          >
-            删除形象照片
-          </button>
+          {coverUrl !== null && onDeleteCover !== undefined ? (
+            <Button
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={disabled}
+              onClick={() => setConfirmDeleteOpen(true)}
+              type="button"
+              variant="ghost"
+            >
+              删除形象照片
+            </Button>
+          ) : null}
         </div>
+        <ConfirmDialog
+          confirmLabel="确认删除"
+          description="删除后将恢复为默认字母占位图且无法撤销；如需恢复需要重新上传并裁剪。"
+          onConfirm={handleConfirmDelete}
+          onOpenChange={setConfirmDeleteOpen}
+          open={confirmDeleteOpen}
+          pending={disabled}
+          title="删除形象照片"
+          variant="destructive"
+        />
       </CardContent>
     </Card>
   );

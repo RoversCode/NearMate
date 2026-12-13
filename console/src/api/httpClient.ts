@@ -1,13 +1,22 @@
-/** 保留 HTTP 状态码和后端 detail，方便页面对冲突做可恢复处理。 */
+/** 保留 HTTP 状态码、后端 detail 和可选错误码/可重试标记，方便页面做可恢复处理。 */
 export class HttpApiError extends Error {
   readonly status: number;
   readonly detail: string;
+  readonly code: string | null;
+  readonly retryable: boolean;
 
-  constructor(status: number, detail: string, message: string) {
+  constructor(
+    status: number,
+    detail: string,
+    message: string,
+    options?: { code?: string | null; retryable?: boolean }
+  ) {
     super(message);
     this.name = "HttpApiError";
     this.status = status;
     this.detail = detail;
+    this.code = options?.code ?? null;
+    this.retryable = options?.retryable ?? false;
   }
 }
 
@@ -24,6 +33,59 @@ export class HttpApiError extends Error {
  */
 export async function fetchJson<T>(baseUrl: string, path: string, errorLabel: string): Promise<T> {
   return fetchJsonWithInit<T>(baseUrl, path, undefined, errorLabel);
+}
+
+/**
+ * 判断异常是否属于浏览器原生网络层断连错误（如英文 Failed to fetch / Load failed）。
+ *
+ * Args:
+ *   error: fetch() 抛出的原始异常。
+ *
+ * Returns:
+ *   true 表示应替换为统一中文断连提示；false 表示保留原错误消息。
+ */
+function isBrowserNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return true;
+  }
+  const message = error.message.trim();
+  if (message.length === 0) {
+    return true;
+  }
+  if (
+    /^(failed to fetch|load failed|networkerror|network request failed|fetch failed|the internet connection appears to be offline)/i.test(
+      message
+    )
+  ) {
+    return true;
+  }
+  // 排除调用方参数构造错误（如非法 URL 或非法请求头），避免误报为本地服务未启动。
+  if (/invalid url|failed to parse url|failed to construct|invalid header|invalid value/i.test(message)) {
+    return false;
+  }
+  // 仅对不含中文的浏览器原生 TypeError 兜底转译，避免误吞调用方已构造好的中文提示。
+  return error instanceof TypeError && !/[\u4e00-\u9fff]/.test(message);
+}
+
+/**
+ * 将浏览器原生网络层异常转换为中文服务连接提示，同时保留 AbortError 与已有中文错误。
+ *
+ * Args:
+ *   error: fetch() 抛出的原始异常。
+ *   errorLabel: 面向用户的中文错误前缀。
+ *
+ * Returns:
+ *   可直接向上抛出的错误对象。
+ */
+export function normalizeFetchError(error: unknown, errorLabel: string): unknown {
+  // 保留主动取消信号，避免把组件卸载或切换时的正常 abort 误报为服务断连。
+  if ((error instanceof DOMException || error instanceof Error) && error.name === "AbortError") {
+    return error;
+  }
+  if (isBrowserNetworkError(error)) {
+    return new Error(`${errorLabel}：无法连接到 NearMate 本地服务，请确认服务正在运行后重试`);
+  }
+  return error;
 }
 
 /**
@@ -48,12 +110,20 @@ export async function fetchJsonWithInit<T>(
 
   // 所有控制台接口均为同源请求；统一拼接能避免每个页面重复处理尾随斜杠。
   const requestUrl = `${normalizedBaseUrl}${path}`;
-  const response = init === undefined ? await fetch(requestUrl) : await fetch(requestUrl, init);
+  let response: Response;
+  try {
+    response = init === undefined ? await fetch(requestUrl) : await fetch(requestUrl, init);
+  } catch (error) {
+    throw normalizeFetchError(error, errorLabel);
+  }
 
   // 后端不可用或路由缺失时立即失败，避免控制台误把异常当作“暂无记录”。
   if (!response.ok) {
-    const detail = await readHttpErrorDetail(response);
-    throw new HttpApiError(response.status, detail, `${errorLabel}：${detail}`);
+    const parsed = await readHttpErrorInfo(response);
+    throw new HttpApiError(response.status, parsed.detail, `${errorLabel}：${parsed.detail}`, {
+      code: parsed.code,
+      retryable: parsed.retryable
+    });
   }
 
   return (await response.json()) as T;
@@ -141,6 +211,28 @@ export async function patchJson<T>(baseUrl: string, path: string, payload: objec
 }
 
 /**
+ * 发送 DELETE 请求并解析 JSON 响应。
+ *
+ * Args:
+ *   baseUrl: 控制面根地址。
+ *   path: 接口路径。
+ *   errorLabel: 面向用户的中文错误前缀。
+ *
+ * Returns:
+ *   响应 JSON。
+ */
+export async function deleteJson<T>(baseUrl: string, path: string, errorLabel: string): Promise<T> {
+  return fetchJsonWithInit<T>(
+    baseUrl,
+    path,
+    {
+      method: "DELETE"
+    },
+    errorLabel
+  );
+}
+
+/**
  * 读取 HTTP 错误响应中的后端 detail。
  *
  * Args:
@@ -150,23 +242,51 @@ export async function patchJson<T>(baseUrl: string, path: string, payload: objec
  *   优先返回 FastAPI JSON detail，否则回退到 HTTP 状态码。
  */
 export async function readHttpErrorDetail(response: Response): Promise<string> {
+  return (await readHttpErrorInfo(response)).detail;
+}
+
+type ParsedHttpErrorInfo = {
+  detail: string;
+  code: string | null;
+  retryable: boolean;
+};
+
+async function readHttpErrorInfo(response: Response): Promise<ParsedHttpErrorInfo> {
   const fallbackMessage = `HTTP ${response.status}`;
   const contentType = response.headers.get("Content-Type") ?? response.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("application/json")) {
-    return fallbackMessage;
+    return { detail: fallbackMessage, code: null, retryable: false };
   }
 
   try {
     const payload: unknown = await response.json();
     const detail = extractHttpErrorDetail(payload);
-    if (detail !== null) {
-      return detail;
-    }
+    const meta = extractHttpErrorMeta(payload);
+    return {
+      detail: detail ?? fallbackMessage,
+      code: meta.code,
+      retryable: meta.retryable
+    };
   } catch {
-    return fallbackMessage;
+    return { detail: fallbackMessage, code: null, retryable: false };
   }
+}
 
-  return fallbackMessage;
+function extractHttpErrorMeta(payload: unknown): { code: string | null; retryable: boolean } {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    return { code: null, retryable: false };
+  }
+  const record = payload as Record<string, unknown>;
+  const nested = record.detail !== null && typeof record.detail === "object" && !Array.isArray(record.detail)
+    ? (record.detail as Record<string, unknown>)
+    : null;
+  const code = typeof nested?.code === "string" && nested.code.trim()
+    ? nested.code.trim()
+    : typeof record.code === "string" && record.code.trim()
+      ? record.code.trim()
+      : null;
+  const retryable = nested?.retryable === true || record.retryable === true;
+  return { code, retryable };
 }
 
 /**
@@ -200,6 +320,19 @@ function extractHttpErrorDetail(payload: unknown): string | null {
     const message = detailRecord.message;
     if (typeof message === "string" && message.trim()) {
       return message.trim();
+    }
+    if (Array.isArray(detailRecord.errors)) {
+      const detailErrors = detailRecord.errors.filter(
+        (item): item is string => typeof item === "string" && item.trim().length > 0
+      );
+      if (detailErrors.length > 0) {
+        return detailErrors.join("；");
+      }
+      // 兼容 detail.errors 为结构化 { loc, msg } 对象数组且未携带顶层 message 的错误响应。
+      const structuredErrors = formatValidationErrors(detailRecord.errors);
+      if (structuredErrors !== null) {
+        return structuredErrors;
+      }
     }
     const code = detailRecord.code;
     if (typeof code === "string" && code.trim()) {

@@ -143,11 +143,11 @@ async def synthesize_character_card_wake_response_item(
     except CharacterCardStoreError as exception:
         raise HTTPException(status_code=404, detail=str(exception)) from exception
     except KeyError:
-        raise HTTPException(status_code=404, detail="wake response item not found")
+        raise HTTPException(status_code=404, detail="找不到这条唤醒回复，它可能已被删除。")
     except AssistantProcessNotReadyError as exception:
         raise HTTPException(status_code=503, detail=str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(status_code=500, detail="唤醒回复语音合成失败，请稍后重试。") from exception
 
 
 @router.delete("/api/character-cards/{card_id}/wake-response/{item_id}", status_code=204)
@@ -174,7 +174,7 @@ async def delete_character_card_wake_response_item(
     except CharacterCardStoreError as exception:
         raise HTTPException(status_code=404, detail=str(exception)) from exception
     except KeyError:
-        raise HTTPException(status_code=404, detail="wake response item not found")
+        raise HTTPException(status_code=404, detail="找不到这条唤醒回复，它可能已被删除。")
 
 
 @router.get("/api/character-cards/{card_id}/wake-response/audio/{file_name}")
@@ -190,5 +190,5 @@ async def get_character_card_wake_response_audio(
     except CharacterCardStoreError as exception:
         raise HTTPException(status_code=404, detail=str(exception)) from exception
     except KeyError as exception:
-        raise HTTPException(status_code=404, detail="wake response audio not found") from exception
+        raise HTTPException(status_code=404, detail="找不到这条唤醒回复的音频文件，请重新合成。") from exception
     return FileResponse(audio_path, media_type="audio/wav")

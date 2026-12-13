@@ -2,10 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import { createCharacterCardPayload, createCharacterCardsPayload } from "../../test/characterCardFixtures";
 import {
+  areCharacterCardsEquivalent,
   buildCloneCardId,
   mergeCharacterCardDraft,
+  parseEmotionGradingText,
+  parseVoiceInferenceOptionsText,
+  parseVoiceSeedText,
   prepareCharacterCardForSave,
-  shouldSyncDraftFromActivePayload
+  shouldSyncDraftFromActivePayload,
+  updateExampleDialoguesField,
+  updateListField,
+  updateRelationshipsField,
+  updateStreamVoxExamplesField,
+  validateEmotionGradingText
 } from "./characterCardDraft";
 
 describe("character card draft helpers", () => {
@@ -100,5 +109,70 @@ describe("character card draft helpers", () => {
 
     expect(buildCloneCardId("yae-miko", cardsPayload.cards)).toBe("yae-miko_copy");
     expect(buildCloneCardId("huohua", cardsPayload.cards)).toBe("huohua_copy");
+  });
+
+  it("编辑态保留换行、空行和半填项，保存前才统一规范化", () => {
+    const baseCard = createCharacterCardPayload().card!;
+    const afterEnter = updateListField(baseCard, "inner_core.values", "护短\n");
+    expect(afterEnter.inner_core.values).toEqual(["护短", ""]);
+
+    const withBlankRelationship = updateRelationshipsField(baseCard, [
+      ...baseCard.relationships.social_relationships,
+      { type: "", pattern: "" }
+    ]);
+    expect(withBlankRelationship.relationships.social_relationships).toHaveLength(
+      baseCard.relationships.social_relationships.length + 1
+    );
+
+    const withPartialDialogue = updateExampleDialoguesField(baseCard, [{ user: "只有用户说话", char: "" }]);
+    expect(withPartialDialogue.voiceprint.example_dialogues.items).toEqual([{ user: "只有用户说话", char: "" }]);
+
+    const withBlankModelExample = updateStreamVoxExamplesField(baseCard, "generic", {
+      items: [{ title: "新情境", user: "", char: "", expected_tool: null }]
+    });
+    expect(withBlankModelExample.voiceprint.streamvox_examples.generic.items).toHaveLength(1);
+
+    const prepared = prepareCharacterCardForSave(withPartialDialogue);
+    expect(prepared.voiceprint.example_dialogues.items).toEqual([]);
+  });
+
+  it("情绪分档兼容中文冒号，语音参数与种子返回可读校验错误", () => {
+    expect(parseEmotionGradingText("开心：哈哈\n生气: 别糊弄我\n未写完的行")).toEqual({
+      开心: "哈哈",
+      生气: "别糊弄我"
+    });
+    expect(parseVoiceSeedText("42")).toEqual({ value: 42, error: null });
+    expect(parseVoiceSeedText("")).toEqual({ value: null, error: null });
+    expect(parseVoiceSeedText("abc").error).toContain("非负整数");
+    expect(parseVoiceInferenceOptionsText('{"icl":false}')).toEqual({ value: { icl: false }, error: null });
+    expect(parseVoiceInferenceOptionsText("[1,2]").error).toContain("JSON 对象");
+    expect(parseVoiceInferenceOptionsText("{broken").error).toContain("JSON 格式有误");
+  });
+
+  it("情绪分档严格校验缺少冒号、空白键值和重复档名，防止保存时静默丢失", () => {
+    expect(validateEmotionGradingText("开心：太好了: 真的！\n\n生气: 别糊弄我")).toEqual({
+      value: {
+        开心: "太好了: 真的！",
+        生气: "别糊弄我"
+      },
+      error: null
+    });
+    expect(validateEmotionGradingText("开心：哈哈\n未写完的行").error).toContain("第 2 行缺少冒号分隔符");
+    expect(validateEmotionGradingText("开心：").error).toContain("需同时填写情绪档名称与原话内容");
+    expect(validateEmotionGradingText("开心: 第一句\n开心：第二句").error).toContain("「开心」重复出现");
+  });
+
+  it("角色卡语义等价对比忽略 JSON 键顺序与可选空值差异", () => {
+    const left = createCharacterCardPayload().card!;
+    const right = createCharacterCardPayload().card!;
+    left.meta.voice_binding.inference_options = { a: 1, b: 2 };
+    right.meta.voice_binding.inference_options = { b: 2, a: 1 };
+    delete (left.meta.voice_binding as { audio_sha256?: string | null }).audio_sha256;
+    right.meta.voice_binding.audio_sha256 = null;
+
+    expect(areCharacterCardsEquivalent(left, right)).toBe(true);
+
+    right.meta.name = "不同名字";
+    expect(areCharacterCardsEquivalent(left, right)).toBe(false);
   });
 });

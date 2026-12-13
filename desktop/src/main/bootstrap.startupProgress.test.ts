@@ -88,9 +88,10 @@ describe("启动窗口和桌面入口交接", () => {
     expect(progressWindow.close).not.toHaveBeenCalled();
     releaseCompletion();
     await harness.bootstrapPromise;
-    expect(avatarWindow.show).toHaveBeenCalledOnce();
-    expect(progressWindow.close.mock.invocationCallOrder[0]).toBeLessThan(avatarWindow.show.mock.invocationCallOrder[0]);
-    expect(avatarWindow.show.mock.invocationCallOrder[0]).toBeLessThan(harness.openExternal.mock.invocationCallOrder[0]);
+    expect(avatarWindow.showInactive).toHaveBeenCalledOnce();
+    expect(avatarWindow.show).not.toHaveBeenCalled();
+    expect(progressWindow.close.mock.invocationCallOrder[0]).toBeLessThan(avatarWindow.showInactive.mock.invocationCallOrder[0]);
+    expect(avatarWindow.showInactive.mock.invocationCallOrder[0]).toBeLessThan(harness.openExternal.mock.invocationCallOrder[0]);
     expect(harness.openExternal).toHaveBeenCalledOnce();
   });
 
@@ -117,7 +118,8 @@ describe("启动窗口和桌面入口交接", () => {
     await vi.waitFor(() => expect(progressWindow.complete).toHaveBeenCalledOnce());
     releaseCompletion();
     await harness.bootstrapPromise;
-    expect(avatarWindow.show).toHaveBeenCalledOnce();
+    expect(avatarWindow.showInactive).toHaveBeenCalledOnce();
+    expect(avatarWindow.show).not.toHaveBeenCalled();
   });
 
   it("后台在成功反馈期间退出，迟到反馈不会首显或打开 Console", async () => {
@@ -137,5 +139,47 @@ describe("启动窗口和桌面入口交接", () => {
     expect(harness.avatarWindow.show).not.toHaveBeenCalled();
     expect(harness.openExternal).not.toHaveBeenCalled();
     expect(progressWindow.close).toHaveBeenCalledOnce();
+  });
+
+  it("启动推进至 90% 读取桌面设置期间用户点击取消启动时，不会继续注册快捷键或启动事件监听", async () => {
+    let finishSettingsStart!: () => void;
+    const settingsGate = new Promise<void>(resolve => {
+      finishSettingsStart = resolve;
+    });
+    const settingsStart = vi.fn(() => settingsGate);
+    const shortcutStart = vi.fn(async () => undefined);
+    const watcherStart = vi.fn(async () => undefined);
+
+    vi.doMock("./services/controlSettingsSync", () => ({
+      createControlSettingsSyncService: vi.fn(() => ({
+        start: settingsStart,
+        stop: vi.fn(),
+        subscribe: vi.fn(() => vi.fn())
+      }))
+    }));
+    vi.doMock("./services/shortcuts/desktopShortcutRegistry", () => ({
+      createDesktopShortcutRegistryService: vi.fn(() => ({
+        start: shortcutStart,
+        stop: vi.fn()
+      }))
+    }));
+    vi.doMock("./services/runtimeContextEventWatcher", () => ({
+      createRuntimeContextEventWatcher: vi.fn(() => ({
+        start: watcherStart,
+        stop: vi.fn()
+      }))
+    }));
+
+    const harness = await setupBootstrapHarness({ isPackaged: true, awaitBootstrap: false });
+    await vi.waitFor(() => expect(settingsStart).toHaveBeenCalledOnce());
+
+    // 模拟用户在 90% 阶段点击取消启动触发 before-quit。
+    harness.appMock.emit("before-quit", { preventDefault: vi.fn() });
+    finishSettingsStart();
+    await harness.bootstrapPromise;
+
+    expect(shortcutStart).not.toHaveBeenCalled();
+    expect(watcherStart).not.toHaveBeenCalled();
+    expect(progressWindow.complete).not.toHaveBeenCalled();
   });
 });

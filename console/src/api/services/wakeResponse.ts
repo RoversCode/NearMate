@@ -5,7 +5,7 @@ import {
   isWakeResponseConfig,
   isWakeResponseGeneratedTexts
 } from "../contracts/wakeResponse";
-import { fetchJson, fetchJsonWithInit, postJson, readHttpErrorDetail } from "../httpClient";
+import { fetchJson, fetchJsonWithInit, normalizeFetchError, postJson, readHttpErrorDetail } from "../httpClient";
 
 /**
  * 读取唤醒回复配置。
@@ -99,13 +99,18 @@ export async function saveWakeResponseConfig(
  */
 export async function previewWakeResponseText(baseUrl: string, cardId: string, text: string): Promise<Blob> {
   const normalizedBaseUrl = baseUrl.replace(/\/$/, "");
-  const response = await fetch(`${normalizedBaseUrl}/api/character-cards/${encodeURIComponent(cardId)}/wake-response/preview`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ text })
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${normalizedBaseUrl}/api/character-cards/${encodeURIComponent(cardId)}/wake-response/preview`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ text })
+    });
+  } catch (error) {
+    throw normalizeFetchError(error, "试听唤醒回复失败");
+  }
   if (!response.ok) {
     throw new Error(`试听唤醒回复失败：${await readHttpErrorDetail(response)}`);
   }
@@ -155,10 +160,15 @@ export async function synthesizeWakeResponseItem(
  */
 export async function deleteWakeResponseItem(baseUrl: string, cardId: string, itemId: string): Promise<void> {
   const normalizedBaseUrl = baseUrl.replace(/\/$/, "");
-  const response = await fetch(
-    `${normalizedBaseUrl}/api/character-cards/${encodeURIComponent(cardId)}/wake-response/${encodeURIComponent(itemId)}`,
-    { method: "DELETE" }
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      `${normalizedBaseUrl}/api/character-cards/${encodeURIComponent(cardId)}/wake-response/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" }
+    );
+  } catch (error) {
+    throw normalizeFetchError(error, "删除唤醒回复失败");
+  }
   if (!response.ok) {
     throw new Error(`删除唤醒回复失败：${await readHttpErrorDetail(response)}`);
   }

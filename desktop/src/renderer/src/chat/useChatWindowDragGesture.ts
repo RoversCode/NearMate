@@ -96,6 +96,13 @@ export function useChatWindowDragGesture(input: UseChatWindowDragGestureInput) {
       sessionRef.current = null;
       event.currentTarget.releasePointerCapture?.(event.pointerId);
     },
+    onLostPointerCapture() {
+      if (sessionRef.current?.isDragging) {
+        input.bridge?.endChatDrag?.();
+      }
+
+      sessionRef.current = null;
+    },
     onClick(event: MouseEvent<HTMLElement>) {
       if (suppressNextClickRef.current) {
         suppressNextClickRef.current = false;

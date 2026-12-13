@@ -1,4 +1,4 @@
-import { type FormEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   LlmConfig,
@@ -14,7 +14,9 @@ import { SettingRow } from "@/components/layout/SettingRow";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Select } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
@@ -23,6 +25,20 @@ import { NEARMATE_HELP_LINKS } from "@/brand/helpLinks";
 const QWEN_BASE_URL_PATTERN =
   /^https:\/\/([A-Za-z0-9_-]+)\.cn-beijing\.maas\.aliyuncs\.com\/compatible-mode\/v1\/?$/;
 
+const ROLE_CHINESE_LABEL: Record<LlmRoleName, string> = {
+  foreground: "日常对话",
+  summary: "记忆压缩",
+  cognitive: "联网核查与深度分析",
+  character_authoring: "角色文案生成"
+};
+
+const MISSING_ITEM_LABELS: Record<string, string> = {
+  "deepseek.api_key": "缺少 DeepSeek API Key",
+  "deepseek.base_url": "缺少 DeepSeek 服务地址",
+  "qwen.api_key": "缺少 Qwen API Key",
+  "qwen.base_url": "缺少 Qwen 工作空间 ID"
+};
+
 type LlmConfigPanelProps = {
   title: string;
   description: string;
@@ -30,6 +46,10 @@ type LlmConfigPanelProps = {
   supportedModels: SupportedLlmModelsResponse | null;
   isSaving: boolean;
   errorMessage: string | null;
+  warningMessage?: string | null;
+  successMessage?: string | null;
+  onClearFeedback?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onSubmit: (payload: LlmConfigUpdatePayload) => Promise<boolean>;
   mode?: "settings" | "onboarding";
   submitLabel?: string;
@@ -51,8 +71,12 @@ type RoleBindingDraft = Record<LlmRoleName, string | null>;
  *   supportedModels: 已验证厂商、接入规格和职责合同。
  *   isSaving: 是否正在探测并保存配置。
  *   errorMessage: 最近一次保存失败原因。
+ *   warningMessage: 写入成功但状态回读失败时的提醒。
+ *   successMessage: 保存成功后的明确回执。
+ *   onClearFeedback: 用户修改输入或关闭提示时清理旧反馈。
+ *   onDirtyChange: 向外汇报当前表单是否存在未保存修改。
  *   onSubmit: 提交完整 schema v2 草稿的回调。
- *   mode: 首次初始化显示获取指引并收起模型选择，默认保留设置页布局。
+ *   mode: 首次初始化显示精简指引并折叠默认地址与高级模型；设置页展示完整可见标签表单。
  *   submitLabel: 空闲时的提交按钮文案，未指定时使用“保存 LLM 配置”。
  *   onboardingProvider: 首次引导当前展示的厂商；省略时保留完整表单。
  *   onNext: DeepSeek 输入满足本地校验后进入 Qwen，不提交配置。
@@ -68,6 +92,10 @@ export function LlmConfigPanel({
   supportedModels,
   isSaving,
   errorMessage,
+  warningMessage = null,
+  successMessage = null,
+  onClearFeedback,
+  onDirtyChange,
   onSubmit,
   mode = "settings",
   submitLabel = "保存 LLM 配置",
@@ -82,31 +110,62 @@ export function LlmConfigPanel({
     cognitive: null,
     character_authoring: null
   });
-  const [isDraftDirty, setIsDraftDirty] = useState(false);
+  const [hasLocalEdit, setHasLocalEdit] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
   const isDraftDirtyRef = useRef(false);
   const isOnboarding = mode === "onboarding";
 
+  const isDraftDifferentFromSaved = useMemo(() => {
+    if (config === null || supportedModels === null) {
+      return false;
+    }
+    const providerChanged = supportedModels.providers.some((provider) => {
+      const savedCredential = config.credentials[provider.provider_id];
+      const savedDisplayUrl =
+        provider.provider_id === "qwen"
+          ? formatQwenCredentialForDisplay(savedCredential?.base_url ?? "")
+          : (savedCredential?.base_url ?? "").trim();
+      const draftCredential = credentials[provider.provider_id];
+      if (draftCredential === undefined) {
+        return false;
+      }
+      return (
+        draftCredential.base_url.trim() !== savedDisplayUrl ||
+        draftCredential.api_key.trim().length > 0
+      );
+    });
+    if (providerChanged) {
+      return true;
+    }
+    return supportedModels.role_contracts.some((contract) => {
+      const savedBinding = getEffectiveRoleBinding(contract, config.role_bindings);
+      const draftBinding = getEffectiveRoleBinding(contract, roleBindings);
+      return draftBinding !== savedBinding;
+    });
+  }, [config, credentials, roleBindings, supportedModels]);
+
+  // 严守全局表单硬不变量：未经用户主动修改前严格为 false，手动改回与已保存一致的值时自动归零。
+  const isDraftDirty = hasLocalEdit && isDraftDifferentFromSaved;
+  isDraftDirtyRef.current = isDraftDirty;
+
   useLayoutEffect(() => {
-    // 用户开始编辑后，迟到的初始化请求或状态刷新不能覆盖尚未保存的草稿。
+    // 用户存在尚未保存的真实差异草稿时，迟到的初始化请求或状态刷新不能覆盖当前编辑。
     if (config === null || isDraftDirtyRef.current) {
       return;
     }
-    setCredentials(
-      Object.fromEntries(
-        Object.entries(config.credentials).map(([providerId, credential]) => [
-          providerId,
-          {
-            base_url:
-              providerId === "qwen"
-                ? formatQwenCredentialForDisplay(credential.base_url)
-                : credential.base_url,
-            api_key: ""
-          }
-        ])
-      )
-    );
+    setCredentials(buildHydratedCredentials(config));
     setRoleBindings(config.role_bindings);
   }, [config, isDraftDirty]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDraftDirty);
+  }, [isDraftDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   if (config === null || supportedModels === null) {
     return (
@@ -164,19 +223,28 @@ export function LlmConfigPanel({
   const showingDeepSeekStep = isOnboarding && onboardingProvider === "deepseek";
   const showingQwenStep = isOnboarding && onboardingProvider === "qwen";
   const visibleProviders = isOnboarding && onboardingProvider
-    ? currentSupportedModels.providers.filter(provider => provider.provider_id === onboardingProvider)
+    ? currentSupportedModels.providers.filter((provider) => provider.provider_id === onboardingProvider)
     : currentSupportedModels.providers;
   const canContinueDeepSeek = hasProviderCredential("deepseek", credentials, currentConfig);
+  const errorMentionsDeepSeek = Boolean(
+    showingQwenStep && onBack && errorMessage && /deepseek/i.test(errorMessage)
+  );
 
   /**
-   * 标记表单已经被用户修改。
-   *
-   * Returns:
-   *   无返回值；后续配置刷新会保留当前草稿。
+   * 标记表单已经被用户交互编辑，同时清理上一次的保存反馈。
    */
   function markDraftDirty(): void {
-    isDraftDirtyRef.current = true;
-    setIsDraftDirty(true);
+    setHasLocalEdit(true);
+    setHasInteracted(true);
+    onClearFeedback?.();
+  }
+
+  function handleDiscardDraft(): void {
+    isDraftDirtyRef.current = false;
+    setHasLocalEdit(false);
+    setCredentials(buildHydratedCredentials(currentConfig));
+    setRoleBindings(currentConfig.role_bindings);
+    onClearFeedback?.();
   }
 
   /**
@@ -184,12 +252,10 @@ export function LlmConfigPanel({
    *
    * Args:
    *   event: 浏览器表单提交事件。
-   *
-   * Returns:
-   *   无返回值；第一家不保存，最终保存成功后允许父组件的新快照覆盖草稿。
    */
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    setHasInteracted(true);
     // 第一家只收集输入；两家凭据必须在最后一起验证和保存，不能产生半份配置。
     if (showingDeepSeekStep) {
       if (!isSaving && canContinueDeepSeek) onNext?.();
@@ -224,14 +290,15 @@ export function LlmConfigPanel({
       return;
     }
     isDraftDirtyRef.current = false;
-    setIsDraftDirty(false);
+    setHasLocalEdit(false);
   }
 
   const roleBindingSection = (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">LLM 职责绑定</h3>
+      <h3 className="text-sm font-semibold">AI 职责与模型绑定</h3>
       {currentSupportedModels.role_contracts.map((contract) => (
         <RoleBindingRow
+          bindingIsUnavailable={unavailableRoleBindings.has(contract.role_id)}
           contract={contract}
           disabled={isSaving}
           integrations={contract.allowed_integration_ids
@@ -246,12 +313,19 @@ export function LlmConfigPanel({
             }));
           }}
           status={currentConfig.status.roles[contract.role_id]}
-          bindingIsUnavailable={unavailableRoleBindings.has(contract.role_id)}
           value={effectiveRoleBindings[contract.role_id]}
         />
       ))}
     </section>
   );
+
+  const missingCredentialHint = showingDeepSeekStep
+    ? "填写 DeepSeek API Key 后即可继续（已保存过的密钥可留空）。"
+    : showingQwenStep
+      ? "填写 Qwen 工作空间 ID 与 API Key 后即可一起验证；若 DeepSeek 尚未填好，可返回上一步补填。"
+      : isOnboarding
+        ? "填写两家的 API Key 以及 Qwen 的工作空间 ID 后即可验证保存。"
+        : "请补齐所有现役模型绑定所需的厂商地址与 API Key。";
 
   return (
     <Card className={isOnboarding ? "border-0 bg-transparent shadow-none" : undefined}>
@@ -261,33 +335,55 @@ export function LlmConfigPanel({
       </CardHeader>
       <CardContent className={isOnboarding ? "space-y-4 p-0" : "space-y-5"}>
         {isOnboarding ? (
-          <div className="space-y-2 rounded-lg bg-muted/50 p-3 text-sm">
-            <p className="font-medium">{showingDeepSeekStep ? "先连接 DeepSeek" : showingQwenStep ? "再连接 Qwen（阿里云百炼）" : "先准备两个模型服务账户"}</p>
-            <p>{showingDeepSeekStep ? "DeepSeek 负责日常对话和对话记忆。先准备它的 API Key，下一步再填写 Qwen；此步不会联网验证或保存。" : showingQwenStep ? "Qwen 负责联网检索和深入理解任务。填好工作空间 ID 和 API Key 后，我们会一起验证并保存两家配置。" : "DeepSeek 负责日常对话和对话记忆；Qwen（阿里云百炼）负责联网检索和深入理解任务。当前版本需要两家的服务才能开始使用。"}</p>
-            <p className="text-muted-foreground">API Key 是模型厂商给你的访问密钥。模型服务由厂商单独计费，请根据自己的使用量管理厂商账户和余额。</p>
-            <p className="text-muted-foreground">输入只暂存在当前页面。刷新或关闭页面后，未保存的 API Key 需要重新填写；两家验证保存成功后才会保留配置。</p>
-            {onboardingProvider ? <a className="inline-block text-primary underline underline-offset-4" href={NEARMATE_HELP_LINKS.firstRun[onboardingProvider]} rel="noopener noreferrer" target="_blank">查看本步完整教程</a> : null}
+          <div className="space-y-1.5 rounded-lg bg-muted/50 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+            <p>
+              模型服务由第三方厂商独立计费，API Key 为你的个人访问密钥；未保存的输入仅暂存在当前页面内存，刷新或关闭后需重填。
+            </p>
+            {!onboardingProvider ? (
+              <p>DeepSeek 负责日常对话和记忆压缩；Qwen（阿里云百炼）负责联网检索和深入分析，当前版本需同时配置两家。</p>
+            ) : null}
           </div>
         ) : null}
+
         {errorMessage !== null ? (
-          <p className="text-sm font-medium text-destructive" role="alert">
-            {isOnboarding ? "连接验证未通过：" : "LLM 配置保存失败："}{errorMessage}
-          </p>
-        ) : null}
-        {currentConfig.status.is_ready ? (
-          <p className="text-sm font-medium text-success">
-            {isOnboarding ? "模型服务已配置。已保存的 API Key 不会显示，留空即可继续使用。" : "所有必需 LLM 职责均可运行。"}
-          </p>
-        ) : !isOnboarding ? (
-          <p className="text-sm font-medium text-warning">
-            LLM 配置未完成：
-            {[...currentConfig.status.missing, ...currentConfig.status.errors].join("，")}
-          </p>
+          <InlineBanner
+            action={
+              errorMentionsDeepSeek ? (
+                <Button onClick={onBack} size="sm" type="button" variant="outline">
+                  返回修改 DeepSeek
+                </Button>
+              ) : undefined
+            }
+            message={formatLlmErrorMessage(errorMessage, isOnboarding)}
+            onDismiss={onClearFeedback}
+            tone="error"
+          />
         ) : null}
 
-        <form className="space-y-5" onSubmit={(event) => void handleSubmit(event)}>
+        {warningMessage !== null ? (
+          <InlineBanner message={warningMessage} onDismiss={onClearFeedback} tone="warning" />
+        ) : null}
+
+        {!isOnboarding && successMessage !== null ? (
+          <InlineBanner message={successMessage} onDismiss={onClearFeedback} tone="success" />
+        ) : null}
+
+        {currentConfig.status.is_ready ? (
+          isOnboarding ? (
+            <p className="text-sm font-medium text-success">
+              模型服务已配置。已保存的 API Key 不会明文回显，留空即可继续使用。
+            </p>
+          ) : null
+        ) : !isOnboarding ? (
+          <InlineBanner
+            message={`LLM 配置未完成：${formatLlmStatusIssues(currentConfig.status.missing, currentConfig.status.errors)}`}
+            tone="warning"
+          />
+        ) : null}
+
+        <form autoComplete="off" className="space-y-5" onSubmit={(event) => void handleSubmit(event)}>
           <section>
-            <h3 className="pb-2 text-sm font-semibold">{isOnboarding ? "连接模型服务" : "厂商凭据"}</h3>
+            <h3 className="pb-2 text-sm font-semibold">{isOnboarding ? "服务凭据" : "厂商凭据"}</h3>
             {visibleProviders.map((provider) => (
               <ProviderCredentialRow
                 credentialConfigured={
@@ -317,43 +413,102 @@ export function LlmConfigPanel({
           {!showingDeepSeekStep ? <Separator /> : null}
 
           {!showingDeepSeekStep && unavailableRoleBindings.size > 0 ? (
-            <p className="text-sm font-medium text-warning" role="alert">
-              {isOnboarding
-                ? "之前选择的部分模型已停用或不适合当前用途。请在下方展开的高级设置中，为标记的项目重新选择模型，再验证继续。"
-                : "检测到已退休或不适用于当前职责的模型绑定。保存请求会交给 Backend 返回详细错误；请为标记的职责重新选择现役模型。"}
-            </p>
+            <InlineBanner
+              message={
+                isOnboarding
+                  ? "之前选择的部分模型已停用或不适合当前用途。请在下方展开的高级设置中重新选择模型，再验证继续。"
+                  : "检测到已退休或不适用于当前职责的模型绑定。请为标记的职责重新选择现役模型后保存。"
+              }
+              tone="warning"
+            />
           ) : null}
 
           {showingDeepSeekStep ? null : isOnboarding ? (
             <details className="rounded-lg border p-4" open={unavailableRoleBindings.size > 0 || undefined}>
               <summary className="cursor-pointer text-sm font-medium">高级：模型与职责绑定</summary>
-              <p className="py-3 text-sm text-muted-foreground">首次使用已按系统推荐分配模型，通常无需调整。已有模型选择会保留；角色创作是可选功能。</p>
+              <p className="py-3 text-sm text-muted-foreground">
+                首次使用已按系统推荐分配模型，通常无需调整。已有模型选择会保留；角色文案生成是可选功能。
+              </p>
               {roleBindingSection}
             </details>
-          ) : roleBindingSection}
+          ) : (
+            roleBindingSection
+          )}
 
           {!(showingDeepSeekStep ? canContinueDeepSeek : hasAllSelectedCredentials) ? (
-            <p className="text-sm font-medium text-warning">
-              {showingDeepSeekStep ? "请填写 DeepSeek API Key。已经保存过的 API Key 可以留空。" : showingQwenStep
-                ? "请填写 Qwen 的工作空间 ID 和 API Key；若 DeepSeek 尚未填好，可返回上一步修改。已经保存过的 API Key 可以留空。" : isOnboarding
-                ? "请填写两家的 API Key，以及 Qwen 的工作空间 ID（WorkspaceId）。已经保存过的 API Key 可以留空。"
-                : "请补齐所有现役模型绑定所需的厂商端点和 API Key。"}
+            <p
+              className={
+                hasInteracted
+                  ? "text-sm font-medium text-warning"
+                  : "text-xs text-muted-foreground"
+              }
+            >
+              {missingCredentialHint}
             </p>
           ) : null}
 
-          {isOnboarding && !showingDeepSeekStep ? <div className="space-y-2 text-sm text-muted-foreground"><p>点击下方按钮后会联网验证，再保存配置。验证失败时，你填写的内容会保留。</p>
-            {showingQwenStep ? <a className="text-primary underline underline-offset-4" href={NEARMATE_HELP_LINKS.firstRun.verifyAi} rel="noopener noreferrer" target="_blank">查看两家连接验证说明</a> : null}
-          </div> : null}
-          <div className="flex flex-wrap justify-between gap-3">
-            {showingQwenStep ? <Button disabled={isSaving} onClick={onBack} type="button" variant="ghost">上一步：连接 DeepSeek</Button> : <span />}
-            <Button disabled={showingDeepSeekStep ? isSaving || !canContinueDeepSeek : isSubmitDisabled} type="submit">
-              {isSaving ? "连接并保存中" : showingDeepSeekStep ? "下一步：连接 Qwen" : submitLabel}
-            </Button>
+          {isOnboarding && !showingDeepSeekStep ? (
+            <div className="space-y-1.5 text-xs text-muted-foreground">
+              <p>点击下方按钮后会联网验证两家凭据，验证通过才保存；若失败，当前已填内容会保留。</p>
+              {showingQwenStep ? (
+                <a
+                  className="text-primary underline underline-offset-4"
+                  href={NEARMATE_HELP_LINKS.firstRun.verifyAi}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  查看两家连接验证说明
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {showingQwenStep ? (
+              <Button disabled={isSaving} onClick={onBack} type="button" variant="ghost">
+                上一步：连接 DeepSeek
+              </Button>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {!isOnboarding && isDraftDirty ? "有未保存的修改" : ""}
+              </span>
+            )}
+            <div className="flex items-center gap-2">
+              {!isOnboarding && isDraftDirty ? (
+                <Button disabled={isSaving} onClick={handleDiscardDraft} type="button" variant="outline">
+                  放弃修改
+                </Button>
+              ) : null}
+              <Button disabled={showingDeepSeekStep ? isSaving || !canContinueDeepSeek : isSubmitDisabled} type="submit">
+                {isSaving ? "连接并保存中…" : showingDeepSeekStep ? "下一步：连接 Qwen" : submitLabel}
+              </Button>
+            </div>
           </div>
         </form>
       </CardContent>
     </Card>
   );
+}
+
+function buildHydratedCredentials(config: LlmConfig): CredentialDraft {
+  return Object.fromEntries(
+    Object.entries(config.credentials).map(([providerId, credential]) => [
+      providerId,
+      {
+        base_url:
+          providerId === "qwen"
+            ? formatQwenCredentialForDisplay(credential.base_url)
+            : credential.base_url,
+        api_key: ""
+      }
+    ])
+  );
+}
+
+/** 把后端返回的内部 missing 键转换成中文可读原因，保留其余业务错误原文。 */
+function formatLlmStatusIssues(missing: string[], errors: string[]): string {
+  const translatedMissing = missing.map((item) => MISSING_ITEM_LABELS[item] ?? item);
+  return [...translatedMissing, ...errors].join("，");
 }
 
 function hasProviderCredential(
@@ -422,18 +577,18 @@ type ProviderCredentialRowProps = {
 };
 
 /**
- * 渲染单个厂商的端点和 API Key 输入。
+ * 渲染单个厂商的端点和 API Key 输入；引导与设置页均提供清晰可见的字段标签及密码显隐切换。
  *
  * Args:
  *   provider: 后端返回的静态厂商凭据规格。
  *   value: 当前输入草稿。
  *   credentialConfigured: 后端是否已有该厂商 API Key。
  *   disabled: 是否禁用输入。
- *   isOnboarding: 是否显示新用户获取步骤和可见字段标签。
+ *   isOnboarding: 是否处于首次引导模式（折叠官方默认 DeepSeek 地址并显示获取步骤）。
  *   onChange: 输入变化回调。
  *
  * Returns:
- *   一行不嵌套卡片的厂商凭据表单。
+ *   一行厂商凭据表单。
  */
 function ProviderCredentialRow({
   provider,
@@ -447,92 +602,141 @@ function ProviderCredentialRow({
   const usesWorkspaceId = provider.endpoint_normalizer === "qwen_workspace";
   const providerLabel = provider.provider_id === "qwen" ? "Qwen（阿里云百炼）" : provider.display_name;
   const accessInputLabel = usesWorkspaceId
-    ? isOnboarding ? "Qwen 工作空间 ID（WorkspaceId）" : `${provider.provider_id} WorkspaceId`
-    : isOnboarding ? `${provider.display_name} 服务地址` : `${provider.provider_id} Base URL`;
-  const keyInputLabel = `${isOnboarding ? provider.display_name : provider.provider_id} API Key`;
+    ? "Qwen 工作空间 ID（WorkspaceId）"
+    : `${provider.display_name} 服务地址`;
+  const keyInputLabel = `${provider.display_name} API Key`;
   const qwenUrlParseWarning =
     usesWorkspaceId &&
     value.base_url.startsWith("http") &&
     extractQwenWorkspaceId(value.base_url) === null;
+  // 首次引导时 DeepSeek 已预填官方默认地址，绝大多数用户无需修改，默认折叠以聚焦 API Key 输入。
+  const collapseEndpointInOnboarding =
+    isOnboarding &&
+    !usesWorkspaceId &&
+    provider.default_base_url_allowed &&
+    value.base_url.trim().length > 0 &&
+    value.base_url.trim() === provider.default_base_url.trim();
+
+  const endpointField = (
+    <div className="space-y-1.5">
+      <label className="block text-sm font-medium" htmlFor={`${inputId}-endpoint`}>
+        {accessInputLabel}
+      </label>
+      <Input
+        aria-label={accessInputLabel}
+        autoComplete="off"
+        data-1p-ignore="true"
+        data-bwignore="true"
+        data-form-type="other"
+        data-lpignore="true"
+        disabled={disabled}
+        id={`${inputId}-endpoint`}
+        onChange={(event) =>
+          onChange({
+            ...value,
+            base_url: event.target.value
+          })
+        }
+        placeholder={usesWorkspaceId ? "例如 ws-xxxxxxxx" : "https://api.deepseek.com/v1"}
+        value={value.base_url}
+      />
+      {usesWorkspaceId ? (
+        <p className="text-xs text-muted-foreground">
+          必填。这里只填工作空间 ID，不是 API Key，也不是阿里云账号 ID。
+        </p>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          默认已填好官方服务地址，仅在使用中转或自定义代理时修改。
+        </p>
+      )}
+    </div>
+  );
 
   return (
-    <div className="grid gap-3 border-b py-4 last:border-b-0 sm:grid-cols-[minmax(12rem,1fr)_minmax(18rem,24rem)]">
-      <div className="min-w-0 space-y-1">
+    <div className="grid gap-4 border-b py-4 last:border-b-0 sm:grid-cols-[minmax(12rem,1fr)_minmax(18rem,24rem)]">
+      <div className="min-w-0 space-y-2">
         <div className="flex items-center gap-2">
-          <h4 className="text-sm font-medium">{isOnboarding ? providerLabel : provider.display_name}</h4>
+          <h4 className="text-sm font-medium">{providerLabel}</h4>
           <Badge variant={credentialConfigured ? "success" : "secondary"}>
             {credentialConfigured ? "已配置" : "未配置"}
           </Badge>
         </div>
         {isOnboarding && provider.provider_id === "deepseek" ? (
-          <div className="space-y-2 text-sm text-muted-foreground">
-            <p>用于与你对话，并整理对话中的记忆。</p>
-            <details>
-              <summary className="cursor-pointer font-medium text-primary underline underline-offset-4">没有 API Key？查看获取步骤</summary>
-              <ol className="mt-2 list-decimal space-y-1 pl-5">
-                <li><a className="text-primary underline underline-offset-4" href="https://platform.deepseek.com/" rel="noopener noreferrer" target="_blank">打开 DeepSeek 开放平台</a>，注册或登录。</li>
-                <li>进入「API Keys」创建密钥，复制后填到对应输入框。</li>
-                <li>检查账户余额，按厂商提示充值或开通服务。</li>
-              </ol>
-            </details>
-          </div>
+          <details className="text-sm text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-primary underline underline-offset-4">
+              没有 API Key？查看获取步骤
+            </summary>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li>
+                <a className="text-primary underline underline-offset-4" href="https://platform.deepseek.com/" rel="noopener noreferrer" target="_blank">
+                  打开 DeepSeek 开放平台
+                </a>
+                ，注册或登录。
+              </li>
+              <li>进入「API Keys」创建密钥，复制后粘贴到右侧输入框。</li>
+              <li>检查账户余额，按厂商提示充值或开通服务。</li>
+            </ol>
+          </details>
         ) : null}
         {isOnboarding && usesWorkspaceId ? (
-          <div className="space-y-2 text-sm text-muted-foreground">
-            <p>用于联网查资料和深入理解任务，需要密钥和工作空间 ID 两项信息。</p>
-            <details>
-              <summary className="cursor-pointer font-medium text-primary underline underline-offset-4">没有 API Key 或工作空间 ID？查看获取步骤</summary>
-              <ol className="mt-2 list-decimal space-y-1 pl-5">
-                <li><a className="text-primary underline underline-offset-4" href="https://bailian.console.aliyun.com/" rel="noopener noreferrer" target="_blank">打开阿里云百炼控制台</a>，按提示开通模型服务。</li>
-                <li>在北京地域选择使用的工作空间，从工作空间管理复制 WorkspaceId。</li>
-                <li>在「API-Key 管理」创建该空间可用的密钥，并检查服务额度。</li>
-              </ol>
-            </details>
-          </div>
+          <details className="text-sm text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-primary underline underline-offset-4">
+              没有 API Key 或工作空间 ID？查看获取步骤
+            </summary>
+            <ol className="mt-2 list-decimal space-y-1 pl-5">
+              <li>
+                <a className="text-primary underline underline-offset-4" href="https://bailian.console.aliyun.com/" rel="noopener noreferrer" target="_blank">
+                  打开阿里云百炼控制台
+                </a>
+                ，按提示开通模型服务。
+              </li>
+              <li>在北京地域选择使用的工作空间，从工作空间管理复制 WorkspaceId。</li>
+              <li>在「API-Key 管理」创建该空间可用的密钥，并检查服务额度。</li>
+            </ol>
+          </details>
         ) : null}
         {qwenUrlParseWarning ? (
           <p className="text-sm font-medium text-warning">
-            当前 Qwen 地址无法识别，请重新填写 WorkspaceId。
+            当前 Qwen 地址无法识别，请直接填写工作空间 ID（WorkspaceId）。
           </p>
         ) : null}
       </div>
-      <div className="space-y-2">
-        {isOnboarding ? <label className="block text-sm font-medium" htmlFor={`${inputId}-endpoint`}>{accessInputLabel}</label> : null}
-        <Input
-          aria-label={accessInputLabel}
-          disabled={disabled}
-          id={`${inputId}-endpoint`}
-          onChange={(event) =>
-            onChange({
-              ...value,
-              base_url: event.target.value
-            })
-          }
-          placeholder={usesWorkspaceId ? "WorkspaceId" : "https://example.com/v1"}
-          value={value.base_url}
-        />
-        {isOnboarding ? (
-          <p className="text-xs text-muted-foreground">
-            {usesWorkspaceId ? "必填。这里只填工作空间 ID，不是 API Key，也不是阿里云账号 ID。" : "已填好官方服务地址，通常不需要修改。"}
-          </p>
+
+      <div className="space-y-3">
+        {!collapseEndpointInOnboarding ? endpointField : null}
+
+        <div className="space-y-1.5">
+          <label className="block text-sm font-medium" htmlFor={`${inputId}-key`}>
+            {keyInputLabel}
+          </label>
+          <PasswordInput
+            aria-label={keyInputLabel}
+            disabled={disabled}
+            hideLabel={`隐藏 ${keyInputLabel}`}
+            id={`${inputId}-key`}
+            onChange={(event) =>
+              onChange({
+                ...value,
+                api_key: event.target.value
+              })
+            }
+            placeholder={credentialConfigured ? "已保存；留空保持不变" : "请粘贴 API Key"}
+            showLabel={`显示 ${keyInputLabel}`}
+            value={value.api_key}
+          />
+          {credentialConfigured ? (
+            <p className="text-xs text-muted-foreground">已保存密钥，留空会保留；填写新值才会替换。</p>
+          ) : null}
+        </div>
+
+        {collapseEndpointInOnboarding ? (
+          <details className="rounded-md border px-3 py-2 text-xs text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground">
+              自定义服务地址（默认官方地址通常无需修改）
+            </summary>
+            <div className="mt-3">{endpointField}</div>
+          </details>
         ) : null}
-        {isOnboarding ? <label className="block pt-2 text-sm font-medium" htmlFor={`${inputId}-key`}>{keyInputLabel}</label> : null}
-        <Input
-          aria-label={keyInputLabel}
-          autoComplete="off"
-          disabled={disabled}
-          id={`${inputId}-key`}
-          onChange={(event) =>
-            onChange({
-              ...value,
-              api_key: event.target.value
-            })
-          }
-          placeholder={credentialConfigured ? "留空保留已保存密钥" : "API Key"}
-          type="password"
-          value={value.api_key}
-        />
-        {isOnboarding && credentialConfigured ? <p className="text-xs text-muted-foreground">已保存 API Key，留空会保留；填写新值才会替换。</p> : null}
       </div>
     </div>
   );
@@ -549,7 +753,7 @@ type RoleBindingRowProps = {
 };
 
 /**
- * 渲染单个职责的显式模型接入绑定。
+ * 渲染单个职责的显式模型接入绑定，展示中文用途主标题并附带英文职责名。
  *
  * Args:
  *   contract: 后端声明的职责必需性和允许边。
@@ -557,6 +761,7 @@ type RoleBindingRowProps = {
  *   integrations: 只来自 allowed_integration_ids 的候选。
  *   disabled: 是否禁用输入。
  *   status: 已提交配置对应的职责状态。
+ *   bindingIsUnavailable: 当前绑定是否已停用或不兼容。
  *   onChange: 绑定或开关变化回调。
  *
  * Returns:
@@ -573,11 +778,14 @@ function RoleBindingRow({
 }: RoleBindingRowProps): JSX.Element {
   const enabled = contract.required || value !== null;
   const selectedValue = value ?? contract.default_integration_id;
+  const chineseLabel = ROLE_CHINESE_LABEL[contract.role_id];
+  const displayTitle = chineseLabel ? `${chineseLabel}（${contract.display_name}）` : contract.display_name;
+
   return (
     <SettingRow
       description={contract.description}
       layout="field"
-      title={contract.display_name}
+      title={displayTitle}
     >
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
         <Badge variant={contract.required ? "secondary" : "outline"}>
@@ -623,4 +831,24 @@ function RoleBindingRow({
       ) : null}
     </SettingRow>
   );
+}
+
+/**
+ * 规范化 LLM 报错文案，避免与服务层自带的「保存 LLM 配置失败：」叠加成双前缀。
+ *
+ * Args:
+ *   errorMessage: 上层传入的原始错误信息。
+ *   isOnboarding: 当前是否处于首次初始化引导模式。
+ *
+ * Returns:
+ *   单前缀、可读的中文错误提示。
+ */
+function formatLlmErrorMessage(errorMessage: string, isOnboarding: boolean): string {
+  const strippedMessage = errorMessage.replace(/^保存 LLM 配置失败[：:]\s*/, "");
+  if (isOnboarding) {
+    return strippedMessage.startsWith("连接验证未通过")
+      ? strippedMessage
+      : `连接验证未通过：${strippedMessage}`;
+  }
+  return errorMessage.includes("失败") ? errorMessage : `LLM 配置保存失败：${errorMessage}`;
 }

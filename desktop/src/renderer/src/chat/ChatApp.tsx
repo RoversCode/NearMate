@@ -1,4 +1,5 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { X } from "lucide-react";
 import companionAvatarUrl from "../../../../../assets/icon.png";
 import userAvatarUrl from "../../../../../assets/user_icon.png";
 import { BootstrapBlockedView } from "../components/BootstrapBlockedView";
@@ -14,8 +15,8 @@ import {
 } from "./chatAttachments";
 import { ChatComposer, type ChatComposerAttachment } from "./ChatComposer";
 import { classifyComposerPaste } from "./chatPasteClient";
-import { ChatMessageList } from "./ChatMessageList";
-import { ChatStatusRail } from "./ChatStatusRail";
+import { ChatMessageList, type ChatScrollState } from "./ChatMessageList";
+import { ChatStatusRail, type PendingActivityInteraction } from "./ChatStatusRail";
 import { readMaterialFeedbackEvent } from "./chatMaterialFeedback";
 import { ChatResizeHandles } from "./ChatResizeHandles";
 import { useChatRuntime } from "./useChatRuntime";
@@ -24,9 +25,13 @@ import type { StagedMaterialMutationResult } from "./useChatRuntime";
 import { useMaterialFeedback } from "./useMaterialFeedback";
 import { useMaterialFailureReport } from "./useMaterialFailureReport";
 import { useChatWindowDragGesture } from "./useChatWindowDragGesture";
+import type { InteractionQuestionDraft } from "./BackgroundAgentInteractionCard";
+import type { MaterialFailureReport } from "../../../shared/materialFeedback";
+import type { ConsoleTarget } from "../../../shared/shellNavigation";
 
 type BootstrapChatBridge = {
   reportDiagnostic?(level: "info" | "warn" | "error", message: string, details?: unknown): void;
+  openConsole?(target: ConsoleTarget): void;
   setChatMode?(mode: ChatDockMode): void;
   getChatMode?(): Promise<ChatDockMode | null>;
   onChatModeRequested?(listener: (mode: ChatDockMode) => void): () => void;
@@ -44,6 +49,7 @@ type BootstrapChatBridge = {
   onMaterialDeliveryFeedback?(listener: (payload: unknown) => void): () => void;
   getMaterialFailureReport?(): Promise<unknown>;
   onMaterialFailureReportChanged?(listener: (payload: unknown) => void): () => void;
+  clearMaterialFailureReport?(): Promise<unknown>;
   captureClipboardImageMaterial?(): Promise<unknown>;
   createComposerTextMaterial?(text: string): Promise<unknown>;
   getPathForFile?(file: File): string;
@@ -56,22 +62,69 @@ type BootstrapChatBridge = {
 };
 
 /**
+ * 判断当前文档焦点是否正停留在可输入控件中，防止权限卡定位抢占用户正在输入的焦点。
+ *
+ * Args:
+ *   element: 当前处于聚焦状态的 DOM 元素。
+ *
+ * Returns:
+ *   处于输入框、文本域或可编辑区域时返回 true。
+ */
+function isUserTypingElement(element: Element | null): boolean {
+  if (!(element instanceof HTMLElement)) {
+    return false;
+  }
+  const tagName = element.tagName;
+  return tagName === "TEXTAREA" || tagName === "INPUT" || element.isContentEditable;
+}
+
+/**
  * ChatApp 是独立聊天窗口的 bootstrap gate。
  * 核心输入来自 window.companionChat；后端 ready 后才启动聊天 runtime，避免提前创建控制连接。
  *
- * @returns 未就绪时返回配置提示；就绪后返回聊天界面。
+ * @returns 未就绪或连接中时返回对应中文说明页；就绪后返回聊天界面。
  */
 export function ChatApp() {
   const chatBridge = window.companionChat as BootstrapChatBridge | undefined;
   const bootstrapStatus = useBootstrapStatus(chatBridge?.runtime.controlGateway.httpBaseUrl);
+  const blockedDragGesture = useChatWindowDragGesture({
+    bridge: chatBridge,
+    onClick() {
+      return;
+    }
+  });
+
+  useEffect(() => {
+    if (bootstrapStatus.status === "ready") {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        chatBridge?.setChatMode?.("collapsed");
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [bootstrapStatus.status, chatBridge]);
 
   if (bootstrapStatus.status !== "ready") {
+    const blockedReason = bootstrapStatus.status === "loading"
+      ? "loading"
+      : (bootstrapStatus.reason ?? "backend_unavailable");
     return (
       <BootstrapBlockedView
-        reason={bootstrapStatus.reason ?? "backend_unavailable"}
+        reason={blockedReason}
         message={bootstrapStatus.message}
         windowLabel="聊天窗口"
+        headerDragProps={blockedDragGesture}
         onRetry={bootstrapStatus.retry}
+        onOpenConsole={chatBridge?.openConsole
+          ? () => chatBridge.openConsole?.({ section: "settings" })
+          : undefined}
+        onClose={chatBridge?.setChatMode
+          ? () => chatBridge.setChatMode?.("collapsed")
+          : undefined}
+        closeLabel="收起聊天窗口"
       />
     );
   }
@@ -81,7 +134,7 @@ export function ChatApp() {
 
 /**
  * ChatReadyApp 渲染真正的聊天界面。
- * 运行时副作用由 useChatRuntime 托管，组件层只组合标题、消息区和输入区。
+ * 运行时副作用由 useChatRuntime 托管，同时在窗口收起期间保活草稿、资料卡填答与滚动锚点。
  */
 function ChatReadyApp() {
   const runtime = useChatRuntime();
@@ -94,6 +147,25 @@ function ChatReadyApp() {
   const [chatMode, setChatMode] = useState<ChatDockMode>("expanded");
   const [chatModeHydrated, setChatModeHydrated] = useState(false);
   const [interactionFocusRequestId, setInteractionFocusRequestId] = useState<string | null>(null);
+  const [highlightedInteractionId, setHighlightedInteractionId] = useState<string | null>(null);
+  // 草稿与资料卡填答状态提升到外壳之外，确保收起再展开聊天窗不丢失用户正在输入的内容。
+  const [composerDraft, setComposerDraft] = useState("");
+  const [interactionDrafts, setInteractionDrafts] = useState<Record<string, InteractionQuestionDraft>>({});
+  const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
+  const [dismissedFailureReport, setDismissedFailureReport] = useState<MaterialFailureReport | null>(null);
+  const scrollStateRef = useRef<ChatScrollState | null>(null);
+  // 长粘贴经 invoke 返回与主进程广播存在到达先后竞态，用此状态在短窗口内过滤同一次添加的重复成功回声，超时自动清理防残留。
+  const longPasteBroadcastGuardRef = useRef<{
+    inFlight: boolean;
+    sawSuccessDuringFlight: boolean;
+    suppressedText: string | null;
+    expireTimerId: number | null;
+  }>({
+    inFlight: false,
+    sawSuccessDuringFlight: false,
+    suppressedText: null,
+    expireTimerId: null
+  });
   const materialFeedback = useMaterialFeedback();
   const materialFailureReport = useMaterialFailureReport(chatBridge);
   const collapseGesture = useChatWindowDragGesture({
@@ -102,6 +174,52 @@ function ChatReadyApp() {
       return;
     }
   });
+
+  const pendingInteractionsByActivityId = useMemo(() => {
+    const map = new Map<string, PendingActivityInteraction>();
+    for (const message of runtime.state.messages) {
+      const interaction = message.agentInteraction;
+      if (message.kind === "agent_interaction" && interaction && interaction.status === "pending") {
+        map.set(interaction.activityId, {
+          requestId: interaction.requestId,
+          kind: interaction.kind
+        });
+      }
+    }
+    return map;
+  }, [runtime.state.messages]);
+
+  const handleInteractionDraftChange = useCallback((requestId: string, draft: InteractionQuestionDraft) => {
+    setInteractionDrafts(current => ({ ...current, [requestId]: draft }));
+  }, []);
+
+  const handleScrollStateChange = useCallback((next: ChatScrollState) => {
+    scrollStateRef.current = next;
+  }, []);
+
+  function clearLongPasteSuppression(): void {
+    const guard = longPasteBroadcastGuardRef.current;
+    if (guard.expireTimerId !== null) {
+      window.clearTimeout(guard.expireTimerId);
+      guard.expireTimerId = null;
+    }
+    guard.suppressedText = null;
+  }
+
+  useEffect(() => () => clearLongPasteSuppression(), []);
+
+  useEffect(() => {
+    // 交互卡收口后清理对应草稿，避免长期运行积累无用键值。
+    const activePendingIds = new Set(
+      runtime.state.messages
+        .filter(message => message.agentInteraction?.status === "pending")
+        .map(message => message.agentInteraction!.requestId)
+    );
+    setInteractionDrafts(current => {
+      const entries = Object.entries(current).filter(([id]) => activePendingIds.has(id));
+      return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
+    });
+  }, [runtime.state.messages]);
 
   useEffect(() => {
     if (chatModeHydrated) {
@@ -145,6 +263,14 @@ function ChatReadyApp() {
   }, [chatBridge]);
 
   useEffect(() => {
+    if (highlightedInteractionId === null) {
+      return;
+    }
+    const timer = window.setTimeout(() => setHighlightedInteractionId(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [highlightedInteractionId]);
+
+  useEffect(() => {
     if (chatMode !== "expanded" || interactionFocusRequestId === null) {
       return;
     }
@@ -156,8 +282,25 @@ function ChatReadyApp() {
       return;
     }
 
-    interactionCard.scrollIntoView({ behavior: "smooth", block: "center" });
-    interactionCard.focus({ preventScroll: true });
+    // 仅在消息列表容器内部定位卡片，避免 element.scrollIntoView 牵动外层视口。
+    const messageList = interactionCard.closest<HTMLElement>(".chat-message-list");
+    if (messageList) {
+      const cardRect = interactionCard.getBoundingClientRect();
+      const listRect = messageList.getBoundingClientRect();
+      const targetTop = messageList.scrollTop
+        + (cardRect.top - listRect.top)
+        - Math.max(0, (listRect.height - cardRect.height) / 2);
+      if (typeof messageList.scrollTo === "function") {
+        messageList.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      } else {
+        messageList.scrollTop = Math.max(0, targetTop);
+      }
+    }
+    setHighlightedInteractionId(interactionFocusRequestId);
+    // 用户正在输入框或表单中打字时绝不抢焦点，仅通过定位与高亮提示待处理卡片。
+    if (!isUserTypingElement(document.activeElement)) {
+      interactionCard.focus({ preventScroll: true });
+    }
     setInteractionFocusRequestId(null);
   }, [chatMode, interactionFocusRequestId, runtime.state.messages]);
 
@@ -165,12 +308,26 @@ function ChatReadyApp() {
     return chatBridge?.onMaterialDeliveryFeedback?.((payload) => {
       try {
         const feedback = readMaterialFeedbackEvent(payload);
+        const guard = longPasteBroadcastGuardRef.current;
+        if (feedback.kind === "progress") {
+          clearLongPasteSuppression();
+        } else if (guard.inFlight && feedback.kind === "success") {
+          guard.sawSuccessDuringFlight = true;
+        } else if (
+          feedback.kind === "success"
+          && guard.suppressedText !== null
+          && feedback.text === guard.suppressedText
+        ) {
+          clearLongPasteSuppression();
+          return;
+        }
+        runtime.clearMaterialMutationError?.();
         materialFeedback.show(feedback, feedback.kind !== "progress");
       } catch (error) {
         chatBridge?.reportDiagnostic?.("warn", "materials.feedback_event_invalid", error);
       }
     });
-  }, [chatBridge, materialFeedback.show]);
+  }, [chatBridge, materialFeedback.show, runtime.clearMaterialMutationError]);
 
   useEffect(() => {
     function clearDragActive(): void {
@@ -187,11 +344,19 @@ function ChatReadyApp() {
     };
   }, []);
 
+  async function openPathInFolder(path: string): Promise<void> {
+    if (!chatBridge?.showItemInFolder) {
+      throw new Error("文件定位能力不可用");
+    }
+    await chatBridge.showItemInFolder(path);
+  }
+
   async function addStagedMaterials(items: ChatComposerAttachment[]): Promise<StagedMaterialMutationResult> {
     if (items.length === 0) {
       throw new Error("追加 staged 材料至少需要一项输入");
     }
 
+    clearLongPasteSuppression();
     materialFeedback.show({ kind: "progress", text: `正在检查 ${items.length} 项…` }, false);
     try {
       const result = await runtime.addStagedMaterials(items);
@@ -219,15 +384,53 @@ function ChatReadyApp() {
     if (!attachment?.managed_asset_id) {
       throw new Error("长文本材料创建失败");
     }
-    const result = await addStagedMaterials([attachment]);
+    const guard = longPasteBroadcastGuardRef.current;
+    guard.inFlight = true;
+    guard.sawSuccessDuringFlight = false;
+    guard.suppressedText = null;
+    let result: StagedMaterialMutationResult;
+    try {
+      result = await addStagedMaterials([attachment]);
+    } finally {
+      guard.inFlight = false;
+    }
     if (!hasStagedManagedAsset(result.materialContext, attachment.managed_asset_id)) {
       throw new Error("长文本材料未进入 Backend 权威快照");
     }
+    if (!guard.sawSuccessDuringFlight && result.feedback?.kind === "success") {
+      clearLongPasteSuppression();
+      guard.suppressedText = result.feedback.text;
+      guard.expireTimerId = window.setTimeout(() => {
+        guard.expireTimerId = null;
+        guard.suppressedText = null;
+      }, 1500);
+    }
+    materialFeedback.show({
+      kind: "success",
+      text: `粘贴文本较长，已自动转为本轮材料「${attachment.display_name}」`
+    });
     return "material";
   }
 
-  async function handlePasteImage(): Promise<void> {
-    const attachment = normalizeCapturedMaterial(await chatBridge?.captureClipboardImageMaterial?.());
+  async function handlePasteFiles(files: File[]): Promise<boolean> {
+    const items = materialItemsFromFiles(
+      files,
+      file => chatBridge?.getPathForFile?.(file) ?? ""
+    );
+    if (items.length === 0) {
+      return false;
+    }
+    await addStagedMaterials(items);
+    return true;
+  }
+
+  async function handlePasteImage(): Promise<"material" | "empty"> {
+    const rawAttachment = await chatBridge?.captureClipboardImageMaterial?.();
+    // 剪贴板本身没有图片时不误报失败，避免粘贴空内容或非图文对象时弹出红色错误。
+    if (rawAttachment === null || rawAttachment === undefined) {
+      return "empty";
+    }
+    const attachment = normalizeCapturedMaterial(rawAttachment);
     if (!attachment?.managed_asset_id) {
       throw new Error("剪贴板图片材料创建失败");
     }
@@ -235,6 +438,7 @@ function ChatReadyApp() {
     if (!hasStagedManagedAsset(result.materialContext, attachment.managed_asset_id)) {
       throw new Error("剪贴板图片未进入 Backend 权威快照");
     }
+    return "material";
   }
 
   async function handleSelectFiles(files: File[]): Promise<void> {
@@ -247,6 +451,13 @@ function ChatReadyApp() {
       return;
     }
     await addStagedMaterials(items);
+  }
+
+  function dismissFailureReport(): void {
+    setDismissedFailureReport(materialFailureReport);
+    void chatBridge?.clearMaterialFailureReport?.().catch(error => {
+      chatBridge.reportDiagnostic?.("warn", "materials.failure_report_clear_failed", error);
+    });
   }
 
   const dropZoneHandlers = {
@@ -271,9 +482,14 @@ function ChatReadyApp() {
         return;
       }
 
-      materialFeedback.show({ kind: "warning", text: "没有拿到文件路径，请从资源管理器拖入本地文件。" });
+      materialFeedback.show({ kind: "warning", text: "没有拿到文件路径，请从资源管理器拖入本地文件或文件夹。" });
     }
   };
+
+  const visibleFailureReport = materialFailureReport && materialFailureReport !== dismissedFailureReport
+    ? materialFailureReport
+    : null;
+  const hasStagedMaterials = (runtime.materialContext?.turn_material_context.staged_materials.length ?? 0) > 0;
 
   return (
     <ChatDockShell
@@ -316,18 +532,10 @@ function ChatReadyApp() {
             <button
               type="button"
               aria-label="收起聊天窗口"
-              title="收起"
+              title="收起聊天窗口（对话与草稿会保留）"
               onClick={collapseChat}
             >
               <span className="chat-minimize-icon" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label="关闭聊天窗口"
-              title="关闭"
-              onClick={collapseChat}
-            >
-              <span aria-hidden="true">×</span>
             </button>
           </div>
         </header>
@@ -338,17 +546,19 @@ function ChatReadyApp() {
                 state={runtime.state}
                 companionAvatarUrl={companionAvatarUrl}
                 userAvatarUrl={userAvatarUrl}
+                isThinking={runtime.voiceState === "thinking"}
+                highlightedInteractionId={highlightedInteractionId}
+                scrollToBottomSignal={scrollToBottomSignal}
+                initialScrollState={scrollStateRef.current}
+                onScrollStateChange={handleScrollStateChange}
+                interactionDrafts={interactionDrafts}
+                onInteractionDraftChange={handleInteractionDraftChange}
                 onAnswerInteraction={runtime.submitWorkInteractionAction}
                 onEditTurnSubmission={runtime.editTurnSubmission}
                 onDeleteTurnSubmission={runtime.deleteTurnSubmission}
                 onResumeTurnSubmission={runtime.resumeTurnSubmission}
                 onRetryTurnSubmission={runtime.retryTurnSubmission}
-                onOpenOutputPath={async path => {
-                  if (!chatBridge?.showItemInFolder) {
-                    throw new Error("交付文件定位能力不可用");
-                  }
-                  await chatBridge.showItemInFolder(path);
-                }}
+                onOpenOutputPath={openPathInFolder}
               />
               <MaterialShelf
                 pool={runtime.materialContext}
@@ -360,15 +570,48 @@ function ChatReadyApp() {
                 materials={runtime.materialContext?.recent_materials ?? []}
                 refresh={runtime.refreshMaterialContext}
                 forget={runtime.forgetRecentMaterial}
+                onOpenPath={chatBridge?.showItemInFolder ? openPathInFolder : undefined}
               />
-              {materialFailureReport ? <MaterialFailureReportCard report={materialFailureReport} /> : null}
-              {materialFeedback.feedback || runtime.materialMutationError ? (
+              {visibleFailureReport ? (
+                <MaterialFailureReportCard
+                  report={visibleFailureReport}
+                  onDismiss={dismissFailureReport}
+                />
+              ) : null}
+              {runtime.materialMutationError ? (
+                <div className="chat-material-feedback" data-kind="warning" role="status">
+                  <span>{runtime.materialMutationError}</span>
+                  {runtime.clearMaterialMutationError ? (
+                    <button
+                      type="button"
+                      className="chat-material-feedback-dismiss"
+                      aria-label="关闭材料错误提示"
+                      title="关闭"
+                      onClick={runtime.clearMaterialMutationError}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {materialFeedback.feedback ? (
                 <div
                   className="chat-material-feedback"
-                  data-kind={runtime.materialMutationError ? "warning" : materialFeedback.feedback?.kind}
+                  data-kind={materialFeedback.feedback.kind}
                   role="status"
                 >
-                  {runtime.materialMutationError ?? materialFeedback.feedback?.text}
+                  <span>{materialFeedback.feedback.text}</span>
+                  {materialFeedback.feedback.kind !== "progress" ? (
+                    <button
+                      type="button"
+                      className="chat-material-feedback-dismiss"
+                      aria-label="关闭材料提示"
+                      title="关闭"
+                      onClick={materialFeedback.clear}
+                    >
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </section>
@@ -382,8 +625,12 @@ function ChatReadyApp() {
               <ChatComposer
                 errorMessage={assistantOutputError ?? runtime.textSubmitError}
                 isSubmissionDisabled={assistantOutputError !== null}
+                hasStagedMaterials={hasStagedMaterials}
+                draft={composerDraft}
+                onDraftChange={setComposerDraft}
                 onPasteText={handlePasteText}
                 onPasteImage={handlePasteImage}
+                onPasteFiles={handlePasteFiles}
                 onSelectFiles={handleSelectFiles}
                 onFocus={() => {
                   void chatBridge?.prepareEnvironmentSnapshot?.().catch(error => {
@@ -392,6 +639,7 @@ function ChatReadyApp() {
                 }}
                 onSubmit={async ({ messageText }) => {
                   materialFeedback.clear();
+                  setScrollToBottomSignal(current => current + 1);
                   await runtime.submitText(messageText);
                 }}
               />
@@ -403,6 +651,8 @@ function ChatReadyApp() {
             companionStatus={companionStatus}
             workspace={runtime.workspace}
             llmAccountStatus={runtime.workspace.llmAccountStatus}
+            pendingInteractionsByActivityId={pendingInteractionsByActivityId}
+            onFocusInteraction={requestId => setInteractionFocusRequestId(requestId)}
           />
         </div>
       </main>

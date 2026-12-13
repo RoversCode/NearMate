@@ -47,7 +47,9 @@ describe("PanelApp", () => {
     delete (window as Window & { companionPanel?: unknown }).companionPanel;
   });
 
-  it("bootstrap 未就绪时展示阻断页", () => {
+  it("bootstrap 未就绪时展示阻断页且支持关闭和按 Escape 收起", () => {
+    const closePanel = vi.fn();
+    (window as Window & { companionPanel?: { closePanel(): void } }).companionPanel!.closePanel = closePanel;
     useBootstrapStatusMock.mockReturnValue({
       status: "blocked",
       reason: "uninitialized",
@@ -56,25 +58,35 @@ describe("PanelApp", () => {
 
     act(() => root.render(<PanelApp />));
 
-    expect(container.textContent).toContain("当前还不能进入桌宠主流程");
+    expect(container.textContent).toContain("需要先完成初始化");
+    expect(container.textContent).toContain("打开控制台");
+    expect(container.textContent).not.toContain("Bootstrap blocked");
     expect(usePanelRuntimeMock).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(closePanel).toHaveBeenCalledOnce();
   });
 
-  it("bootstrap 就绪后只展示人物选择面板", () => {
+  it("bootstrap 就绪后只展示虚拟形象选择面板", () => {
     useBootstrapStatusMock.mockReturnValue({ status: "ready", reason: null, retry: vi.fn() });
     usePanelRuntimeMock.mockReturnValue({
-      modelCatalog: [{ id: "Haru", label: "Haru", modelPath: "/Haru.model3.json" }],
+      modelCatalog: [{ id: "Haru", label: "小春（Haru）", modelPath: "/Haru.model3.json" }],
       settingsHydrated: true,
       selectedModelId: "Haru",
       pendingModelId: null,
       modelSwitchError: null,
+      hasCustomAvatarLayout: false,
+      canUndoResetAvatarLayout: false,
       resetAvatarLayout: vi.fn(),
+      undoResetAvatarLayout: vi.fn(),
       onSelectModel: vi.fn()
     });
 
     act(() => root.render(<PanelApp />));
 
-    expect(container.querySelector('[aria-label="人物切换面板"]')).toBeTruthy();
+    expect(container.querySelector('[aria-label="虚拟形象切换面板"]')).toBeTruthy();
     expect(container.textContent).not.toContain("后台任务");
   });
 });

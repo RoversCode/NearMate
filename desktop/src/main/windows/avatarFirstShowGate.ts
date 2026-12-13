@@ -82,7 +82,12 @@ export function createAvatarFirstShowGate(): AvatarFirstShowGate {
 
       cancelFallback();
       state.hasShown = true;
-      avatarWindow.show();
+      // 首次展示虚拟形象不应抢走用户当前正在使用的其他应用焦点。
+      if (typeof avatarWindow.showInactive === "function") {
+        avatarWindow.showInactive();
+      } else {
+        avatarWindow.show();
+      }
     },
     reset() {
       cancelFallback();

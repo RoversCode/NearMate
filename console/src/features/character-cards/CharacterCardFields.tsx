@@ -1,4 +1,4 @@
-import { type ChangeEvent, type ReactNode, useRef } from "react";
+import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -224,4 +224,68 @@ function formatVoiceReferenceDisplayName(value: string): string {
   }
 
   return `${trimmedValue.slice(0, MAX_VOICE_REFERENCE_DISPLAY_NAME_LENGTH)}...`;
+}
+
+type RowKeyState = {
+  scopeKey: string;
+  nextId: number;
+  keys: string[];
+};
+
+function createRowKeyState(rowCount: number, scopeKey: string, startId: number): RowKeyState {
+  const keys: string[] = [];
+  let nextId = startId;
+  while (keys.length < rowCount) {
+    keys.push(`row-${nextId}`);
+    nextId += 1;
+  }
+  return { scopeKey, nextId, keys };
+}
+
+/**
+ * 为可按任意位置增删的编辑列表维护稳定且不可变的行 key，避免删除中间项或重置整表时输入框状态错位。
+ *
+ * Args:
+ *   rowCount: 当前渲染的行数量。
+ *   scopeKey: 归属作用域（含角色卡 ID、槽位及会话代数），变化时干净重建 key 序列。
+ *
+ * Returns:
+ *   与每行一一对应的只读 key 数组，以及删除指定行时同步移除对应 key 的方法。
+ */
+export function useStableRowKeys(rowCount: number, scopeKey: string): {
+  keys: readonly string[];
+  removeKeyAt: (index: number) => void;
+} {
+  const [state, setState] = useState<RowKeyState>(() => createRowKeyState(rowCount, scopeKey, 1));
+
+  let effectiveState = state;
+  if (state.scopeKey !== scopeKey) {
+    effectiveState = createRowKeyState(rowCount, scopeKey, state.nextId);
+    setState(effectiveState);
+  } else if (state.keys.length < rowCount) {
+    const appendedKeys = [...state.keys];
+    let nextId = state.nextId;
+    while (appendedKeys.length < rowCount) {
+      appendedKeys.push(`row-${nextId}`);
+      nextId += 1;
+    }
+    effectiveState = { scopeKey, nextId, keys: appendedKeys };
+    setState(effectiveState);
+  } else if (state.keys.length > rowCount) {
+    effectiveState = {
+      scopeKey,
+      nextId: state.nextId,
+      keys: state.keys.slice(0, rowCount)
+    };
+    setState(effectiveState);
+  }
+
+  function removeKeyAt(index: number): void {
+    setState((current) => ({
+      ...current,
+      keys: current.keys.filter((_, keyIndex) => keyIndex !== index)
+    }));
+  }
+
+  return { keys: effectiveState.keys, removeKeyAt };
 }

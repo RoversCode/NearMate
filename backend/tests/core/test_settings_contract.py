@@ -186,3 +186,73 @@ def test_shortcut_status_rejects_revision_above_safe_integer_bound() -> None:
                 "settings_revision": 2**53,
             }
         )
+
+
+def test_default_shortcuts_match_shared_contract_and_streamvox_allows_cpu(tmp_path) -> None:
+    """Backend 默认快捷键必须与 shared/default-settings.json 一致，且支持 llama_backend=cpu。"""
+
+    from companion.core.api.schemas.speech import StreamVoxConfigRequest
+    from companion.core.settings import load_shared_default_settings
+    from companion.core.user_settings_store import UserSettingsStore
+
+    shared_defaults = load_shared_default_settings()
+    assert Settings.model_fields["avatar_visibility_shortcut"].default == shared_defaults["avatar_visibility_shortcut"]
+    assert SettingsRequest.model_fields["avatar_visibility_shortcut"].default == shared_defaults["avatar_visibility_shortcut"]
+    assert SettingsRequest.model_fields["avatar_visibility_shortcut"].default == "CommandOrControl+Alt+P"
+
+    streamvox_request = StreamVoxConfigRequest(
+        model="s2-pro-4b-gguf",
+        role_name="huohua",
+        device="cpu",
+        llama_backend="cpu",
+    )
+    assert streamvox_request.llama_backend == "cpu"
+
+    store = UserSettingsStore(tmp_path / "user-settings.json")
+    settings_model = Settings(
+        bootstrap_db_path=str(tmp_path / "bootstrap.sqlite3"),
+        user_settings_path=str(tmp_path / "user-settings.json"),
+        streamvox_device="cpu",
+        streamvox_llama_backend="cpu",
+    )
+    from companion.core.user_settings_store import USER_SETTINGS_FIELDS
+    dumped = settings_model.model_dump(mode="json")
+    snapshot = {
+        "settings_revision": 1,
+        **{field: dumped[field] for field in USER_SETTINGS_FIELDS},
+    }
+    store.save(snapshot)
+    reloaded_payload = store.load(
+        Settings(
+            bootstrap_db_path=str(tmp_path / "bootstrap.sqlite3"),
+            user_settings_path=str(tmp_path / "user-settings.json"),
+        )
+    )
+    assert reloaded_payload is not None
+    assert reloaded_payload["streamvox_llama_backend"] == "cpu"
+
+
+def test_load_shared_default_settings_falls_back_safely_on_missing_keys_or_string_booleans(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """共享默认设置 JSON 缺字段或包含字符串 'false' 时，必须安全回退内置类型化默认值而不崩盘或误判为 True。"""
+
+    import json
+    from companion.core import settings as settings_module
+
+    minimal_shared = tmp_path / "default-settings.json"
+    minimal_shared.write_text(
+        json.dumps({"show_speech_bubbles": "false", "avatar_visibility_shortcut": ""}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_module, "SHARED_ROOT", tmp_path)
+    settings_module.get_shared_default_settings.cache_clear()
+    try:
+        resolved = settings_module.get_shared_default_settings()
+        # 非布尔值字符串 "false" 不能被 bool("false") 误转成 True，必须回退到内置布尔默认值。
+        assert isinstance(resolved["show_speech_bubbles"], bool)
+        assert resolved["avatar_visibility_shortcut"] == "CommandOrControl+Alt+P"
+        assert resolved["selected_live2d_model_id"] == "DeepSeekChibi"
+    finally:
+        settings_module.get_shared_default_settings.cache_clear()

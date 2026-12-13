@@ -18,6 +18,7 @@ export function useRuntimeInitialization(enabled: boolean) {
   const version = useRef(0);
   const mounted = useRef(false);
   const reading = useRef(false);
+  const pendingRead = useRef(false);
   const retryInFlight = useRef(false);
   const connected = useRef(false);
   const enabledRef = useRef(enabled);
@@ -30,6 +31,8 @@ export function useRuntimeInitialization(enabled: boolean) {
     if (retiredRuntimeIds.current.has(next.runtime_id) || previous &&
         previous.runtime_id === next.runtime_id && next.revision < previous.revision) return;
     if (previous?.runtime_id === next.runtime_id && previous.revision === next.revision) {
+      // 权威快照即使 revision 未变也必须推进本地代数，使断线窗口发起的慢 HTTP 读取失效，避免重连后误报断线。
+      version.current += 1;
       setConnectionError("");
       return;
     }
@@ -41,8 +44,14 @@ export function useRuntimeInitialization(enabled: boolean) {
   }, []);
 
   const read = useCallback(async () => {
-    if (reading.current || !mounted.current || !enabledRef.current) return;
+    if (!mounted.current || !enabledRef.current) return;
+    if (reading.current) {
+      // 状态连接重连可能恰好发生在断线时的慢读取尚未结束前，记录一次补读而不是静默丢弃。
+      pendingRead.current = true;
+      return;
+    }
     reading.current = true;
+    pendingRead.current = false;
     const versionAtStart = version.current;
     const controller = new AbortController();
     requests.current.add(controller);
@@ -55,12 +64,16 @@ export function useRuntimeInitialization(enabled: boolean) {
     } catch {
       // 断线不能伪造完成；保留最后阶段，等状态连接恢复或用户重新读取。
       if (mounted.current && versionAtStart === version.current) {
-        setConnectionError("暂时无法读取初始化进度。正在重新连接本机服务。");
+        setConnectionError("暂时无法读取初始化进度，正在重新连接 NearMate 本地服务。");
       }
     } finally {
       window.clearTimeout(timeout);
       requests.current.delete(controller);
       reading.current = false;
+      if (pendingRead.current && mounted.current && enabledRef.current) {
+        pendingRead.current = false;
+        void read();
+      }
     }
   }, [accept]);
 

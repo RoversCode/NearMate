@@ -6,6 +6,7 @@ import {
   FileText,
   FolderOpen,
   ListChecks,
+  LoaderCircle,
   RefreshCw
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -14,6 +15,8 @@ import type { Skill, SkillDetail, SkillDependencyStatus } from "@/api/contracts/
 import { fetchSkillDetail } from "@/api/services/skills";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { InlineBanner } from "@/components/ui/InlineBanner";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -39,25 +42,59 @@ import {
 type SkillDetailDialogProps = {
   baseUrl: string;
   skill: Skill;
+  isUpdating?: boolean;
+  isLibraryLoading?: boolean;
+  toggleDisabled?: boolean;
+  statusErrorMessage?: string | null;
+  statusWarningMessage?: string | null;
+  onToggleSkill?: (enabled: boolean) => void;
+  onRefreshLibrary?: () => void;
   onClose(): void;
 };
 
 /**
- * 按需读取并展示一个 Skill 的详情。
+ * 按需读取并展示一个 Skill 的详情，支持弹窗内直接启停与重新检测依赖。
  *
  * Args:
  *   baseUrl: Backend 同源根地址。
- *   skill: 列表里已经可信的 Skill 摘要，用于弹窗立即呈现标题。
+ *   skill: 列表里已经可信的 Skill 摘要，用于弹窗立即呈现标题和最新开关态。
+ *   isUpdating: 当前 Skill 开关是否正在保存。
+ *   isLibraryLoading: 外部列表是否正在同步刷新。
+ *   toggleDisabled: 当前列表正在加载或其他 Skill 正在保存时是否锁定开关。
+ *   statusErrorMessage: 开关提交冲突或列表重检失败时需在模态窗内就近展示的错误。
+ *   statusWarningMessage: 开关已保存但共享设置版本刷新失败时的提醒。
+ *   onToggleSkill: 弹窗内切换全局启用偏好的回调。
+ *   onRefreshLibrary: 重新检测本机依赖并同步列表的回调。
  *   onClose: 用户关闭弹窗后的导航动作。
  *
  * Returns:
- *   包含依赖、资产清单和纯文本 SKILL.md 的可访问弹窗。
+ *   包含启停开关、依赖、资产清单和纯文本 SKILL.md 的可访问弹窗。
  */
-export function SkillDetailDialog({ baseUrl, skill, onClose }: SkillDetailDialogProps): JSX.Element {
+export function SkillDetailDialog({
+  baseUrl,
+  skill,
+  isUpdating = false,
+  isLibraryLoading = false,
+  toggleDisabled = false,
+  statusErrorMessage = null,
+  statusWarningMessage = null,
+  onToggleSkill,
+  onRefreshLibrary,
+  onClose
+}: SkillDetailDialogProps): JSX.Element {
   const [detail, setDetail] = useState<SkillDetail | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retrySequence, setRetrySequence] = useState(0);
-  const displayedSkill = detail ?? skill;
+  // 启用状态、可用状态始终以列表权威快照为准，弹窗内拨动开关后立即可见最新结果。
+  const displayedSkill: Skill = detail !== null
+    ? {
+        ...detail,
+        enabled: skill.enabled,
+        ready: skill.ready,
+        usable: skill.usable,
+        unavailable_reason: skill.unavailable_reason
+      }
+    : skill;
 
   useEffect(() => {
     const abortController = new AbortController();
@@ -95,11 +132,46 @@ export function SkillDetailDialog({ baseUrl, skill, onClose }: SkillDetailDialog
         </DialogHeader>
 
         <div className="space-y-6 px-6 pb-6">
-          <dl className="grid gap-3 border-b pb-5 text-sm sm:grid-cols-3">
-            <MetadataItem label="版本" value={`v${displayedSkill.version}`} />
-            <MetadataItem label="来源" value={formatSkillSource(displayedSkill.source)} />
-            <MetadataItem label="任务状态" value={formatSkillUsageState(displayedSkill)} />
-          </dl>
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-5">
+            <dl className="grid flex-1 gap-3 text-sm sm:grid-cols-3">
+              <MetadataItem label="版本" value={`v${displayedSkill.version}`} />
+              <MetadataItem label="来源" value={formatSkillSource(displayedSkill.source)} />
+              <MetadataItem label="任务状态" value={formatSkillUsageState(displayedSkill)} />
+            </dl>
+            {onToggleSkill !== undefined ? (
+              <div className="flex items-center gap-2.5 rounded-lg border bg-muted/30 px-3 py-2">
+                {isUpdating ? (
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                    <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+                    保存中
+                  </span>
+                ) : (
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {displayedSkill.enabled ? "已开启" : "已关闭"}
+                  </span>
+                )}
+                <Switch
+                  aria-label={isUpdating
+                    ? `正在保存 ${displayedSkill.name}`
+                    : `在详情中${displayedSkill.enabled ? "关闭" : "开启"} ${displayedSkill.name}`}
+                  checked={displayedSkill.enabled}
+                  disabled={toggleDisabled || isUpdating}
+                  onCheckedChange={onToggleSkill}
+                />
+              </div>
+            ) : null}
+          </div>
+
+          {statusErrorMessage !== null ? (
+            <InlineBanner
+              message={statusErrorMessage}
+              onRetry={onRefreshLibrary}
+              tone="error"
+            />
+          ) : null}
+          {statusWarningMessage !== null ? (
+            <InlineBanner message={statusWarningMessage} tone="warning" />
+          ) : null}
 
           {detail === null && errorMessage === null ? (
             <p className="py-10 text-center text-sm text-muted-foreground" role="status">正在读取 Skill 详情，请稍候。</p>
@@ -123,7 +195,20 @@ export function SkillDetailDialog({ baseUrl, skill, onClose }: SkillDetailDialog
             </div>
           ) : null}
 
-          {detail !== null ? <SkillDetailContent detail={detail} /> : null}
+          {detail !== null ? (
+            <SkillDetailContent
+              detail={detail}
+              isRefreshingDependencies={isUpdating || isLibraryLoading}
+              onRefreshDependencies={
+                !displayedSkill.ready
+                  ? () => {
+                      setRetrySequence(sequence => sequence + 1);
+                      onRefreshLibrary?.();
+                    }
+                  : undefined
+              }
+            />
+          ) : null}
         </div>
       </DialogContent>
     </Dialog>
@@ -139,7 +224,15 @@ export function SkillDetailDialog({ baseUrl, skill, onClose }: SkillDetailDialog
  * Returns:
  *   只使用普通文本节点展示清单和 SKILL.md 的详情正文。
  */
-function SkillDetailContent({ detail }: { detail: SkillDetail }): JSX.Element {
+function SkillDetailContent({
+  detail,
+  isRefreshingDependencies = false,
+  onRefreshDependencies
+}: {
+  detail: SkillDetail;
+  isRefreshingDependencies?: boolean;
+  onRefreshDependencies?: () => void;
+}): JSX.Element {
   const assetGroups = useMemo(() => groupSkillFiles(detail.files), [detail.files]);
 
   return (
@@ -166,7 +259,21 @@ function SkillDetailContent({ detail }: { detail: SkillDetail }): JSX.Element {
       </section>
 
       <section className="space-y-3">
-        <h3 className="text-sm font-semibold">运行依赖</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">运行依赖</h3>
+          {onRefreshDependencies !== undefined ? (
+            <Button
+              disabled={isRefreshingDependencies}
+              onClick={onRefreshDependencies}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <RefreshCw aria-hidden="true" className={isRefreshingDependencies ? "animate-spin" : undefined} />
+              重新检测依赖
+            </Button>
+          ) : null}
+        </div>
         {detail.dependency_status.length === 0 ? (
           <p className="text-sm text-muted-foreground">此 Skill 不依赖额外的系统命令。</p>
         ) : (

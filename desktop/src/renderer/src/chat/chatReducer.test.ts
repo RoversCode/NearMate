@@ -60,7 +60,7 @@ describe("chatReducer", () => {
     expect(state.assistantOutputError).toBeNull();
   });
 
-  it("用户 final transcript 会追加 master 消息", () => {
+  it("用户 final transcript 默认使用自然中文称呼「我」", () => {
     const state = dispatch(createInitialChatState(settingsFixture), {
       type: "user.final_transcript",
       payload: {
@@ -71,7 +71,7 @@ describe("chatReducer", () => {
     expect(state.messages).toMatchObject([
       {
         role: "user",
-        senderName: "master",
+        senderName: "我",
         text: "明天天气怎么样"
       }
     ]);

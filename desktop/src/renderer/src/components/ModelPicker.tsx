@@ -51,26 +51,21 @@ export function ModelPicker({
   onSelect
 }: ModelPickerProps) {
   return (
-    <section className="model-picker-card" aria-label="人物选择">
+    <section className="model-picker-card" aria-label="虚拟形象选择">
       <header className="model-picker-header">
-        <h2>人物</h2>
-        <p>点击名称立即切换当前桌宠人物。</p>
+        <p>只切换桌面虚拟形象外观，不影响当前角色卡人设与音色。</p>
       </header>
+
+      {disabled ? (
+        <p className="model-picker-loading" role="status">正在读取当前虚拟形象设置…</p>
+      ) : null}
 
       {errorMessage ? <p className="model-picker-error" role="alert">{errorMessage}</p> : null}
 
       {models.length > 0 ? (
         <div className="model-picker-list">
           {models.map((model) => {
-            /**
-             * 当前条目是否已经是持久化生效的人物目录。
-             * 这里单独显式计算，避免 JSX 里重复比较，提升可读性。
-             */
             const isSelected = model.id === selectedModelId;
-            /**
-             * 当前条目是否正处于切换中的过渡态。
-             * pending 文案只跟随目标目录名展示，避免多个条目同时出现“切换中”。
-             */
             const isPending = model.id === pendingModelId;
 
             return (
@@ -83,10 +78,6 @@ export function ModelPicker({
                 data-pending={isPending ? "true" : "false"}
                 disabled={disabled || pendingModelId !== null}
                 onClick={() => {
-                  /**
-                   * 当前人物再次点击没有业务意义。
-                   * 这里直接吞掉重复操作，避免上层收到无效切换请求。
-                   */
                   if (isSelected || disabled || pendingModelId !== null) {
                     return;
                   }
@@ -101,9 +92,8 @@ export function ModelPicker({
           })}
         </div>
       ) : (
-        <p className="model-picker-empty">当前没有发现可用人物目录。</p>
+        <p className="model-picker-empty">当前暂无可用的虚拟形象。</p>
       )}
-
     </section>
   );
 }

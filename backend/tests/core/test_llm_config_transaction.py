@@ -11,7 +11,7 @@ from companion.background_agent.interaction_registry import (
     BackgroundAgentInteractionRegistry,
 )
 from companion.bootstrap.service import BootstrapService
-from companion.core.application.errors import InvalidRequest
+from companion.core.application.errors import InvalidRequest, ServiceUnavailable
 from companion.core.application.runtime_reconfiguration import (
     RuntimeReconfigurationCoordinator,
 )
@@ -108,12 +108,76 @@ async def test_connectivity_failure_does_not_mutate_memory_sqlite_or_runtime(
     coordinator.provider_connectivity_checker = fail_connectivity
     coordinator._prepare_runtime_replacement = record_runtime_preparation  # type: ignore[method-assign]
 
-    with pytest.raises(InvalidRequest, match="Qwen.*authentication_failed"):
+    with pytest.raises(InvalidRequest) as captured:
         await coordinator.update_llm_config(**_candidate_update())
 
+    assert isinstance(captured.value.detail, dict)
+    assert captured.value.detail["code"] == "llm_connectivity_failed"
+    assert captured.value.detail["retryable"] is False
+    assert "Qwen" in str(captured.value.detail["message"])
+    assert "authentication_failed" not in str(captured.value.detail["message"])
     assert settings.llm == _previous_llm_settings()
     assert store.get_bootstrap_secret("llm_config_json") == previous_json
     assert runtime_preparations == 0
+
+
+@pytest.mark.asyncio
+async def test_retryable_connectivity_failure_maps_to_service_unavailable(
+    tmp_path: Path,
+) -> None:
+    """超时或断网等暂时性故障必须映射为 503 ServiceUnavailable 且不修改配置。"""
+
+    coordinator, settings, store, previous_json = _coordinator(tmp_path)
+
+    async def fail_timeout(_candidate: LlmSettings) -> None:
+        raise ProviderConnectivityError(
+            (
+                ProviderConnectivityFailure(
+                    provider_id="qwen",
+                    display_name="Qwen",
+                    failure_type="request_timeout",
+                ),
+            )
+        )
+
+    coordinator.provider_connectivity_checker = fail_timeout
+
+    with pytest.raises(ServiceUnavailable) as captured:
+        await coordinator.update_llm_config(**_candidate_update())
+
+    assert isinstance(captured.value.detail, dict)
+    assert captured.value.detail["code"] == "llm_connectivity_unavailable"
+    assert captured.value.detail["retryable"] is True
+    assert "超时" in str(captured.value.detail["message"])
+    assert settings.llm == _previous_llm_settings()
+    assert store.get_bootstrap_secret("llm_config_json") == previous_json
+
+
+@pytest.mark.asyncio
+async def test_static_validation_failure_includes_code_and_chinese_message(
+    tmp_path: Path,
+) -> None:
+    """静态校验失败必须保留原字段并补齐 code 与中文 message。"""
+
+    coordinator, settings, store, previous_json = _coordinator(tmp_path)
+    settings.llm.credentials["qwen"] = ProviderCredential(base_url="", api_key="")
+    incomplete_update = _candidate_update()
+    incomplete_update["credentials"]["qwen"] = ProviderCredential(
+        base_url="",
+        api_key="",
+    )
+
+    with pytest.raises(InvalidRequest) as captured:
+        await coordinator.update_llm_config(**incomplete_update)
+
+    detail = captured.value.detail
+    assert isinstance(detail, dict)
+    assert detail["code"] == "llm_config_invalid"
+    assert detail["is_ready"] is False
+    assert "qwen.api_key" in detail["missing"]
+    assert "Qwen" in str(detail["message"])
+    assert "API Key" in str(detail["message"])
+    assert store.get_bootstrap_secret("llm_config_json") == previous_json
 
 
 @pytest.mark.asyncio

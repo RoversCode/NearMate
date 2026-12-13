@@ -21,11 +21,18 @@ type ControlSocketFactory = (
   handlers: ControlSettingsSocketHandlers
 ) => ControlSettingsSocket;
 
+export type RuntimeShellActivityStatus = {
+  bootstrapReady: boolean;
+  activeActivityCount: number;
+  ringingReminderCount: number;
+};
+
 type CreateRuntimeContextEventWatcherOptions = {
   httpBaseUrl: string;
   environmentSnapshot: Pick<EnvironmentSnapshotService, "captureVoiceSnapshot">;
   managedAssetStore: Pick<ManagedMaterialAssetStore, "release">;
   materialFeedback: Pick<MaterialDeliveryFeedbackService, "notifyMaterialPreflightFailures">;
+  onShellStatusChanged?(status: RuntimeShellActivityStatus): void;
   reconnectDelayMs?: number;
   random?: () => number;
   socketFactory?: ControlSocketFactory;
@@ -46,6 +53,19 @@ export function createRuntimeContextEventWatcher(
   const random = options.random;
   const socketFactory = options.socketFactory ?? createControlSettingsSocket;
   const logger = options.logger ?? console;
+  const shellStatus: RuntimeShellActivityStatus = {
+    bootstrapReady: false,
+    activeActivityCount: 0,
+    ringingReminderCount: 0
+  };
+  let runtimeInitializationBlocked = false;
+  let bootstrapInitialized = false;
+
+  function publishShellStatus(): void {
+    const nextReady = bootstrapInitialized && !runtimeInitializationBlocked;
+    shellStatus.bootstrapReady = nextReady;
+    options.onShellStatusChanged?.({ ...shellStatus });
+  }
 
   function handleSocketMessage(message: string): void {
     let event: unknown;
@@ -57,6 +77,51 @@ export function createRuntimeContextEventWatcher(
     }
 
     if (!isControlEvent(event)) {
+      return;
+    }
+    if (event.type === "bootstrap.status_changed") {
+      if (event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)) {
+        const isInitialized = (event.payload as { is_initialized?: unknown }).is_initialized;
+        if (typeof isInitialized === "boolean") {
+          bootstrapInitialized = isInitialized;
+          publishShellStatus();
+        }
+      }
+      return;
+    }
+    if (event.type === "runtime.initialization_changed") {
+      if (event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)) {
+        const initState = (event.payload as { state?: unknown }).state;
+        if (initState === "initializing" || initState === "failed") {
+          runtimeInitializationBlocked = true;
+          publishShellStatus();
+        } else if (initState === "ready" || initState === "idle") {
+          runtimeInitializationBlocked = false;
+          publishShellStatus();
+        }
+      }
+      return;
+    }
+    if (event.type === "activities.snapshot_changed") {
+      if (event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)) {
+        const active = (event.payload as { active?: unknown }).active;
+        if (Array.isArray(active)) {
+          shellStatus.activeActivityCount = active.length;
+          publishShellStatus();
+        }
+      }
+      return;
+    }
+    if (event.type === "reminders.snapshot_changed") {
+      if (event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)) {
+        const active = (event.payload as { active?: unknown }).active;
+        if (Array.isArray(active)) {
+          shellStatus.ringingReminderCount = active.filter(
+            item => item && typeof item === "object" && (item as { state?: unknown }).state === "ringing"
+          ).length;
+          publishShellStatus();
+        }
+      }
       return;
     }
     if (event.type === "environment.snapshot_requested") {
@@ -87,6 +152,14 @@ export function createRuntimeContextEventWatcher(
     url: resolveControlWebSocketUrl(normalizedHttpBaseUrl),
     socketFactory,
     onMessage: handleSocketMessage,
+    onDisconnect: () => {
+      // 控制通道断开后旧的活跃后台工作与响铃计数已失真，清零避免 Backend 崩溃后误拦托盘退出。
+      if (shellStatus.activeActivityCount !== 0 || shellStatus.ringingReminderCount !== 0) {
+        shellStatus.activeActivityCount = 0;
+        shellStatus.ringingReminderCount = 0;
+        publishShellStatus();
+      }
+    },
     reconnectDelayMs,
     random,
     logger,

@@ -384,7 +384,7 @@ class CharacterVoiceService:
             )
             wav_bytes = preview.get("wav_bytes", b"")
             if not isinstance(wav_bytes, bytes):
-                raise RuntimeError("StreamVox preview response missing wav bytes")
+                raise RuntimeError("音色试听音频生成失败，无法校准字幕语速，请稍后重试。")
 
             caption_timing = build_caption_timing_from_wav(wav_bytes)
             updated_card = latest_card.model_copy(
@@ -456,20 +456,20 @@ class CharacterVoiceService:
         runtime_state = runtime.get_streamvox_runtime_state(timeout=5.0)
         role_name = str(runtime_state.get("role_name", "")).strip()
         if not role_name:
-            raise StateConflict("current StreamVox runtime has no role name")
+            raise StateConflict("当前语音服务尚未选定可用音色，请先在「语音与音色」选择音色。")
 
         prompt_data = runtime.get_streamvox_prompt_data(role_name=role_name, timeout=5.0)
         if prompt_data is None:
-            raise StateConflict("current StreamVox role has no prompt data")
+            raise StateConflict("当前音色缺少可保存的参考信息，无法直接捕获到角色卡。")
 
         references = tuple(getattr(prompt_data, "references", ()))
         if not references:
-            raise StateConflict("current StreamVox role has no prompt references")
+            raise StateConflict("当前音色缺少参考音频素材，无法直接捕获到角色卡。")
         first_reference = references[0]
         prompt_text_items = list(getattr(prompt_data, "prompt_text", []))
         first_prompt_text = prompt_text_items[0] if prompt_text_items else None
         if not isinstance(first_prompt_text, str) or not first_prompt_text.strip():
-            raise StateConflict("current StreamVox role prompt text is empty")
+            raise StateConflict("当前音色缺少参考文本，无法直接捕获到角色卡。")
 
         previous_audio_snapshot = self.hub.character_card_assets.snapshot_voice_reference_audio(
             card.meta.card_id

@@ -14,9 +14,11 @@ from companion.core.application.errors import StateConflict
 from companion.core.execution_config import ExecutionConfiguration
 from companion.llm.model_registry import model_registry_payload
 from companion.llm.role_contracts import role_contracts_payload
+from companion.observability.logging_config import get_backend_logger
 
 
 router = APIRouter()
+logger = get_backend_logger(__name__)
 
 
 @router.get("/api/bootstrap/status")
@@ -57,6 +59,15 @@ async def update_qweather_api_key(
         api_key=payload.qweather_api_key,
         api_host=payload.qweather_api_host,
     )
+
+
+@router.delete("/api/service-keys/qweather")
+async def delete_qweather_api_key(
+    container: BootstrapDependency,
+) -> dict[str, object]:
+    """清除已保存的和风天气服务密钥，不重启助手运行时也不打断活跃任务。"""
+
+    return await container.runtime_reconfiguration.delete_qweather_api_key()
 
 
 @router.get("/api/llm/config")
@@ -153,8 +164,14 @@ async def set_execution_configuration(payload: ExecutionConfiguration, container
 
     try:
         return await container.runtime_reconfiguration.configure_voice_execution(payload)
-    except (ValueError, OSError) as exception:
+    except ValueError as exception:
         raise HTTPException(status_code=400, detail=str(exception)) from exception
+    except OSError as exception:
+        logger.warning("保存模型目录或执行配置时文件系统异常：%s", exception)
+        raise HTTPException(
+            status_code=400,
+            detail="无法读写所选模型目录，请检查目录权限或磁盘状态后重试。",
+        ) from exception
 
 
 @router.get("/api/bootstrap/tts/status")
@@ -190,8 +207,14 @@ async def start_tts_model_download(payload: TtsSetupStartRequest, container: Boo
 
     try:
         return await container.runtime_reconfiguration.start_voice_model_download(model_id=payload.model_id)
-    except (ValueError, OSError) as exception:
+    except ValueError as exception:
         raise HTTPException(status_code=400, detail=str(exception)) from exception
+    except OSError as exception:
+        logger.warning("启动模型下载时文件系统异常：%s", exception)
+        raise HTTPException(
+            status_code=400,
+            detail="无法访问模型保存目录，请检查目录权限或磁盘空间后重试。",
+        ) from exception
 
 
 @router.post('/api/bootstrap/tts/downloads/{task_id}/cancel', status_code=202)
@@ -221,8 +244,14 @@ async def retry_tts_model_download(task_id: str, container: BootstrapDependency)
 
     try:
         return await container.runtime_reconfiguration.start_voice_model_download(retry_task_id=task_id)
-    except (ValueError, OSError) as exception:
+    except ValueError as exception:
         raise HTTPException(status_code=400, detail=str(exception)) from exception
+    except OSError as exception:
+        logger.warning("重试模型下载时文件系统异常：%s", exception)
+        raise HTTPException(
+            status_code=400,
+            detail="无法访问模型保存目录，请检查目录权限或磁盘空间后重试。",
+        ) from exception
 
 
 @router.post("/api/bootstrap/tts/tasks", status_code=202)

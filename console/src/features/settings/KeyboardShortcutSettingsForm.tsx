@@ -6,10 +6,16 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
+type PeerShortcut = {
+  title: string;
+  accelerator: string;
+};
+
 type KeyboardShortcutSettingsFormProps = {
   title: string;
   description: string;
   shortcut: string;
+  defaultShortcut?: string;
   enabled: boolean;
   isSaving: boolean;
   toggleAriaLabel: string;
@@ -17,29 +23,62 @@ type KeyboardShortcutSettingsFormProps = {
   statusLabel: string;
   statusMessage: string;
   saveErrorMessage?: string | null;
+  otherEnabledShortcuts?: PeerShortcut[];
   onToggle: () => Promise<void>;
   onShortcutRecorded: (accelerator: string) => Promise<void | boolean>;
 };
 
 /**
- * 用一行展示快捷键，在有焦点约束的弹窗内录入新组合键。
+ * 用一行展示快捷键，在有焦点约束的弹窗内录入新组合键，支持冲突实时校验与恢复默认。
  *
  * Args:
- *   props: 当前快捷键、可用状态和保存动作。
+ *   props: 当前快捷键、默认快捷键、其他已启用快捷键列表、可用状态和保存动作。
  *
  * Returns:
  *   紧凑设置行和录入弹窗；确认后才保存，Escape 或取消不会改变原快捷键。
  */
 export function KeyboardShortcutSettingsForm({
-  title, description, shortcut, enabled, isSaving, toggleAriaLabel,
-  recordButtonLabel, statusLabel, statusMessage, onToggle, onShortcutRecorded, saveErrorMessage
+  title,
+  description,
+  shortcut,
+  defaultShortcut,
+  enabled,
+  isSaving,
+  toggleAriaLabel,
+  recordButtonLabel,
+  statusLabel,
+  statusMessage,
+  onToggle,
+  onShortcutRecorded,
+  saveErrorMessage,
+  otherEnabledShortcuts = []
 }: KeyboardShortcutSettingsFormProps): JSX.Element {
   const [isRecording, setIsRecording] = useState(false);
   const [candidate, setCandidate] = useState<string | null>(null);
-  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [submitFailedMessage, setSubmitFailedMessage] = useState<string | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const captureRef = useRef<HTMLDivElement>(null);
   const submittingRef = useRef(false);
+
+  function findConflictingShortcut(accelerator: string): PeerShortcut | undefined {
+    const normalized = accelerator.trim().toLowerCase();
+    return otherEnabledShortcuts.find(
+      (item) => item.accelerator.trim().toLowerCase() === normalized
+    );
+  }
+
+  function applyCandidate(accelerator: string): void {
+    setSubmitFailedMessage(null);
+    const conflict = findConflictingShortcut(accelerator);
+    if (conflict !== undefined) {
+      setCandidate(accelerator);
+      setLocalError(`该组合键与「${conflict.title}」重复，请换一个组合键。`);
+      return;
+    }
+    setCandidate(accelerator);
+    setLocalError(null);
+  }
 
   useEffect(() => {
     if (!isRecording) return;
@@ -54,50 +93,73 @@ export function KeyboardShortcutSettingsForm({
       event.preventDefault();
       event.stopPropagation();
       if (!(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) {
-        setRecordingError("请搭配 Ctrl、Alt 或 Shift，避免影响日常输入。");
+        setSubmitFailedMessage(null);
+        setLocalError("请搭配 Ctrl、Alt 或 Shift，避免影响日常输入。");
         return;
       }
-      setCandidate(accelerator);
-      setRecordingError(null);
+      applyCandidate(accelerator);
     }
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [isRecording, isSaving]);
+  }, [isRecording, isSaving, otherEnabledShortcuts]);
 
   async function saveShortcut(): Promise<void> {
-    if (candidate === null || isSaving || submittingRef.current) return;
+    if (candidate === null || localError !== null || isSaving || submittingRef.current) return;
     submittingRef.current = true;
+    setSubmitFailedMessage(null);
     try {
       const succeeded = await onShortcutRecorded(candidate);
       if (succeeded === false) {
-        setRecordingError("快捷键保存失败，请重试。");
+        setSubmitFailedMessage("快捷键保存失败，请重试。");
         return;
       }
       setIsRecording(false);
     } catch (error) {
-      setRecordingError(error instanceof Error ? error.message : "快捷键保存失败，请重试。");
+      setSubmitFailedMessage(error instanceof Error ? error.message : "快捷键保存失败，请重试。");
     } finally {
       submittingRef.current = false;
     }
   }
+
+  // 本地录入校验错误必须优先展示，避免被先前其他普通设置留下的旧 saveErrorMessage 覆盖。
+  const dialogErrorMessage =
+    localError !== null
+      ? localError
+      : submitFailedMessage !== null
+        ? saveErrorMessage || submitFailedMessage
+        : null;
+
+  const canRestoreDefault = Boolean(
+    defaultShortcut &&
+      defaultShortcut.trim().toLowerCase() !== (candidate ?? shortcut).trim().toLowerCase()
+  );
 
   return (
     <div className="shortcut-setting-row">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-sm font-medium">{title}</h3>
-          <Badge className="px-1.5 py-0 text-[10px] font-medium" title={statusMessage} variant={shortcutStatusBadgeVariant(statusLabel)}>{statusLabel}</Badge>
+          <Badge className="px-1.5 py-0 text-[10px] font-medium" title={statusMessage} variant={shortcutStatusBadgeVariant(statusLabel)}>
+            {statusLabel}
+          </Badge>
         </div>
         <p className="max-w-xl text-xs leading-relaxed text-muted-foreground">{description}</p>
-        {statusLabel !== "可用" && statusLabel !== "已关闭" ? <p className="text-xs text-muted-foreground">{statusMessage}</p> : null}
+        {statusLabel !== "可用" && statusLabel !== "已关闭" ? (
+          <p className="text-xs text-muted-foreground">{statusMessage}</p>
+        ) : null}
       </div>
       <div className="flex items-center justify-between gap-4 sm:justify-end">
         <Button
           aria-label={recordButtonLabel}
           className="group h-9 gap-1.5 px-2.5 font-normal"
           disabled={isSaving}
-          onClick={() => { setCandidate(null); setRecordingError(null); setIsRecording(true); }}
+          onClick={() => {
+            setCandidate(null);
+            setLocalError(null);
+            setSubmitFailedMessage(null);
+            setIsRecording(true);
+          }}
           ref={triggerRef}
           title={`修改${title}`}
           type="button"
@@ -108,7 +170,7 @@ export function KeyboardShortcutSettingsForm({
         </Button>
         <Switch aria-label={toggleAriaLabel} checked={enabled} disabled={isSaving} onCheckedChange={() => void onToggle()} />
       </div>
-      <Dialog open={isRecording} onOpenChange={open => { if (!submittingRef.current) setIsRecording(open); }}>
+      <Dialog open={isRecording} onOpenChange={(open) => { if (!submittingRef.current) setIsRecording(open); }}>
         <DialogContent
           onOpenAutoFocus={(event) => { event.preventDefault(); captureRef.current?.focus(); }}
           onCloseAutoFocus={(event) => { event.preventDefault(); triggerRef.current?.focus(); }}
@@ -117,6 +179,22 @@ export function KeyboardShortcutSettingsForm({
             <DialogTitle>修改{title}</DialogTitle>
             <DialogDescription>按下 Ctrl、Alt 或 Shift 与一个普通键的组合。按 Escape 取消。</DialogDescription>
           </DialogHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              当前快捷键：<ShortcutKeys shortcut={shortcut} />
+            </span>
+            {canRestoreDefault && defaultShortcut ? (
+              <Button
+                disabled={isSaving}
+                onClick={() => applyCandidate(defaultShortcut)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                恢复默认
+              </Button>
+            ) : null}
+          </div>
           <div
             aria-label="快捷键录入区"
             className="flex min-h-28 flex-col items-center justify-center gap-4 rounded-lg border border-dashed bg-muted/40 p-5 outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring/20"
@@ -124,12 +202,25 @@ export function KeyboardShortcutSettingsForm({
             tabIndex={0}
           >
             <Keyboard aria-hidden="true" className="size-6 text-muted-foreground" />
-            <div aria-live="polite" className="flex gap-2">{candidate ? <ShortcutKeys shortcut={candidate} /> : "请按下新的组合键"}</div>
+            <div aria-live="polite" className="flex gap-2">
+              {candidate ? <ShortcutKeys shortcut={candidate} /> : "请按下新的组合键"}
+            </div>
           </div>
-          {recordingError ? <p className="text-sm text-destructive" role="alert">{saveErrorMessage || recordingError}</p> : null}
+          {!enabled ? (
+            <p className="text-xs text-muted-foreground" role="status">
+              此快捷键当前已关闭，保存新组合键后将自动启用。
+            </p>
+          ) : null}
+          {dialogErrorMessage !== null ? (
+            <p className="text-sm text-destructive" role="alert">{dialogErrorMessage}</p>
+          ) : null}
           <DialogFooter>
-            <Button disabled={isSaving} onClick={() => { if (!submittingRef.current) setIsRecording(false); }} type="button" variant="outline">取消</Button>
-            <Button disabled={!candidate || isSaving} onClick={() => void saveShortcut()} type="button">{isSaving ? "保存中…" : "使用此快捷键"}</Button>
+            <Button disabled={isSaving} onClick={() => { if (!submittingRef.current) setIsRecording(false); }} type="button" variant="outline">
+              取消
+            </Button>
+            <Button disabled={!candidate || localError !== null || isSaving} onClick={() => void saveShortcut()} type="button">
+              {isSaving ? "保存中…" : "使用此快捷键"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -139,27 +230,12 @@ export function KeyboardShortcutSettingsForm({
 
 /**
  * 将内部 accelerator 转成 Windows 用户熟悉的键帽。
- *
- * Args:
- *   shortcut: Electron 组合键字符串。
- *
- * Returns:
- *   可读的按键列表，不改变实际注册值。
  */
 function ShortcutKeys({ shortcut }: { shortcut: string }): JSX.Element {
   const labels: Record<string, string> = { CommandOrControl: "Ctrl", Control: "Ctrl", Space: "空格", Up: "↑", Down: "↓", Left: "←", Right: "→" };
   return <>{shortcut.split("+").map((key, index) => <kbd className="shortcut-key" key={`${key}-${index}`}>{labels[key] ?? key}</kbd>)}</>;
 }
 
-/**
- * 把快捷键注册状态文案映射为徽标语义档位。
- *
- * Args:
- *   statusLabel: 快捷键状态文案（可用/待检测/已关闭/冲突等）。
- *
- * Returns:
- *   对应的徽标 variant。
- */
 function shortcutStatusBadgeVariant(statusLabel: string): "success" | "outline" | "secondary" | "destructive" {
   if (statusLabel === "可用") {
     return "success";
@@ -173,15 +249,6 @@ function shortcutStatusBadgeVariant(statusLabel: string): "success" | "outline" 
   return "destructive";
 }
 
-/**
- * 把浏览器键盘事件转换为 Electron accelerator。
- *
- * Args:
- *   event: 录入模式捕获到的键盘事件。
- *
- * Returns:
- *   Electron 可注册的组合键字符串；只按修饰键时返回 null。
- */
 function keyboardEventToElectronAccelerator(event: KeyboardEvent): string | null {
   const mainKey = normalizeAcceleratorMainKey(event);
   if (mainKey === null) {
@@ -202,15 +269,6 @@ function keyboardEventToElectronAccelerator(event: KeyboardEvent): string | null
   return parts.join("+");
 }
 
-/**
- * 归一化快捷键中的主键。
- *
- * Args:
- *   event: 录入模式捕获到的键盘事件。
- *
- * Returns:
- *   Electron accelerator 的主键片段；修饰键本身返回 null。
- */
 function normalizeAcceleratorMainKey(event: KeyboardEvent): string | null {
   if (["Control", "Meta", "Alt", "Shift"].includes(event.key)) {
     return null;

@@ -9,7 +9,10 @@ import {
   type AvatarResizeState
 } from "./avatarInteractionSessions";
 import { createAvatarPetBoundsCache } from "./avatarPetBoundsState";
-import { createAvatarPresentationController } from "./avatarPresentationState";
+import {
+  createAvatarPresentationController,
+  type AvatarLayoutStateSnapshot
+} from "./avatarPresentationState";
 import { calculateResizedAvatarBounds } from "./avatarResizeBounds";
 import { calculateAvatarVisibleArea } from "./avatarVisibleArea";
 import {
@@ -37,6 +40,11 @@ export type AvatarWindowInteractionController = {
   rememberPendingPresentationProfile(payload: unknown): boolean;
   applyPendingPresentationProfile(avatarWindow: BrowserWindow): void;
   resetCurrentModelLayout(avatarWindow: BrowserWindow): boolean;
+  undoResetCurrentModelLayout?(avatarWindow: BrowserWindow): boolean;
+  clearResetBackup?(): void;
+  getCurrentModelLayoutState?(): AvatarLayoutStateSnapshot;
+  reclampToCurrentDisplay?(avatarWindow: BrowserWindow): void;
+  setLayoutStateListener?(listener: ((snapshot: AvatarLayoutStateSnapshot) => void) | null): void;
   rememberPetBounds(payload: unknown): boolean;
   getPetBounds(avatarWindow: BrowserWindow): AvatarPetBounds | null;
   reset(): void;
@@ -82,11 +90,13 @@ export function createAvatarWindowInteractionController(
     return calculateAvatarVisibleArea(bounds, workArea);
   }
 
+  let layoutStateListener: ((snapshot: AvatarLayoutStateSnapshot) => void) | null = null;
   const presentationController = createAvatarPresentationController(
     screen,
     layoutStore,
     avatarWindow => firstShowGate.showIfNeeded(avatarWindow),
-    pushVisibleArea
+    pushVisibleArea,
+    snapshot => layoutStateListener?.(snapshot)
   );
 
   return {
@@ -154,6 +164,24 @@ export function createAvatarWindowInteractionController(
       }
 
       const currentPresentationProfile = presentationController.currentProfile();
+      const workArea = screen.getDisplayMatching(resizeState.startBounds).workArea;
+      const fixedRight = resizeState.startBounds.x + resizeState.startBounds.width;
+      const fixedBottom = resizeState.startBounds.y + resizeState.startBounds.height;
+      // 结合固定锚点到当前工作区边缘的剩余距离封顶，防止在贴边位置放大时把缩放手柄推出屏幕外。
+      const edgeLimitWidth = resizeState.direction.includes("w")
+        ? fixedRight - workArea.x
+        : workArea.x + workArea.width - resizeState.startBounds.x;
+      const edgeLimitHeight = resizeState.direction.includes("n")
+        ? fixedBottom - workArea.y
+        : workArea.y + workArea.height - resizeState.startBounds.y;
+      const maxWidth = Math.min(
+        Math.round(workArea.width * 0.9),
+        Math.max(resizeState.startBounds.width, edgeLimitWidth)
+      );
+      const maxHeight = Math.min(
+        Math.round(workArea.height * 0.9),
+        Math.max(resizeState.startBounds.height, edgeLimitHeight)
+      );
       avatarWindow.setBounds(
         calculateResizedAvatarBounds({
           direction: resizeState.direction,
@@ -162,6 +190,8 @@ export function createAvatarWindowInteractionController(
           currentPoint: dragPoint,
           minWidth: currentPresentationProfile.minWidth,
           minHeight: currentPresentationProfile.minHeight,
+          maxWidth,
+          maxHeight,
           aspectRatio:
             currentPresentationProfile.windowWidth /
             currentPresentationProfile.windowHeight
@@ -195,9 +225,25 @@ export function createAvatarWindowInteractionController(
     resetCurrentModelLayout(avatarWindow) {
       return presentationController.resetCurrentLayout(avatarWindow);
     },
+    undoResetCurrentModelLayout(avatarWindow) {
+      return presentationController.undoResetLayout(avatarWindow);
+    },
+    clearResetBackup() {
+      presentationController.clearResetBackup();
+    },
+    getCurrentModelLayoutState() {
+      return presentationController.getLayoutState();
+    },
+    reclampToCurrentDisplay(avatarWindow) {
+      presentationController.reclampToCurrentDisplay(avatarWindow);
+    },
+    setLayoutStateListener(listener) {
+      layoutStateListener = listener;
+    },
     reset() {
       dragState = null;
       resizeState = null;
+      layoutStateListener = null;
       firstShowGate.reset();
       presentationController.reset();
       petBoundsCache.reset();

@@ -21,6 +21,10 @@ export function ChatVoiceOrb(props: {
   fallbackState.connectionStatus = "connected";
   fallbackState.legacyVoice.voiceState = props.state;
   const status = props.companionStatus ?? projectCompanionStatus(fallbackState, []);
+  // 空闲态主标签已经直接表达唤醒要求，避免右栏出现“无需再唤醒 / 无需再唤醒”重复文案。
+  const shouldShowWakeLabel = status.wakeMode !== "unknown"
+    && status.state !== "waiting_wake"
+    && status.state !== "available";
   return (
     <section className="chat-voice-status chat-companion-status-card" aria-label="陪伴状态" aria-live="polite">
       <header className="chat-companion-status-heading">
@@ -38,7 +42,7 @@ export function ChatVoiceOrb(props: {
             <i className="chat-voice-state-dot" aria-hidden="true" />
             {status.label}
           </span>
-          <small>{status.wakeLabel}</small>
+          {shouldShowWakeLabel ? <small>{status.wakeLabel}</small> : null}
         </div>
       </div>
       <p className="chat-companion-status-prompt"><Leaf size={14} aria-hidden="true" /> {status.description}</p>

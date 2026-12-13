@@ -29,10 +29,12 @@ type ActivityFailureCode =
   | "agent_max_turns"
   | "agent_execution_error"
   | "agent_cli_crash"
+  | "agent_transport_overflow"
   | "runtime_reconfigured"
   | "runtime_interrupted"
   | "cognitive_task_failed"
   | "cognitive_result_protocol_failed"
+  | "correction_session_resume_failed"
   | "unclassified_error";
 
 type ActivityStagePlanEntry = {
@@ -151,10 +153,12 @@ const FAILURE_CODES = new Set<ActivityFailureCode>([
   "agent_max_turns",
   "agent_execution_error",
   "agent_cli_crash",
+  "agent_transport_overflow",
   "runtime_reconfigured",
   "runtime_interrupted",
   "cognitive_task_failed",
   "cognitive_result_protocol_failed",
+  "correction_session_resume_failed",
   "unclassified_error"
 ]);
 const WORK_PLAN_STATUSES = new Set<AgentWorkPlanItemStatus>([

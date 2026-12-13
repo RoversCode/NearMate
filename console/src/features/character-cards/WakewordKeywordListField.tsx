@@ -1,9 +1,10 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { CharacterField } from "./CharacterCardFields";
+import { CharacterField, useStableRowKeys } from "./CharacterCardFields";
 
 type WakewordKeywordListFieldProps = {
   keywords: string[];
+  scopeKey?: string;
   onChange: (keywords: string[]) => void;
 };
 
@@ -12,13 +13,19 @@ type WakewordKeywordListFieldProps = {
  *
  * Args:
  *   keywords: 当前角色卡草稿中的唤醒词列表。
+ *   scopeKey: 归属作用域标识，用于维护每行稳定 key。
  *   onChange: 唤醒词列表变化回调。
  *
  * Returns:
  *   每条唤醒词独立输入、可新增和删除的 React 节点。
  */
-export function WakewordKeywordListField({ keywords, onChange }: WakewordKeywordListFieldProps): JSX.Element {
+export function WakewordKeywordListField({
+  keywords,
+  scopeKey = "wakewords",
+  onChange
+}: WakewordKeywordListFieldProps): JSX.Element {
   const rows = keywords.length > 0 ? keywords : [""];
+  const { keys, removeKeyAt } = useStableRowKeys(rows.length, scopeKey);
 
   function updateKeyword(index: number, value: string): void {
     onChange(rows.map((keyword, keywordIndex) => (keywordIndex === index ? value : keyword)));
@@ -33,6 +40,7 @@ export function WakewordKeywordListField({ keywords, onChange }: WakewordKeyword
       onChange([""]);
       return;
     }
+    removeKeyAt(index);
     onChange(rows.filter((_, keywordIndex) => keywordIndex !== index));
   }
 
@@ -43,7 +51,7 @@ export function WakewordKeywordListField({ keywords, onChange }: WakewordKeyword
     >
       <div className="space-y-2">
         {rows.map((keyword, index) => (
-          <div className="flex items-center gap-2" key={index}>
+          <div className="flex items-center gap-2" key={keys[index]}>
             <Input
               aria-label={`唤醒词 ${index + 1}`}
               onChange={(event) => updateKeyword(index, event.target.value)}

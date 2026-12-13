@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 import os
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty
@@ -468,281 +469,336 @@ def _build_assistant_child_runtime(
         llm_settings,
         prompt_audit_recorder=prompt_audit_recorder,
     )
-    cognitive_client = llm_factory.client("cognitive")
-    cognitive_repair_client = llm_factory.integration_client(
-        QWEN_COGNITIVE_REPAIR_INTEGRATION_ID,
-        purpose="cognitive_result_repair",
-    )
-    summary_client = llm_factory.client("summary")
+    # 装配中途若发生异常（例如语音素材校验失败），ExitStack 负责回收已创建的连接池；
+    # 完整启动成功后通过 pop_all 移交给 AssistantChildRuntime 的有序关闭回调。
+    assembly_cleanup = ExitStack()
+    try:
+        cognitive_client = llm_factory.client("cognitive")
+        assembly_cleanup.callback(cognitive_client.close)
+        cognitive_repair_client = llm_factory.integration_client(
+            QWEN_COGNITIVE_REPAIR_INTEGRATION_ID,
+            purpose="cognitive_result_repair",
+        )
+        assembly_cleanup.callback(cognitive_repair_client.close)
+        summary_client = llm_factory.client("summary")
+        assembly_cleanup.callback(summary_client.close)
 
-    # 共享的进度调度器
-    activity_progress_scheduler = ActivityProgressScheduler(monotonic_now=time.monotonic)
+        # 共享的进度调度器
+        activity_progress_scheduler = ActivityProgressScheduler(monotonic_now=time.monotonic)
 
-    # 认知任务
-    cognitive_executor = CognitiveTaskExecutor(client=cognitive_client)
-    cognitive_activity_executor = CognitiveActivityExecutor(
-        task_executor=cognitive_executor,
-        result_resolver=CognitiveResultResolver(
-            repairer=QwenFlashCognitiveResultRepairer(
-                client=cognitive_repair_client,
-            )
-        ),
-        monotonic_now=time.monotonic,
-        event_notifier=event_notifier,
-        progress_scheduler=activity_progress_scheduler,
-    )
-
-    # 后台智能体与 Foreground 共用助手子进程，但 SDK client 自己运行在专属线程；
-    # 产品私有 runtime 根为每项 Activity 派生独占 CLAUDE_CONFIG_DIR；
-    # 共享业务工作区的默认位置仍由系统文档目录解析器决定。
-    agent_runtime_dir = Path(
-        config.background_agent_runtime_dir
-        or (DATA_ROOT / "agent-runtime")
-    )
-    agent_workspace_root = (
-        Path(config.background_agent_workspace_root)
-        if config.background_agent_workspace_root
-        else None
-    )
-    agent_asset_root = Path(
-        config.background_agent_asset_root
-        or (BACKEND_ROOT / "assets" / "agent-workspace")
-    )
-    skill_registry = SkillRegistry(asset_root=agent_asset_root)
-    background_agent_config_provider = BackgroundAgentConfigProvider(
-        user_settings_path=config.background_agent_user_settings_path,
-        secret_store=BootstrapSecretStore(config.background_agent_bootstrap_db_path),
-        config_dir=agent_runtime_dir,
-        skill_registry=skill_registry,
-        defaults=BackgroundAgentSettings.model_validate(
-            config.background_agent_defaults
-        ),
-    )
-    background_commit_barrier = BackgroundCommitDrainBarrier()
-    cua_integration = CuaIntegration(
-        skill_root=skill_registry.skills_root / CUA_SKILL_ID,
-    )
-    cua_capability = CuaCapabilitySlot()
-    background_agent_executor = BackgroundAgentActivityExecutor(
-        config_provider=background_agent_config_provider,
-        runtime_dir=agent_runtime_dir,
-        workspace_manager=WorkspaceManager(
-            asset_root=agent_asset_root,
-            workspace_root=agent_workspace_root,
-            skill_registry=skill_registry,
-        ),
-        event_notifier=event_notifier,
-        progress_scheduler=activity_progress_scheduler,
-        commit_barrier=background_commit_barrier,
-        # 后台执行体走 Claude Agent SDK，绕过 Chat Completions 客户端；同一份
-        # 子进程审计记录器透传进去，后台 Prompt 才能落到同一个审计目录。
-        prompt_audit_recorder=prompt_audit_recorder,
-        cua_integration=cua_integration,
-        cua_capability=cua_capability,
-        terminal_diagnostics_enabled=(
-            config.background_agent_terminal_diagnostics_enabled
-        ),
-    )
-    work_interaction_submission_broker = WorkInteractionSubmissionBroker(
-        event_notifier=event_notifier,
-    )
-    task_memory_lookup_broker = TaskMemoryLookupBroker(
-        event_notifier=event_notifier,
-    )
-    activity_cancellation_broker = ActivityCancellationBroker(
-        event_notifier=event_notifier,
-    )
-    timed_reminder_command_broker = TimedReminderCommandBroker(
-        event_notifier=event_notifier,
-    )
-    runtime_memory_compaction_worker = RuntimeMemoryCompactionWorker(
-        summary_client=summary_client,
-        event_notifier=event_notifier,
-    )
-    # 所有助手子进程事实共用这一条 FIFO，保证 Recovery 工具事实不会被普通输出超车。
-    runtime_event_queue: Any = __import__("queue").Queue()
-
-    def emit_self_reflection_event(event: RuntimeEvent) -> None:
-        """写入 Self-Reflection 内部事实，并立即唤醒跨进程转发循环。
-
-        Args:
-            event: Recovery 结果或同步工具提交请求。
-        """
-
-        runtime_event_queue.put(event)
-        if event_notifier is not None:
-            event_notifier()
-
-    self_reflection_tool_commit_broker = SelfReflectionToolCommitBroker(
-        emit_event=emit_self_reflection_event,
-    )
-
-    # 管理整个可申明的工具
-    foreground_tools = ForegroundToolService(
-        weather_tools=WeatherForegroundTool.from_config(qweather_config),
-        windows_application_tools=WindowsApplicationForegroundTool.from_system(),
-    )
-    background_tool_executor = BackgroundAgentToolExecutor(
-        background_agent_executor,
-        work_interaction_submission_broker,
-        task_memory_lookup_broker,
-        commit_barrier=background_commit_barrier,
-    )
-
-    foreground_role_client = llm_factory.client("foreground")
-    # 预热
-    _warmup_foreground_role_client(foreground_role_client)
-
-    self_reflection_coordinator = ForegroundSelfReflectionCoordinator(
-        foreground_tools=foreground_tools,
-        tool_commit_broker=self_reflection_tool_commit_broker,
-        background_tool_executor=background_tool_executor,
-        monotonic_now=time.monotonic,
-        commit_barrier=background_commit_barrier,
-    )
-    foreground_turn_processor = ForegroundTurnProcessor(
-        client=foreground_role_client,
-        prompt_builder=PromptBuilder(),
-        session_context=SessionContext(),
-        foreground_tools=foreground_tools,
-        cognitive_activity_executor=cognitive_activity_executor,
-        background_agent_activity_executor=background_agent_executor,
-        work_interaction_submission_broker=(
-            work_interaction_submission_broker
-        ),
-        task_memory_lookup_broker=task_memory_lookup_broker,
-        activity_cancellation_broker=activity_cancellation_broker,
-        timed_reminder_command_broker=timed_reminder_command_broker,
-        tool_waiting_policy_resolver=ToolWaitingPolicyResolver(
-            store=ToolWaitingPolicyStore(config.tool_waiting_policies_path)
-        ),
-        runtime_memory_compaction_worker=runtime_memory_compaction_worker,
-        background_agent_tool_executor=background_tool_executor,
-        background_commit_barrier=background_commit_barrier,
-        self_reflection_tool_executor=self_reflection_coordinator,
-    )
-    tts_provider = StreamVoxTtsProvider(
-        config=StreamVoxProviderConfig(
-            model=config.streamvox_model,
-            device=("cpu" if prepared_voice.onnx_provider == "cpu" else "gpu") if prepared_voice is not None else config.streamvox_device,
-            llama_backend=prepared_voice.llama_backend if prepared_voice is not None else config.streamvox_llama_backend,
-            onnx_provider=prepared_voice.onnx_provider if prepared_voice is not None else None,
-            model_directory=prepared_voice.model_directory if prepared_voice is not None else None,
-            voice_directory=prepared_voice.voice_directory if prepared_voice is not None else None,
-            execution_config_path=Path(config.streamvox_execution_config_path) if prepared_voice is not None else None,
-            voice_setup_path=Path(config.streamvox_voice_setup_path) if prepared_voice is not None else None,
-            reference_audio_path=reference_audio_path,
-            role_name=config.streamvox_role_name,
-            prompt_text=config.streamvox_prompt_text or "",
-            streamvox_seed=config.streamvox_seed,
-            inference_options=dict(config.streamvox_inference_options),
-            # 源码开发态角色卡可能尚未走正式语音引导；有参考音频时允许按角色名创建
-            # 本地 StreamVox prompt，安装包仍由正式配置和素材指纹门禁保护。
-            allow_missing_requested_role_creation=(
-                not packaged_runtime and reference_audio_path is not None and reference_audio_path.is_file()
+        # 认知任务
+        cognitive_executor = CognitiveTaskExecutor(client=cognitive_client)
+        cognitive_activity_executor = CognitiveActivityExecutor(
+            task_executor=cognitive_executor,
+            result_resolver=CognitiveResultResolver(
+                repairer=QwenFlashCognitiveResultRepairer(
+                    client=cognitive_repair_client,
+                )
             ),
-            allow_development_fallback=not packaged_runtime,
+            monotonic_now=time.monotonic,
+            event_notifier=event_notifier,
+            progress_scheduler=activity_progress_scheduler,
         )
-    )
-    if config.debug_audio_enabled:
-        debug_recorder = InteractionDebugRecorder(
-            enabled=True,
-            output_dir=config.debug_audio_output_dir,
-            session_id_provider=lambda: "assistant-runtime",
-            max_session_files=config.debug_audio_max_session_files,
+
+        # 后台智能体与 Foreground 共用助手子进程，但 SDK client 自己运行在专属线程；
+        # 产品私有 runtime 根为每项 Activity 派生独占 CLAUDE_CONFIG_DIR；
+        # 共享业务工作区的默认位置仍由系统文档目录解析器决定。
+        agent_runtime_dir = Path(
+            config.background_agent_runtime_dir
+            or (DATA_ROOT / "agent-runtime")
         )
-    else:
-        debug_recorder = NoopInteractionDebugRecorder()
+        agent_workspace_root = (
+            Path(config.background_agent_workspace_root)
+            if config.background_agent_workspace_root
+            else None
+        )
+        agent_asset_root = Path(
+            config.background_agent_asset_root
+            or (BACKEND_ROOT / "assets" / "agent-workspace")
+        )
+        skill_registry = SkillRegistry(asset_root=agent_asset_root)
+        bootstrap_secret_store = BootstrapSecretStore(
+            config.background_agent_bootstrap_db_path
+        )
+        background_agent_config_provider = BackgroundAgentConfigProvider(
+            user_settings_path=config.background_agent_user_settings_path,
+            secret_store=bootstrap_secret_store,
+            config_dir=agent_runtime_dir,
+            skill_registry=skill_registry,
+            defaults=BackgroundAgentSettings.model_validate(
+                config.background_agent_defaults
+            ),
+        )
+        background_commit_barrier = BackgroundCommitDrainBarrier()
+        cua_integration = CuaIntegration(
+            skill_root=skill_registry.skills_root / CUA_SKILL_ID,
+        )
+        cua_capability = CuaCapabilitySlot()
+        background_agent_executor = BackgroundAgentActivityExecutor(
+            config_provider=background_agent_config_provider,
+            runtime_dir=agent_runtime_dir,
+            workspace_manager=WorkspaceManager(
+                asset_root=agent_asset_root,
+                workspace_root=agent_workspace_root,
+                skill_registry=skill_registry,
+            ),
+            event_notifier=event_notifier,
+            progress_scheduler=activity_progress_scheduler,
+            commit_barrier=background_commit_barrier,
+            # 后台执行体走 Claude Agent SDK，绕过 Chat Completions 客户端；同一份
+            # 子进程审计记录器透传进去，后台 Prompt 才能落到同一个审计目录。
+            prompt_audit_recorder=prompt_audit_recorder,
+            cua_integration=cua_integration,
+            cua_capability=cua_capability,
+            terminal_diagnostics_enabled=(
+                config.background_agent_terminal_diagnostics_enabled
+            ),
+        )
+        work_interaction_submission_broker = WorkInteractionSubmissionBroker(
+            event_notifier=event_notifier,
+        )
+        task_memory_lookup_broker = TaskMemoryLookupBroker(
+            event_notifier=event_notifier,
+        )
+        activity_cancellation_broker = ActivityCancellationBroker(
+            event_notifier=event_notifier,
+        )
+        timed_reminder_command_broker = TimedReminderCommandBroker(
+            event_notifier=event_notifier,
+        )
+        runtime_memory_compaction_worker = RuntimeMemoryCompactionWorker(
+            summary_client=summary_client,
+            event_notifier=event_notifier,
+        )
+        # 所有助手子进程事实共用这一条 FIFO，保证 Recovery 工具事实不会被普通输出超车。
+        runtime_event_queue: Any = __import__("queue").Queue()
 
-    # latency 记录器与输入侧 livekit_media_session 共写同一份 JSONL；父进程传入的路径已是绝对路径，规避子进程 cwd 漂移。关闭时不创建实例，runner 已按 None 判空。
-    if config.latency_enabled:
-        latency_recorder = RealtimeLatencyRecorder(jsonl_path=config.latency_output_path)
-    else:
-        latency_recorder = None
+        def emit_self_reflection_event(event: RuntimeEvent) -> None:
+            """写入 Self-Reflection 内部事实，并立即唤醒跨进程转发循环。
 
-    runner = AssistantOutputLanes(
-        agent=foreground_turn_processor,
-        tts_provider=tts_provider,
-        now=time.monotonic,
-        event_queue=runtime_event_queue,
-        event_notifier=event_notifier,
-        debug_recorder=debug_recorder,
-        latency_recorder=latency_recorder,
-    )
-
-    def shutdown_cua_after_background(timeout: float) -> None:
-        """把官方 Host.stop 延后到 Background 提交和 Runner 都完成后。
-
-        Args:
-            timeout: 当前 ChildRuntime 分配给该关闭回调的剩余秒数。
-
-        Returns:
-            无返回值；实际 Host.stop 由 Background 关闭完成回调执行。
-        """
-
-        shutdown_deadline = time.monotonic() + max(0.0, timeout)
-
-        def stop_cua_host() -> None:
-            """在 Background 关闭完成回调中停止共享官方 Host。
-
-            Returns:
-                无返回值；Host 超时只记录诊断。
+            Args:
+                event: Recovery 结果或同步工具提交请求。
             """
 
-            cua_integration.shutdown(
-                timeout=max(0.0, shutdown_deadline - time.monotonic())
+            runtime_event_queue.put(event)
+            if event_notifier is not None:
+                event_notifier()
+
+        self_reflection_tool_commit_broker = SelfReflectionToolCommitBroker(
+            emit_event=emit_self_reflection_event,
+        )
+
+        # 和风天气凭据按需通过单事务快照读取：修改或清除天气密钥时无需重建助手子进程；
+        # 显式删除墓碑可清除环境变量初始值，瞬时读取异常只沿用最近一次生效配置，不复活旧 Key。
+        has_secret_db_path = bool(config.background_agent_bootstrap_db_path.strip())
+        last_known_qweather_config = qweather_config
+
+        def load_latest_qweather_config() -> QWeatherConfig:
+            """原子读取最新持久化的和风天气配置，支持运行期无损热更新和清除。"""
+
+            nonlocal last_known_qweather_config
+            if not has_secret_db_path:
+                return last_known_qweather_config
+            try:
+                snapshot = bootstrap_secret_store.get_qweather_credentials()
+            except Exception as exception:
+                logger.warning(
+                    "读取和风天气持久化凭据失败，沿用最近一次生效配置：%s",
+                    type(exception).__name__,
+                )
+                return last_known_qweather_config
+            if snapshot.is_explicitly_cleared:
+                last_known_qweather_config = QWeatherConfig(
+                    api_host="",
+                    api_key="",
+                    timeout_s=config.qweather_timeout_s,
+                )
+                return last_known_qweather_config
+            if snapshot.api_key is not None or snapshot.api_host is not None:
+                last_known_qweather_config = QWeatherConfig(
+                    api_host=snapshot.api_host or "",
+                    api_key=snapshot.api_key or "",
+                    timeout_s=config.qweather_timeout_s,
+                )
+            return last_known_qweather_config
+
+        weather_tools = WeatherForegroundTool.from_config(
+            load_latest_qweather_config(),
+            config_provider=load_latest_qweather_config,
+        )
+        assembly_cleanup.callback(weather_tools.close)
+        # 管理整个可申明的工具
+        foreground_tools = ForegroundToolService(
+            weather_tools=weather_tools,
+            windows_application_tools=WindowsApplicationForegroundTool.from_system(),
+        )
+        background_tool_executor = BackgroundAgentToolExecutor(
+            background_agent_executor,
+            work_interaction_submission_broker,
+            task_memory_lookup_broker,
+            commit_barrier=background_commit_barrier,
+        )
+
+        foreground_role_client = llm_factory.client("foreground")
+        assembly_cleanup.callback(foreground_role_client.close)
+        # 预热
+        _warmup_foreground_role_client(foreground_role_client)
+
+        self_reflection_coordinator = ForegroundSelfReflectionCoordinator(
+            foreground_tools=foreground_tools,
+            tool_commit_broker=self_reflection_tool_commit_broker,
+            background_tool_executor=background_tool_executor,
+            monotonic_now=time.monotonic,
+            commit_barrier=background_commit_barrier,
+        )
+        foreground_turn_processor = ForegroundTurnProcessor(
+            client=foreground_role_client,
+            prompt_builder=PromptBuilder(),
+            session_context=SessionContext(),
+            foreground_tools=foreground_tools,
+            cognitive_activity_executor=cognitive_activity_executor,
+            background_agent_activity_executor=background_agent_executor,
+            work_interaction_submission_broker=(
+                work_interaction_submission_broker
+            ),
+            task_memory_lookup_broker=task_memory_lookup_broker,
+            activity_cancellation_broker=activity_cancellation_broker,
+            timed_reminder_command_broker=timed_reminder_command_broker,
+            tool_waiting_policy_resolver=ToolWaitingPolicyResolver(
+                store=ToolWaitingPolicyStore(config.tool_waiting_policies_path)
+            ),
+            runtime_memory_compaction_worker=runtime_memory_compaction_worker,
+            background_agent_tool_executor=background_tool_executor,
+            background_commit_barrier=background_commit_barrier,
+            self_reflection_tool_executor=self_reflection_coordinator,
+        )
+        tts_provider = StreamVoxTtsProvider(
+            config=StreamVoxProviderConfig(
+                model=config.streamvox_model,
+                device=("cpu" if prepared_voice.onnx_provider == "cpu" else "gpu") if prepared_voice is not None else config.streamvox_device,
+                llama_backend=prepared_voice.llama_backend if prepared_voice is not None else config.streamvox_llama_backend,
+                onnx_provider=prepared_voice.onnx_provider if prepared_voice is not None else None,
+                model_directory=prepared_voice.model_directory if prepared_voice is not None else None,
+                voice_directory=prepared_voice.voice_directory if prepared_voice is not None else None,
+                execution_config_path=Path(config.streamvox_execution_config_path) if prepared_voice is not None else None,
+                voice_setup_path=Path(config.streamvox_voice_setup_path) if prepared_voice is not None else None,
+                reference_audio_path=reference_audio_path,
+                role_name=config.streamvox_role_name,
+                prompt_text=config.streamvox_prompt_text or "",
+                streamvox_seed=config.streamvox_seed,
+                inference_options=dict(config.streamvox_inference_options),
+                # 源码开发态角色卡可能尚未走正式语音引导；有参考音频时允许按角色名创建
+                # 本地 StreamVox prompt，安装包仍由正式配置和素材指纹门禁保护。
+                allow_missing_requested_role_creation=(
+                    not packaged_runtime and reference_audio_path is not None and reference_audio_path.is_file()
+                ),
+                allow_development_fallback=not packaged_runtime,
             )
+        )
+        if config.debug_audio_enabled:
+            debug_recorder = InteractionDebugRecorder(
+                enabled=True,
+                output_dir=config.debug_audio_output_dir,
+                session_id_provider=lambda: "assistant-runtime",
+                max_session_files=config.debug_audio_max_session_files,
+            )
+        else:
+            debug_recorder = NoopInteractionDebugRecorder()
 
-        background_agent_executor.run_after_shutdown(stop_cua_host)
+        # latency 记录器与输入侧 livekit_media_session 共写同一份 JSONL；父进程传入的路径已是绝对路径，规避子进程 cwd 漂移。关闭时不创建实例，runner 已按 None 判空。
+        if config.latency_enabled:
+            latency_recorder = RealtimeLatencyRecorder(jsonl_path=config.latency_output_path)
+        else:
+            latency_recorder = None
 
-    child_runtime = AssistantChildRuntime(
-        runner=runner,
-        cancel_activity_handlers={
-            "cognitive": lambda activity_id, reason: cognitive_activity_executor.cancel_running(
-                activity_id,
-                reason=reason,
+        runner = AssistantOutputLanes(
+            agent=foreground_turn_processor,
+            tts_provider=tts_provider,
+            now=time.monotonic,
+            event_queue=runtime_event_queue,
+            event_notifier=event_notifier,
+            debug_recorder=debug_recorder,
+            latency_recorder=latency_recorder,
+        )
+
+        def shutdown_cua_after_background(timeout: float) -> None:
+            """把官方 Host.stop 延后到 Background 提交和 Runner 都完成后。
+
+            Args:
+                timeout: 当前 ChildRuntime 分配给该关闭回调的剩余秒数。
+
+            Returns:
+                无返回值；实际 Host.stop 由 Background 关闭完成回调执行。
+            """
+
+            shutdown_deadline = time.monotonic() + max(0.0, timeout)
+
+            def stop_cua_host() -> None:
+                """在 Background 关闭完成回调中停止共享官方 Host。
+
+                Returns:
+                    无返回值；Host 超时只记录诊断。
+                """
+
+                cua_integration.shutdown(
+                    timeout=max(0.0, shutdown_deadline - time.monotonic())
+                )
+
+            background_agent_executor.run_after_shutdown(stop_cua_host)
+
+        child_runtime = AssistantChildRuntime(
+            runner=runner,
+            cancel_activity_handlers={
+                "cognitive": lambda activity_id, reason: cognitive_activity_executor.cancel_running(
+                    activity_id,
+                    reason=reason,
+                ),
+                "background_agent": background_agent_executor.cancel_running,
+            },
+            answer_background_interaction=lambda command: background_agent_executor.respond_to_work_interaction(
+                answer=AgentInteractionAnswer(
+                    request_id=command.request_id,
+                    outcome=command.outcome,
+                    answers=dict(command.answers),
+                    reason=command.reason,
+                    user_text=command.user_text,
+                    submission_id=command.submission_id,
+                ),
+                materials=command.materials,
             ),
-            "background_agent": background_agent_executor.cancel_running,
-        },
-        answer_background_interaction=lambda command: background_agent_executor.respond_to_work_interaction(
-            answer=AgentInteractionAnswer(
-                request_id=command.request_id,
-                outcome=command.outcome,
-                answers=dict(command.answers),
-                reason=command.reason,
-                user_text=command.user_text,
-                submission_id=command.submission_id,
+            work_interaction_submission_broker=(
+                work_interaction_submission_broker
             ),
-            materials=command.materials,
-        ),
-        work_interaction_submission_broker=(
-            work_interaction_submission_broker
-        ),
-        task_memory_lookup_broker=task_memory_lookup_broker,
-        activity_cancellation_broker=activity_cancellation_broker,
-        timed_reminder_command_broker=timed_reminder_command_broker,
-        runtime_memory_compaction_worker=runtime_memory_compaction_worker,
-        self_reflection_coordinator=self_reflection_coordinator,
-        self_reflection_tool_commit_broker=(
-            self_reflection_tool_commit_broker
-        ),
-        shutdown_callbacks=(
-            foreground_turn_processor.shutdown,
-            cognitive_activity_executor.shutdown,
-            background_agent_executor.shutdown,
-            shutdown_cua_after_background,
-            activity_progress_scheduler.shutdown,
-            runtime_memory_compaction_worker.shutdown,
-            # SDK 的 close 不接受超时；预算耗尽后也要尝试释放各自的网络连接。
-            lambda _timeout: foreground_role_client.close(),
-            lambda _timeout: cognitive_client.close(),
-            lambda _timeout: cognitive_repair_client.close(),
-            lambda _timeout: summary_client.close(),
-        ),
-    )
-    # 助手进程启动时显式启动常驻 worker，后续请求只投递工作项，不再每轮创建临时线程。
-    child_runtime.start()
-    return child_runtime
+            task_memory_lookup_broker=task_memory_lookup_broker,
+            activity_cancellation_broker=activity_cancellation_broker,
+            timed_reminder_command_broker=timed_reminder_command_broker,
+            runtime_memory_compaction_worker=runtime_memory_compaction_worker,
+            self_reflection_coordinator=self_reflection_coordinator,
+            self_reflection_tool_commit_broker=(
+                self_reflection_tool_commit_broker
+            ),
+            shutdown_callbacks=(
+                foreground_turn_processor.shutdown,
+                cognitive_activity_executor.shutdown,
+                background_agent_executor.shutdown,
+                shutdown_cua_after_background,
+                activity_progress_scheduler.shutdown,
+                runtime_memory_compaction_worker.shutdown,
+                # SDK 的 close 不接受超时；预算耗尽后也要尝试释放各自的网络连接。
+                lambda _timeout: foreground_role_client.close(),
+                lambda _timeout: cognitive_client.close(),
+                lambda _timeout: cognitive_repair_client.close(),
+                lambda _timeout: summary_client.close(),
+                lambda _timeout: weather_tools.close(),
+            ),
+        )
+        # 助手进程启动时显式启动常驻 worker，后续请求只投递工作项，不再每轮创建临时线程。
+        child_runtime.start()
+        assembly_cleanup.pop_all()
+        return child_runtime
+    except BaseException:
+        assembly_cleanup.close()
+        raise
 
 
 def _warmup_foreground_role_client(client: LlmClientProtocol) -> None:

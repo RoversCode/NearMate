@@ -8,8 +8,10 @@ import type { ChatWindowMode, ChatWindowMotionController } from "./chatWindowMot
 export type ChatWindowLifecycleOwner = {
   currentMode(): ChatWindowMode;
   setRendererMode(mode: ChatWindowMode): void;
-  openChat(options?: { focus?: boolean; requestId?: string }): void;
+  openChat(options?: { focus?: boolean; requestId?: string; flashFrame?: boolean }): void;
+  toggleChat(): ChatWindowMode;
   hideChat(): void;
+  reclampIfVisible(): void;
   initializeHidden(): void;
 };
 
@@ -20,6 +22,8 @@ type CreateChatWindowLifecycleOwnerInput = {
     showInactive(): void;
     hide(): void;
     focus(): void;
+    setSkipTaskbar?(skip: boolean): void;
+    flashFrame?(flag: boolean): void;
     isDestroyed(): boolean;
     webContents: { send(channel: string, payload: unknown): void };
   };
@@ -28,6 +32,7 @@ type CreateChatWindowLifecycleOwnerInput = {
   sendAvatarMode(mode: ChatWindowMode): void;
   sendChatModeRequest(mode: ChatWindowMode): void;
   getAvatarSummonMode?(): string;
+  onModeChanged?(mode: ChatWindowMode): void;
 };
 
 /**
@@ -52,6 +57,7 @@ export function createChatWindowLifecycleOwner(
   function publish(nextMode: ChatWindowMode): void {
     mode = nextMode;
     input.sendAvatarMode(nextMode);
+    input.onModeChanged?.(nextMode);
   }
 
   function hideChat(): void {
@@ -59,7 +65,9 @@ export function createChatWindowLifecycleOwner(
       return;
     }
 
-    // 隐藏不销毁 renderer，草稿、控制连接和运行期消息因此得以保留。
+    // 隐藏不销毁 renderer，草稿、控制连接和运行期消息因此得以保留；收起后从任务栏移出。
+    input.chatWindow.flashFrame?.(false);
+    input.chatWindow.setSkipTaskbar?.(true);
     input.chatWindow.hide();
     visible = false;
     publish("collapsed");
@@ -89,6 +97,7 @@ export function createChatWindowLifecycleOwner(
 
       // 桌宠被系统收起时，不允许打开 Chat 抢回桌面焦点。
       if (input.getAvatarSummonMode?.() === "hidden") {
+        input.chatWindow.setSkipTaskbar?.(true);
         input.chatWindow.hide();
         visible = false;
         publish("collapsed");
@@ -97,6 +106,8 @@ export function createChatWindowLifecycleOwner(
 
       const bounds = input.chatWindowMotion.resolveBounds("expanded", input.getWorkArea());
       input.chatWindow.setBounds(bounds);
+      // 展开态保持任务栏和 Alt+Tab 可见，避免切到其他应用后找不到聊天窗。
+      input.chatWindow.setSkipTaskbar?.(false);
       publish("expanded");
       input.sendChatModeRequest("expanded");
       if (options.focus !== false) {
@@ -104,6 +115,9 @@ export function createChatWindowLifecycleOwner(
         input.chatWindow.focus();
       } else {
         input.chatWindow.showInactive();
+        if (options.flashFrame) {
+          input.chatWindow.flashFrame?.(true);
+        }
       }
       visible = true;
       if (options.requestId) {
@@ -112,7 +126,22 @@ export function createChatWindowLifecycleOwner(
         });
       }
     },
+    toggleChat(): ChatWindowMode {
+      if (mode === "expanded" && visible) {
+        hideChat();
+        return mode;
+      }
+      this.openChat({ focus: true });
+      return mode;
+    },
     hideChat,
+    reclampIfVisible(): void {
+      if (!isAlive() || !visible || mode !== "expanded") {
+        return;
+      }
+      const bounds = input.chatWindowMotion.resolveBounds("expanded", input.getWorkArea());
+      input.chatWindow.setBounds(bounds);
+    },
     initializeHidden(): void {
       // 首帧以 collapsed 水合，但窗口保持隐藏，避免启动时出现桌面浮球。
       input.chatWindowMotion.resolveBounds("collapsed", input.getWorkArea());

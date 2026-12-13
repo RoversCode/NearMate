@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+import threading
 from typing import Any
 
 from companion.core.runtime_paths import BACKEND_ROOT
@@ -40,20 +42,79 @@ WEATHER_TOOL_DESCRIPTIONS = {
 }
 
 
+class _LeasedWeatherRuntime:
+    """对天气客户端连接池维护在途调用引用计数，避免热更新或退出时强关正在请求的连接。"""
+
+    def __init__(
+        self,
+        *,
+        service: WeatherService | Any,
+        client: QWeatherClient | None,
+    ) -> None:
+        self.service = service
+        self.client = client
+        self._lock = threading.Lock()
+        # 初始 1 个引用代表当前被 WeatherForegroundTool 持有为现役实例。
+        self._active_leases = 1
+
+    def acquire(self) -> WeatherService | Any | None:
+        """为一次即将发起的工具执行申请连接租约；已退役归零时返回空。"""
+
+        with self._lock:
+            if self._active_leases <= 0:
+                return None
+            self._active_leases += 1
+            return self.service
+
+    def release(self) -> None:
+        """归还一次连接租约；当现役引用与所有在途请求均归零时才真正关闭连接池。"""
+
+        should_close = False
+        with self._lock:
+            if self._active_leases <= 0:
+                return
+            self._active_leases -= 1
+            if self._active_leases == 0:
+                should_close = True
+        if should_close and self.client is not None:
+            self.client.close()
+
+
 class WeatherForegroundTool:
     """把天气能力适配成 foreground LLM 可调用工具。"""
 
-    def __init__(self, service: WeatherService | Any) -> None:
+    def __init__(
+        self,
+        service: WeatherService | Any,
+        *,
+        config: QWeatherConfig | None = None,
+        client: QWeatherClient | None = None,
+        resolver: LocalLocationResolver | Any | None = None,
+        config_provider: Callable[[], QWeatherConfig] | None = None,
+    ) -> None:
         """初始化天气 foreground 工具适配器。
 
         Args:
             service: 天气业务服务。
-
-        Returns:
-            无。
+            config: 当前构造 ``service`` 使用的和风天气配置快照。
+            client: 当前 ``service`` 持有的 HTTP 客户端，便于热更新和关闭释放连接。
+            resolver: 可跨配置热更新复用的本地城市解析器。
+            config_provider: 可选动态配置读取器；每次执行前检测密钥或 Host 变化，
+                无需重启助手子进程即可热生效。
         """
 
+        self._refresh_lock = threading.Lock()
+        self._lock = threading.Lock()
+        self._closed = False
         self._service = service
+        self._config = config
+        self._client = client
+        self._runtime: _LeasedWeatherRuntime | None = _LeasedWeatherRuntime(
+            service=service,
+            client=client,
+        )
+        self._resolver = resolver
+        self._config_provider = config_provider
 
     @classmethod
     def from_config(
@@ -61,21 +122,118 @@ class WeatherForegroundTool:
         config: QWeatherConfig,
         *,
         city_csv_path: Path | None = None,
+        config_provider: Callable[[], QWeatherConfig] | None = None,
     ) -> WeatherForegroundTool:
         """从配置构造默认天气 foreground 工具适配器。
 
         Args:
             config: 和风天气配置。
             city_csv_path: 可选城市表路径。
+            config_provider: 可选动态配置提供函数，支持运行期无损更新或清除密钥。
 
         Returns:
             可注册到 ForegroundToolService 的天气工具适配器。
         """
 
-        auth_provider = ApiKeyAuthProvider(config.api_key) if config.api_key else MissingAuthProvider()
-        client = QWeatherClient(config=config, auth_provider=auth_provider)
         resolver = LocalLocationResolver(city_csv_path or DEFAULT_CITY_CSV_PATH)
-        return cls(WeatherService(config=config, client=client, resolver=resolver))
+        client, service = cls._build_service(config=config, resolver=resolver)
+        return cls(
+            service,
+            config=config,
+            client=client,
+            resolver=resolver,
+            config_provider=config_provider,
+        )
+
+    @staticmethod
+    def _build_service(
+        *,
+        config: QWeatherConfig,
+        resolver: LocalLocationResolver | Any,
+    ) -> tuple[QWeatherClient, WeatherService]:
+        """按给定配置构造和风天气客户端与业务服务。
+
+        Args:
+            config: 最新的和风天气配置。
+            resolver: 复用的本地城市解析器。
+
+        Returns:
+            新建的 ``QWeatherClient`` 和 ``WeatherService``。
+        """
+
+        auth_provider = (
+            ApiKeyAuthProvider(config.api_key)
+            if config.api_key
+            else MissingAuthProvider()
+        )
+        client = QWeatherClient(config=config, auth_provider=auth_provider)
+        return client, WeatherService(config=config, client=client, resolver=resolver)
+
+    def _acquire_leased_service(self) -> tuple[_LeasedWeatherRuntime | None, WeatherService | Any]:
+        """串行检查最新配置并为本次调用申请连接池租约，消除并发 ABA 倒退和提前关连接。"""
+
+        if self._config_provider is None or self._resolver is None:
+            with self._lock:
+                runtime = self._runtime
+                leased = runtime.acquire() if runtime is not None else None
+                return (runtime if leased is not None else None), (leased or self._service)
+
+        old_runtime: _LeasedWeatherRuntime | None = None
+        with self._refresh_lock:
+            latest = self._config_provider()
+            with self._lock:
+                if self._closed:
+                    return None, self._service
+                current = self._config
+                unchanged = (
+                    current is not None
+                    and current.api_key == latest.api_key
+                    and current.normalized_api_host == latest.normalized_api_host
+                    and current.timeout_s == latest.timeout_s
+                )
+                if unchanged and self._runtime is not None:
+                    leased = self._runtime.acquire()
+                    if leased is not None:
+                        return self._runtime, leased
+                old_runtime = self._runtime
+                new_client, new_service = self._build_service(
+                    config=latest,
+                    resolver=self._resolver,
+                )
+                new_runtime = _LeasedWeatherRuntime(
+                    service=new_service,
+                    client=new_client,
+                )
+                leased = new_runtime.acquire()
+                self._config = latest
+                self._client = new_client
+                self._service = new_service
+                self._runtime = new_runtime
+        if old_runtime is not None:
+            old_runtime.release()
+        return new_runtime, (leased or new_service)
+
+    def _current_service(self) -> WeatherService | Any:
+        """获取最新配置对应的天气服务；凭据变化时原地热替换客户端。
+
+        Returns:
+            可直接执行天气查询的服务实例。
+        """
+
+        runtime, service = self._acquire_leased_service()
+        if runtime is not None:
+            runtime.release()
+        return service
+
+    def close(self) -> None:
+        """释放当前持有的和风天气 HTTP 连接池；若有在途请求则待其退出后自动关闭。"""
+
+        with self._lock:
+            self._closed = True
+            self._client = None
+            runtime, self._runtime = self._runtime, None
+        if runtime is not None:
+            runtime.release()
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         """返回天气工具声明列表。
@@ -189,27 +347,32 @@ class WeatherForegroundTool:
             可写回模型的天气工具结果。
         """
 
-        if name == WEATHER_OVERVIEW_TOOL:
-            return self._service.overview(**_location_args(arguments, include_unit=True)).to_tool_payload()
+        runtime, service = self._acquire_leased_service()
+        try:
+            if name == WEATHER_OVERVIEW_TOOL:
+                return service.overview(**_location_args(arguments, include_unit=True)).to_tool_payload()
 
-        if name == WEATHER_FORECAST_TOOL:
-            args = _location_args(arguments, include_unit=True)
-            args["days"] = _int_arg(arguments.get("days"), default=3)
-            return self._service.forecast(**args).to_tool_payload()
+            if name == WEATHER_FORECAST_TOOL:
+                args = _location_args(arguments, include_unit=True)
+                args["days"] = _int_arg(arguments.get("days"), default=3)
+                return service.forecast(**args).to_tool_payload()
 
-        if name == WEATHER_AIR_QUALITY_TOOL:
-            return self._service.air_quality(**_location_args(arguments, include_unit=False)).to_tool_payload()
+            if name == WEATHER_AIR_QUALITY_TOOL:
+                return service.air_quality(**_location_args(arguments, include_unit=False)).to_tool_payload()
 
-        if name == WEATHER_AIR_QUALITY_FORECAST_TOOL:
-            return self._service.air_quality_forecast(**_location_args(arguments, include_unit=False)).to_tool_payload()
+            if name == WEATHER_AIR_QUALITY_FORECAST_TOOL:
+                return service.air_quality_forecast(**_location_args(arguments, include_unit=False)).to_tool_payload()
 
-        if name == WEATHER_ALERTS_TOOL:
-            return self._service.alerts(**_location_args(arguments, include_unit=False)).to_tool_payload()
+            if name == WEATHER_ALERTS_TOOL:
+                return service.alerts(**_location_args(arguments, include_unit=False)).to_tool_payload()
 
-        if name == WEATHER_SUNRISE_SUNSET_TOOL:
-            args = _location_args(arguments, include_unit=False)
-            args["date_text"] = _optional_str(arguments.get("date"))
-            return self._service.sunrise_sunset(**args).to_tool_payload()
+            if name == WEATHER_SUNRISE_SUNSET_TOOL:
+                args = _location_args(arguments, include_unit=False)
+                args["date_text"] = _optional_str(arguments.get("date"))
+                return service.sunrise_sunset(**args).to_tool_payload()
+        finally:
+            if runtime is not None:
+                runtime.release()
 
         return {
             "ok": False,

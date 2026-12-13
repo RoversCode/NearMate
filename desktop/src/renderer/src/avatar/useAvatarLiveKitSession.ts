@@ -216,7 +216,7 @@ export function useAvatarLiveKitSession({
               type: "shell.avatar_bubble_changed",
               payload: {
                 kind: "notice",
-                text: "麦克风不可用，去 Console 选择设备。",
+                text: "麦克风不可用，点击打开控制台选择设备。",
                 ttl_ms: 12000
               }
             });

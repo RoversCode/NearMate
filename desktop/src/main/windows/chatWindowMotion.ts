@@ -29,6 +29,7 @@ type ResolveChatWindowBoundsInput = {
 
 export type ChatWindowMotionController = {
   currentMode(): ChatWindowMode | null;
+  rememberedExpandedBounds?(): Rectangle | null;
   resolveBounds(mode: ChatWindowMode, workArea: Rectangle): Rectangle;
   rememberBounds(bounds: Rectangle): void;
   reset(): void;
@@ -87,15 +88,21 @@ export function createChatWindowMotion(): ChatWindowMotionController {
     currentMode() {
       return currentMode;
     },
+    rememberedExpandedBounds() {
+      return expandedBounds ? { ...expandedBounds } : null;
+    },
     resolveBounds(mode, workArea) {
       const storedBounds = mode === "collapsed" ? collapsedBounds : expandedBounds;
       const oppositeBounds = currentMode === "collapsed" ? collapsedBounds : expandedBounds;
       const size = mode === "expanded" && expandedBounds
         ? { width: expandedBounds.width, height: expandedBounds.height }
         : resolveChatWindowSize(mode, workArea);
+      // 仅当上一模式锚点落在同一显示器工作区内时沿用底边锚点；跨屏首次展开时在目标屏工作区重新定位，
+      // 避免被隐藏态在主屏初始化的 collapsed 坐标把多屏聊天窗拉偏。
+      const oppositeInWorkArea = oppositeBounds !== null && isRectCenterInsideWorkArea(oppositeBounds, workArea);
       const candidate = storedBounds && currentMode === mode
         ? storedBounds
-        : oppositeBounds
+        : oppositeBounds && oppositeInWorkArea
           ? {
               x: oppositeBounds.x,
               y: oppositeBounds.y + oppositeBounds.height - size.height,
@@ -160,6 +167,17 @@ function resolveChatWindowSize(mode: ChatWindowMode, workArea: Rectangle): Pick<
     width: Math.min(CHAT_WINDOW_EXPANDED_SIZE.width, Math.max(0, workArea.width - CHAT_WINDOW_EXPANDED_MARGIN * 2)),
     height: Math.min(CHAT_WINDOW_EXPANDED_SIZE.height, Math.max(0, workArea.height - CHAT_WINDOW_EXPANDED_MARGIN * 2))
   };
+}
+
+function isRectCenterInsideWorkArea(rect: Rectangle, workArea: Rectangle): boolean {
+  const centerX = rect.x + rect.width / 2;
+  const centerY = rect.y + rect.height / 2;
+  return (
+    centerX >= workArea.x &&
+    centerX <= workArea.x + workArea.width &&
+    centerY >= workArea.y &&
+    centerY <= workArea.y + workArea.height
+  );
 }
 
 function clamp(value: number, min: number, max: number): number {

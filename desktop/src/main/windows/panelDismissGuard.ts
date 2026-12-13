@@ -11,9 +11,9 @@ type Point = {
 };
 
 type PanelWindowPort = {
-  on(eventName: "blur" | "focus", listener: () => void): unknown;
-  off?(eventName: "blur" | "focus", listener: () => void): unknown;
-  removeListener?(eventName: "blur" | "focus", listener: () => void): unknown;
+  on(eventName: "blur" | "focus" | "hide", listener: () => void): unknown;
+  off?(eventName: "blur" | "focus" | "hide", listener: () => void): unknown;
+  removeListener?(eventName: "blur" | "focus" | "hide", listener: () => void): unknown;
   isFocused(): boolean;
   getBounds(): Bounds;
 };
@@ -70,11 +70,14 @@ export function createPanelDismissGuard(input: PanelDismissGuardInput): () => vo
 
   input.panelWindow.on("blur", scheduleExternalBlurClose);
   input.panelWindow.on("focus", cancelPendingClose);
+  // 用户主动关闭或壳层隐藏面板时立即清除待触发的失焦计时器，避免迟到回调误写 lastExternalBlurCloseAt。
+  input.panelWindow.on("hide", cancelPendingClose);
 
   return () => {
     cancelPendingClose();
     removeWindowListener(input.panelWindow, "blur", scheduleExternalBlurClose);
     removeWindowListener(input.panelWindow, "focus", cancelPendingClose);
+    removeWindowListener(input.panelWindow, "hide", cancelPendingClose);
   };
 }
 
@@ -103,7 +106,7 @@ function isPointInsideBounds(point: Point, bounds: Bounds): boolean {
  */
 function removeWindowListener(
   panelWindow: PanelWindowPort,
-  eventName: "blur" | "focus",
+  eventName: "blur" | "focus" | "hide",
   listener: () => void
 ): void {
   if (panelWindow.off) {

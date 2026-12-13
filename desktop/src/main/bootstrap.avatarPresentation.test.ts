@@ -25,9 +25,10 @@ describe("bootstrap avatar presentation", () => {
 
     expect(avatarWindow.setBounds).not.toHaveBeenCalled();
     expect(avatarWindow.show).not.toHaveBeenCalled();
+    expect(avatarWindow.showInactive).not.toHaveBeenCalled();
   });
 
-  it("applyPresentationProfile 会按底部中心点重置到新人物默认尺寸", async () => {
+  it("applyPresentationProfile 会按底部中心点重置到新人物默认尺寸并贴回当前工作区边界", async () => {
     const avatarWindow = new FakeElectronWindow({
       x: 100,
       y: 200,
@@ -44,14 +45,14 @@ describe("bootstrap avatar presentation", () => {
     });
 
     expect(avatarWindow.setBounds).toHaveBeenCalledWith({
-      x: -10,
-      y: -40,
+      x: 0,
+      y: 0,
       width: hiyoriProfile.windowWidth,
       height: hiyoriProfile.windowHeight
     });
   });
 
-  it("首次收到 applyPresentationProfile 后才真正显示角色窗，且后续不会重复首次 show", async () => {
+  it("首次收到 applyPresentationProfile 后才无抢焦显示角色窗，且后续不会重复首次 showInactive", async () => {
     vi.useFakeTimers();
 
     try {
@@ -59,20 +60,21 @@ describe("bootstrap avatar presentation", () => {
         controllerStartsByShowingAvatar: true
       });
 
-      expect(avatarWindow.show).not.toHaveBeenCalled();
+      expect(avatarWindow.showInactive).not.toHaveBeenCalled();
 
       ipcMainMock.emit("avatar:apply-presentation-profile", undefined, {
         modelId: "Hiyori"
       });
 
-      expect(avatarWindow.show).toHaveBeenCalledTimes(1);
+      expect(avatarWindow.showInactive).toHaveBeenCalledTimes(1);
+      expect(avatarWindow.show).not.toHaveBeenCalled();
 
       ipcMainMock.emit("avatar:apply-presentation-profile", undefined, {
         modelId: "Hiyori"
       });
       await vi.runOnlyPendingTimersAsync();
 
-      expect(avatarWindow.show).toHaveBeenCalledTimes(1);
+      expect(avatarWindow.showInactive).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -86,11 +88,12 @@ describe("bootstrap avatar presentation", () => {
         controllerStartsByShowingAvatar: true
       });
 
-      expect(avatarWindow.show).not.toHaveBeenCalled();
+      expect(avatarWindow.showInactive).not.toHaveBeenCalled();
 
       await vi.runOnlyPendingTimersAsync();
 
-      expect(avatarWindow.show).toHaveBeenCalledTimes(1);
+      expect(avatarWindow.showInactive).toHaveBeenCalledTimes(1);
+      expect(avatarWindow.show).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -113,7 +116,7 @@ describe("bootstrap avatar presentation", () => {
 
     expect(avatarWindow.setBounds).toHaveBeenLastCalledWith({
       x: 130,
-      y: 42,
+      y: 142,
       width: 520,
       height: 618
     });
@@ -154,13 +157,14 @@ describe("bootstrap avatar presentation", () => {
       const hiyoriProfile = getAvatarPresentationProfile("Hiyori");
       expect(avatarWindow.setBounds).toHaveBeenCalledWith({
         x: 10,
-        y: -100,
+        y: 0,
         width: hiyoriProfile.windowWidth,
         height: hiyoriProfile.windowHeight
       });
-      expect(avatarWindow.show).toHaveBeenCalledOnce();
+      expect(avatarWindow.showInactive).toHaveBeenCalledOnce();
+      expect(avatarWindow.show).not.toHaveBeenCalled();
       expect(avatarWindow.setBounds.mock.invocationCallOrder[0]).toBeLessThan(
-        avatarWindow.show.mock.invocationCallOrder[0]!
+        avatarWindow.showInactive.mock.invocationCallOrder[0]!
       );
     } finally {
       vi.useRealTimers();

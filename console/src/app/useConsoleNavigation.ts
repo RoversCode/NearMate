@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConsoleSectionId, TaskView } from "./consoleTypes";
 import { isStandardUuid } from "../lib/uuid";
 
-type ConsoleNavigationState = {
+export type ConsoleNavigationState = {
   sectionId: ConsoleSectionId;
   taskView: TaskView;
   activityId: string | null;
+};
+
+type UseConsoleNavigationOptions = {
+  /** 浏览器前进/后退跨主导航切换前触发；返回 true 时保留当前页面交由外层确认。 */
+  shouldBlockPopState?: (
+    nextState: ConsoleNavigationState,
+    currentState: ConsoleNavigationState
+  ) => boolean;
 };
 
 const TASK_VIEWS = new Set<TaskView>(["activities", "reminders"]);
@@ -80,27 +88,57 @@ export function serializeConsoleNavigation(state: ConsoleNavigationState): strin
 /**
  * 管理 Console 的轻量 URL 导航，不引入完整 Router。
  *
+ * Args:
+ *   options: 可选的浏览器历史回退拦截钩子。
+ *
  * Returns:
  *   当前导航状态，以及会写入 history 的页面和 Activity 导航命令。
  */
-export function useConsoleNavigation() {
+export function useConsoleNavigation(options?: UseConsoleNavigationOptions) {
   const [state, setState] = useState<ConsoleNavigationState>(() =>
     parseConsoleNavigation(window.location.search)
   );
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const shouldBlockPopStateRef = useRef(options?.shouldBlockPopState);
+  shouldBlockPopStateRef.current = options?.shouldBlockPopState;
 
   useEffect(() => {
-    const applyLocation = (): void => {
+    const syncInitialLocation = (): void => {
       const nextState = parseConsoleNavigation(window.location.search);
       const canonicalSearch = serializeConsoleNavigation(nextState);
       if (window.location.search !== canonicalSearch) {
         window.history.replaceState(null, "", `${window.location.pathname}${canonicalSearch}`);
       }
+      stateRef.current = nextState;
       setState(nextState);
     };
 
-    applyLocation();
-    window.addEventListener("popstate", applyLocation);
-    return () => window.removeEventListener("popstate", applyLocation);
+    const handlePopState = (): void => {
+      const nextState = parseConsoleNavigation(window.location.search);
+      const currentState = stateRef.current;
+      if (
+        nextState.sectionId !== currentState.sectionId &&
+        shouldBlockPopStateRef.current?.(nextState, currentState) === true
+      ) {
+        window.history.pushState(
+          null,
+          "",
+          `${window.location.pathname}${serializeConsoleNavigation(currentState)}`
+        );
+        return;
+      }
+      const canonicalSearch = serializeConsoleNavigation(nextState);
+      if (window.location.search !== canonicalSearch) {
+        window.history.replaceState(null, "", `${window.location.pathname}${canonicalSearch}`);
+      }
+      stateRef.current = nextState;
+      setState(nextState);
+    };
+
+    syncInitialLocation();
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
   const navigate = useCallback((
@@ -116,6 +154,7 @@ export function useConsoleNavigation() {
       "",
       `${window.location.pathname}${serializeConsoleNavigation(nextState)}`
     );
+    stateRef.current = nextState;
     setState(nextState);
   }, []);
 

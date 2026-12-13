@@ -227,4 +227,27 @@ describe("人物面板实际点击链", () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("没有响应");
     expect(modelButton("Rice").disabled).toBe(false);
   });
+
+  it("模型正在切换期间同步禁用底栏位置复位与撤销按钮，完成后恢复可点", async () => {
+    let layoutListener: ((state: { hasCustomLayout: boolean; canUndoReset: boolean }) => void) | undefined;
+    bridge.getAvatarLayoutState = vi.fn(async () => ({ hasCustomLayout: true, canUndoReset: false }));
+    bridge.onAvatarLayoutStateChanged = listener => {
+      layoutListener = listener;
+      return () => undefined;
+    };
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<ModelPanelContainer />));
+
+    const resetButton = () => host.querySelector(".panel-secondary-button") as HTMLButtonElement;
+    expect(resetButton().disabled).toBe(false);
+
+    act(() => modelButton("Natori").click());
+    expect(resetButton().disabled).toBe(true);
+
+    // 即使在切换途中收到可撤销状态，撤销按钮在切换完成前也保持禁用。
+    act(() => layoutListener?.({ hasCustomLayout: false, canUndoReset: true }));
+    const undoButton = host.querySelector(".panel-undo-button") as HTMLButtonElement;
+    expect(undoButton.disabled).toBe(true);
+  });
 });

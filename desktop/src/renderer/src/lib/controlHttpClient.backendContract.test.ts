@@ -60,8 +60,12 @@ describe.skipIf(!existsSync(pythonPath))("Desktop 与真实 Backend 设置 HTTP 
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(oldProjection)
     });
     expect(response.status).toBe(422);
-    const result = await response.json() as { detail: Array<{ type: string; loc: string[] }> };
-    expect(result.detail).toEqual(expect.arrayContaining([
+    const result = await response.json() as {
+      detail: { code: string; message: string; errors: Array<{ type: string; loc: string[] }> };
+    };
+    expect(result.detail.code).toBe("validation_error");
+    expect(result.detail.message).toBeTruthy();
+    expect(result.detail.errors).toEqual(expect.arrayContaining([
       expect.objectContaining({ type: "missing", loc: ["body", "expected_revision"] }),
       expect.objectContaining({ type: "extra_forbidden", loc: ["body", "active_character_caption_timing"] })
     ]));

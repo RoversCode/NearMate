@@ -20,13 +20,18 @@ function createModelBinding(modelPath = MODEL_PATH) {
   const defaults = new Float32Array(PARAMETER_IDS.length);
   const motionManager = Object.assign(motions, {
     loadMotion: vi.fn(async (_group: string, _index: number): Promise<unknown> => ({})),
-    stopAllMotions: vi.fn()
+    stopAllMotions: vi.fn(),
+    expressionManager: {
+      definitions: Array.from({ length: 44 }, (_, index) => ({ Name: `expression-${index}` })),
+      resetExpression: vi.fn()
+    }
   });
   const model = {
     autoFocus: true,
     autoHitTest: true,
     destroyed: false,
     motion: vi.fn(async (_group: string, _index: number, _priority: number, _options: { loop: boolean }) => true),
+    expression: vi.fn(async (_name?: number | string) => true),
     internalModel: Object.assign(events, {
       getIdSafe: (id: string) => id,
       coreModel: {
@@ -65,6 +70,8 @@ describe("DeepSeekAvatarController", () => {
     const controller = new DeepSeekAvatarController();
     const fixture = createModelBinding();
     expect(controller.setModelBinding(fixture.binding)).toBe(true);
+    expect(fixture.model.autoFocus).toBe(true);
+    expect(fixture.model.autoHitTest).toBe(false);
     controller.setState("listening");
     fixture.values[0] = 0.72;
     fixture.events.emit("beforeModelUpdate");
@@ -84,6 +91,63 @@ describe("DeepSeekAvatarController", () => {
     expect(fixture.values[0]).toBeCloseTo(0.41);
     expect(fixture.values[3]).toBe(1);
     expect(fixture.values[4]).toBe(1);
+  });
+
+  it("可以按 model3.json 的中文名称轮换内置 exp3 表情，并在解绑时清理表情", async () => {
+    const controller = new DeepSeekAvatarController();
+    const fixture = createModelBinding();
+    expect(controller.setModelBinding(fixture.binding)).toBe(true);
+    expect(controller.supportsExpressions()).toBe(true);
+
+    controller.playNextExpression();
+    await flushActions();
+    expect(fixture.model.expression).toHaveBeenLastCalledWith("脸红");
+
+    for (let index = 1; index < 44; index += 1) {
+      controller.playNextExpression();
+      await flushActions();
+    }
+    expect(fixture.model.expression).toHaveBeenLastCalledWith("挤番茄酱");
+    expect(controller.getActiveExpressionName()).toBe("挤番茄酱");
+
+    // 第 45 步自动回到默认表情，不把用户锁死在最后一张静态表情上。
+    expect(controller.playNextExpression()).toBeNull();
+    expect(controller.getActiveExpressionName()).toBeNull();
+    expect(fixture.motionManager.expressionManager.resetExpression).toHaveBeenCalledTimes(1);
+
+    // 任意时刻也可以直接手动重置回默认表情。
+    expect(controller.playNextExpression()).toBe("脸红");
+    await flushActions();
+    expect(controller.getActiveExpressionName()).toBe("脸红");
+    controller.resetExpression();
+    expect(controller.getActiveExpressionName()).toBeNull();
+
+    controller.setModelBinding(null);
+    expect(fixture.motionManager.expressionManager.resetExpression).toHaveBeenCalledTimes(3);
+  });
+
+  it("异步加载表情返回 false 或抛错时回滚当前激活表情名并通知外部状态同步", async () => {
+    const onExpressionStateChanged = vi.fn();
+    const diagnostic = vi.fn();
+    const controller = new DeepSeekAvatarController({
+      reportDiagnostic: diagnostic,
+      onExpressionStateChanged
+    });
+    const fixture = createModelBinding();
+    controller.setModelBinding(fixture.binding);
+
+    fixture.model.expression.mockResolvedValueOnce(false);
+    expect(controller.playNextExpression()).toBe("脸红");
+    await flushActions();
+    expect(controller.getActiveExpressionName()).toBeNull();
+    expect(onExpressionStateChanged).toHaveBeenCalledWith(null);
+
+    fixture.model.expression.mockRejectedValueOnce(new Error("exp3 broken"));
+    expect(controller.playNextExpression()).toBe("爱心眼");
+    await flushActions();
+    expect(controller.getActiveExpressionName()).toBeNull();
+    expect(onExpressionStateChanged).toHaveBeenCalledTimes(2);
+    expect(diagnostic).toHaveBeenCalledTimes(2);
   });
 
   it("轻点播放一次Hammer，完成后清除道具并恢复当前状态", async () => {

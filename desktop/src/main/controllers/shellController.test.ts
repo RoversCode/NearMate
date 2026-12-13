@@ -55,7 +55,7 @@ describe("createShellController", () => {
     expect(avatarWindow.applyPresentationMode).toHaveBeenCalledWith("passive");
   });
 
-  it("启动可见态按快捷键会隐藏角色窗并同步隐藏面板", () => {
+  it("启动被动可见态按快捷键先置顶召回，再按一次才隐藏角色窗并同步隐藏面板", () => {
     const { avatarWindow, panelWindow } = createFakeWindows();
     const controller = createShellController({
       avatarWindow,
@@ -63,11 +63,14 @@ describe("createShellController", () => {
       getPanelPlacement: () => ({ x: 296, y: 120, side: "right" })
     });
 
-    const summonMode = controller.toggleAvatarSummonedVisibility();
+    const firstMode = controller.toggleAvatarSummonedVisibility();
+    expect(firstMode).toBe("summoned_topmost");
+    expect(avatarWindow.show).toHaveBeenCalledOnce();
+    expect(avatarWindow.applyPresentationMode).toHaveBeenCalledWith("summoned");
 
-    expect(summonMode).toBe("hidden");
-    expect(avatarWindow.show).not.toHaveBeenCalled();
-    expect(avatarWindow.applyPresentationMode).toHaveBeenCalledWith("hidden");
+    const secondMode = controller.toggleAvatarSummonedVisibility();
+    expect(secondMode).toBe("hidden");
+    expect(avatarWindow.applyPresentationMode).toHaveBeenLastCalledWith("hidden");
     expect(panelWindow.hide).toHaveBeenCalled();
   });
 
@@ -80,11 +83,22 @@ describe("createShellController", () => {
     });
 
     controller.toggleAvatarSummonedVisibility();
-    controller.toggleAvatarSummonedVisibility();
     avatarWindow.applyPresentationMode.mockClear();
     controller.hoverLeave();
 
     expect(avatarWindow.applyPresentationMode).toHaveBeenCalledWith("summoned");
+
+    // 面板打开时触发 summonAvatar（如 second-instance）会收起面板并真正执行置顶召回；随后 unpinAvatar 可退回被动陪伴态。
+    controller.openPanel("models");
+    avatarWindow.applyPresentationMode.mockClear();
+    panelWindow.hide.mockClear();
+    expect(controller.summonAvatar()).toBe("summoned_topmost");
+    expect(panelWindow.hide).toHaveBeenCalledOnce();
+    expect(avatarWindow.applyPresentationMode).toHaveBeenLastCalledWith("summoned");
+
+    avatarWindow.applyPresentationMode.mockClear();
+    expect(controller.unpinAvatar()).toBe("passive_visible");
+    expect(avatarWindow.applyPresentationMode).toHaveBeenLastCalledWith("passive");
   });
 
   it("隐藏态再次按快捷键会把角色窗切到召回置顶展示", () => {
@@ -96,6 +110,8 @@ describe("createShellController", () => {
     });
 
     controller.toggleAvatarSummonedVisibility();
+    controller.toggleAvatarSummonedVisibility();
+    avatarWindow.show.mockClear();
     const summonMode = controller.toggleAvatarSummonedVisibility();
 
     expect(summonMode).toBe("summoned_topmost");
@@ -112,10 +128,46 @@ describe("createShellController", () => {
     });
 
     controller.toggleAvatarSummonedVisibility();
+    controller.toggleAvatarSummonedVisibility();
     avatarWindow.applyPresentationMode.mockClear();
     controller.hoverEnter();
 
     expect(avatarWindow.applyPresentationMode).toHaveBeenCalledWith("hidden");
+  });
+
+  it("togglePanel 支持再按收回，且刚因失焦关闭面板后短时间内点击不会立刻重开闪烁", () => {
+    vi.useFakeTimers();
+    try {
+      const { avatarWindow, panelWindow } = createFakeWindows();
+      const controller = createShellController({
+        avatarWindow,
+        panelWindow,
+        getPanelPlacement: () => ({ x: 296, y: 120, side: "right" })
+      });
+
+      expect(controller.togglePanel("models")).toBe(true);
+      expect(controller.isPanelOpen()).toBe(true);
+      expect(panelWindow.openAt).toHaveBeenCalledTimes(1);
+
+      expect(controller.togglePanel("models")).toBe(false);
+      expect(controller.isPanelOpen()).toBe(false);
+      expect(panelWindow.hide).toHaveBeenCalled();
+
+      // 打开后被外部失焦关闭，100ms 内同按钮点击视为用户意图收起，不重开。
+      expect(controller.togglePanel("models")).toBe(true);
+      panelWindow.openAt.mockClear();
+      controller.closePanelFromExternalBlur();
+      vi.advanceTimersByTime(100);
+      expect(controller.togglePanel("models")).toBe(false);
+      expect(panelWindow.openAt).not.toHaveBeenCalled();
+
+      // 超过防抖窗口后再点击，正常重新打开。
+      vi.advanceTimersByTime(300);
+      expect(controller.togglePanel("models")).toBe(true);
+      expect(panelWindow.openAt).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("点击面板入口时，按定位结果打开独立面板窗", () => {

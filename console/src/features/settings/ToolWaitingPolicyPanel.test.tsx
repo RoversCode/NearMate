@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ToolWaitingPolicyPanel } from "./ToolWaitingPolicyPanel";
@@ -22,7 +22,7 @@ function createPayload() {
             family_id: "weather",
             family_display_name: "天气",
             latency_class: "external_api",
-            user_override: null,
+            user_override: null as { enabled: boolean; phrases: string[] } | null,
             effective_policy: { enabled: true, phrases: ["好，我查一下天气。"], source: "builtin" }
           }
         ]
@@ -258,6 +258,9 @@ describe("ToolWaitingPolicyPanel", () => {
 
     await screen.findByText("实时天气等待句已保存。");
     fireEvent.click(screen.getByText("继承天气"));
+    // 已有保存覆盖时先弹出二次确认，确认后才发恢复继承请求。
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "确认恢复继承" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     expect(fetchMock.mock.calls[1][0]).toBe("http://127.0.0.1:8765/api/tool-waiting-policies/tools/weather_overview");
@@ -270,6 +273,56 @@ describe("ToolWaitingPolicyPanel", () => {
       inherit_family: true
     });
 
+    vi.unstubAllGlobals();
+  });
+
+  it("展开未保存的单工具自定义后点击取消自定义仅本地收回，不发送写请求", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(createPayload()), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ToolWaitingPolicyPanel baseUrl="http://127.0.0.1:8765" />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑天气等待反馈" }));
+    fireEvent.click(screen.getByText("单独设置工具（1）"));
+    fireEvent.click(screen.getByText("自定义实时天气"));
+    expect(screen.getByLabelText("实时天气等待句")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "取消自定义" }));
+    expect(screen.queryByLabelText("实时天气等待句")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("恢复继承请求失败时确认弹窗保持打开并在弹窗内显示错误提示", async () => {
+    const payload = createPayload();
+    payload.families[0].tools[0].user_override = { enabled: true, phrases: ["自定义等待句。"] };
+    payload.families[0].tools[0].effective_policy = {
+      enabled: true,
+      phrases: ["自定义等待句。"],
+      source: "tool_override"
+    };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        throw new Error("恢复继承写入失败");
+      }
+      return new Response(JSON.stringify(payload), {
+        headers: { "Content-Type": "application/json" }
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ToolWaitingPolicyPanel baseUrl="http://127.0.0.1:8765" />);
+    fireEvent.click(await screen.findByRole("button", { name: "编辑天气等待反馈" }));
+    fireEvent.click(screen.getByText("单独设置工具（1）"));
+    fireEvent.click(screen.getByText("继承天气"));
+
+    const dialog = await screen.findByRole("dialog", { name: "恢复继承分类默认设置？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认恢复继承" }));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("恢复继承写入失败");
+    expect(screen.getByRole("dialog", { name: "恢复继承分类默认设置？" })).toBeTruthy();
     vi.unstubAllGlobals();
   });
 });

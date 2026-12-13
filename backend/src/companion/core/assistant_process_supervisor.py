@@ -156,10 +156,10 @@ class AssistantProcessSupervisor:
         """
 
         if not self.output_enabled:
-            raise StateConflict("assistant output is disabled in realtime input-only mode")
+            raise StateConflict("当前处于仅语音输入模式，无法管理语音输出配置。")
         client = self.ensure_client_if_available()
         if client is None:
-            raise StateConflict("assistant process is not initialized")
+            raise StateConflict("NearMate 本地服务尚未完成启动，请稍后再试。")
         return client
 
     def build_candidate(self) -> AssistantProcessClient | None:

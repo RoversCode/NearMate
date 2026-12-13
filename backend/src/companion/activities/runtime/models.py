@@ -65,6 +65,7 @@ ActivityFailureCode = Literal[
     "agent_execution_error",
     "agent_cli_crash",
     "agent_transport_overflow",
+    "correction_session_resume_failed",
     "runtime_reconfigured",
     "runtime_interrupted",
     "cognitive_task_failed",

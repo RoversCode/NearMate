@@ -28,7 +28,12 @@ describe("RecentMaterialShelf", () => {
     expect(container.textContent).toBe("");
   });
 
-  it("展示名称、节点类型和状态，并默认折叠完整路径", () => {
+  it("默认折叠为紧凑摘要条，展开时自动刷新并展示路径能力与快捷操作", async () => {
+    const refresh = vi.fn(async () => undefined);
+    const onOpenPath = vi.fn(async () => undefined);
+    const writeText = vi.fn(async () => undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
     renderShelf([
       material({ status: "available" }),
       material({
@@ -37,16 +42,38 @@ describe("RecentMaterialShelf", () => {
         node_kind: "directory",
         status: "unsafe"
       })
-    ], vi.fn(), vi.fn());
+    ], refresh, vi.fn(), onOpenPath);
 
     expect(container.textContent).toContain("NearMate 当前记得");
+    expect(container.textContent).toContain("2 项");
+    expect(container.textContent).toContain("1 项异常");
+    expect(container.textContent).not.toContain("report.md");
+
+    const toggleButton = container.querySelector(".recent-material-shelf-toggle") as HTMLButtonElement;
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => {
+      toggleButton.click();
+      await Promise.resolve();
+    });
+
+    expect(toggleButton.getAttribute("aria-expanded")).toBe("true");
+    expect(refresh).toHaveBeenCalledOnce();
     expect(container.textContent).toContain("report.md");
     expect(container.textContent).toContain("文件 · 可用");
     expect(container.textContent).toContain("目录 · 路径不安全");
     expect(container.querySelector("details")?.hasAttribute("open")).toBe(false);
+
+    await act(async () => {
+      findButton("复制 report.md 路径").click();
+      findButton("打开 report.md 所在文件夹").click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith("G:\\docs\\report.md");
+    expect(onOpenPath).toHaveBeenCalledWith("G:\\docs\\report.md");
   });
 
-  it("刷新和单项忘记在提交期间防止重复调用，失败后恢复按钮", async () => {
+  it("刷新和二次确认忘记在提交期间防止重复调用，失败后恢复按钮", async () => {
     let finishRefresh: (() => void) | null = null;
     let failForget: ((error: Error) => void) | null = null;
     const refresh = vi.fn(() => new Promise<void>(resolve => {
@@ -56,19 +83,29 @@ describe("RecentMaterialShelf", () => {
       failForget = reject;
     }));
     renderShelf([material()], refresh, forget);
-    const refreshButton = findButton("刷新");
-    const forgetButton = findButton("忘记 report.md");
 
+    const toggleButton = container.querySelector(".recent-material-shelf-toggle") as HTMLButtonElement;
     act(() => {
-      refreshButton.click();
-      refreshButton.click();
-      forgetButton.click();
-      forgetButton.click();
+      toggleButton.click();
     });
     expect(refresh).toHaveBeenCalledOnce();
-    expect(forget).toHaveBeenCalledOnce();
+    const refreshButton = findButton("刷新中…");
     expect(refreshButton.disabled).toBe(true);
-    expect(forgetButton.disabled).toBe(true);
+
+    // 首次点击仅进入原位二次确认，不会误删近期材料授权。
+    const forgetButton = findButton("忘记 report.md");
+    act(() => {
+      forgetButton.click();
+    });
+    expect(forget).not.toHaveBeenCalled();
+
+    const confirmForgetButton = findButton("确认忘记 report.md");
+    act(() => {
+      confirmForgetButton.click();
+      confirmForgetButton.click();
+    });
+    expect(forget).toHaveBeenCalledOnce();
+    expect(findButton("忘记 report.md").disabled).toBe(true);
 
     await act(async () => {
       finishRefresh?.();
@@ -82,10 +119,16 @@ describe("RecentMaterialShelf", () => {
   function renderShelf(
     materials: RecentMaterial[],
     refresh: () => Promise<void>,
-    forget: (path: string) => Promise<void>
+    forget: (path: string) => Promise<void>,
+    onOpenPath?: (path: string) => Promise<void>
   ): void {
     act(() => root.render(
-      <RecentMaterialShelf materials={materials} refresh={refresh} forget={forget} />
+      <RecentMaterialShelf
+        materials={materials}
+        refresh={refresh}
+        forget={forget}
+        onOpenPath={onOpenPath}
+      />
     ));
   }
 

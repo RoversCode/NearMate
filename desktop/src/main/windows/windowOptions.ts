@@ -99,8 +99,9 @@ export function buildChatWindowOptions(
     minWidth: 760,
     minHeight: 520,
     focusable: true,
-    skipTaskbar: true,
-    title: "聊天窗口",
+    // Chat 是唯一长期交互主窗（ADR-0095），展开后必须在任务栏和 Alt+Tab 可见；隐藏时不会占位。
+    skipTaskbar: false,
+    title: "NearMate 聊天",
     backgroundColor: "#00000000",
     webPreferences: {
       preload: preloadPath,

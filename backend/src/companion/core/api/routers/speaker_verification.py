@@ -147,7 +147,10 @@ async def update_speaker_verification_profile(
         raise
     except Exception as exception:
         logger.exception("说话人确认 provider 热替换失败")
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail="更新说话人确认设置失败，请稍后重试并查看运行日志。",
+        ) from exception
     response_payload = {
         **container.speaker_verification.current_profile(),
     }
@@ -243,7 +246,10 @@ async def create_speaker_verification_sample(
         raise
     except Exception as exception:
         logger.exception("说话人白名单录音保存失败")
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail="保存说话人录音样本失败，请稍后重试。",
+        ) from exception
 
 
 @router.delete("/api/speaker-verification/samples/{sample_id}", status_code=202)
@@ -308,7 +314,10 @@ async def delete_speaker_verification_sample(
         raise
     except Exception as exception:
         logger.exception("说话人确认 provider 删除后热替换失败")
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail="删除说话人录音样本失败，请稍后重试。",
+        ) from exception
     response_payload = {
         **container.speaker_verification.current_profile(),
     }

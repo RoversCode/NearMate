@@ -1,12 +1,30 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, CircleX, LoaderCircle, Send, ShieldAlert } from "lucide-react";
 import type { BackgroundAgentInteractionAction } from "./backgroundAgentInteractionClient";
 import type { ChatAgentInteraction, ChatAgentQuestion } from "./chatReducer";
+import { useInlineConfirm } from "./useInlineConfirm";
+
+export type InteractionQuestionDraft = {
+  selectedAnswers: Record<string, string[]>;
+  customAnswers: Record<string, string>;
+};
+
+const EMPTY_QUESTION_DRAFT: InteractionQuestionDraft = {
+  selectedAnswers: {},
+  customAnswers: {}
+};
 
 type BackgroundAgentInteractionCardProps = {
   interaction: ChatAgentInteraction;
+  highlighted?: boolean;
+  questionDraft?: InteractionQuestionDraft;
+  inFlightSubmissionTexts?: ReadonlySet<string>;
+  finalizedUserTexts?: ReadonlySet<string>;
+  onQuestionDraftChange?(requestId: string, draft: InteractionQuestionDraft): void;
   onAnswer(answer: BackgroundAgentInteractionAction): Promise<void>;
 };
+
+type SubmittingAction = "allow" | "deny" | "submit" | "cancel" | null;
 
 /**
  * 渲染后台智能体暂停时的权限审批或资料问题卡片。
@@ -16,37 +34,106 @@ type BackgroundAgentInteractionCardProps = {
  */
 export function BackgroundAgentInteractionCard({
   interaction,
+  highlighted = false,
+  questionDraft,
+  inFlightSubmissionTexts,
+  finalizedUserTexts,
+  onQuestionDraftChange,
   onAnswer
 }: BackgroundAgentInteractionCardProps) {
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string[]>>({});
-  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [localDraft, setLocalDraft] = useState<InteractionQuestionDraft>(EMPTY_QUESTION_DRAFT);
+  const [submittingAction, setSubmittingAction] = useState<SubmittingAction>(null);
+  const [awaitingQuestionReceipt, setAwaitingQuestionReceipt] = useState<{
+    action: "submit" | "cancel";
+    messageText: string;
+  } | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const trackedQueueSubmissionRef = useRef(false);
+  const cancelConfirm = useInlineConfirm();
+  const isSubmitting = submittingAction !== null || awaitingQuestionReceipt !== null;
+  const activeDraft = questionDraft ?? localDraft;
+  const selectedAnswers = activeDraft.selectedAnswers;
+  const customAnswers = activeDraft.customAnswers;
 
-  async function submit(answer: BackgroundAgentInteractionAction): Promise<void> {
-    setIsSubmitting(true);
+  useEffect(() => {
+    if (interaction.status !== "pending") {
+      setAwaitingQuestionReceipt(null);
+      trackedQueueSubmissionRef.current = false;
+      return;
+    }
+    if (!awaitingQuestionReceipt || !inFlightSubmissionTexts) {
+      return;
+    }
+    const hasInFlight = inFlightSubmissionTexts.has(awaitingQuestionReceipt.messageText);
+    if (hasInFlight) {
+      trackedQueueSubmissionRef.current = true;
+      return;
+    }
+    // 曾进入待发队列但尚未派发为正式用户消息就离开活跃队列（如发送准备失败或用户手动删除了待发项），自动解锁允许重新提交。
+    const wasFinalized = finalizedUserTexts?.has(awaitingQuestionReceipt.messageText) ?? false;
+    if (trackedQueueSubmissionRef.current && !wasFinalized) {
+      trackedQueueSubmissionRef.current = false;
+      setAwaitingQuestionReceipt(null);
+    }
+  }, [awaitingQuestionReceipt, finalizedUserTexts, inFlightSubmissionTexts, interaction.status]);
+
+  function updateDraft(updater: (current: InteractionQuestionDraft) => InteractionQuestionDraft): void {
+    const nextDraft = updater(activeDraft);
+    if (onQuestionDraftChange) {
+      onQuestionDraftChange(interaction.requestId, nextDraft);
+      return;
+    }
+    setLocalDraft(nextDraft);
+  }
+
+  async function submit(
+    action: Exclude<SubmittingAction, null>,
+    answer: BackgroundAgentInteractionAction
+  ): Promise<void> {
+    if (submittingRef.current || awaitingQuestionReceipt !== null) {
+      return;
+    }
+    submittingRef.current = true;
+    cancelConfirm.reset();
+    setSubmittingAction(action);
     setSubmitError(null);
     try {
       await onAnswer(answer);
+      // 资料问题走普通 submitText 预留队列，预约返回到后台真正消费之间存在环境采集与排队窗口；
+      // 提交成功后保持锁定态直至交互卡状态推进，防止误双击塞入重复答案。
+      if (answer.kind === "question" && (action === "submit" || action === "cancel")) {
+        trackedQueueSubmissionRef.current = false;
+        setAwaitingQuestionReceipt({
+          action,
+          messageText: answer.messageText.trim()
+        });
+      }
     } catch {
       setSubmitError("提交失败，请重试。");
     } finally {
-      setIsSubmitting(false);
+      submittingRef.current = false;
+      setSubmittingAction(null);
     }
   }
 
   if (interaction.status === "resolved") {
+    const isPositiveOutcome = interaction.outcome === "allowed" || interaction.outcome === "answered";
+    const OutcomeIcon = isPositiveOutcome ? Check : CircleX;
     return (
       <section
         className="chat-agent-interaction-card"
         data-status="resolved"
+        data-outcome={isPositiveOutcome ? "positive" : "negative"}
+        data-highlighted={highlighted ? "true" : undefined}
         data-background-interaction-id={interaction.requestId}
         tabIndex={-1}
       >
         <div className="chat-agent-interaction-title">
-          <Check size={16} aria-hidden="true" />
+          <OutcomeIcon size={16} aria-hidden="true" />
           <strong>{resolvedInteractionLabel(interaction)}</strong>
         </div>
+        <ResolvedInteractionSummary interaction={interaction} />
       </section>
     );
   }
@@ -56,11 +143,12 @@ export function BackgroundAgentInteractionCard({
       <section
         className="chat-agent-interaction-card"
         data-status="processing"
+        data-highlighted={highlighted ? "true" : undefined}
         data-background-interaction-id={interaction.requestId}
         tabIndex={-1}
       >
         <div className="chat-agent-interaction-title">
-          <LoaderCircle size={16} aria-hidden="true" />
+          <LoaderCircle size={16} className="chat-spin" aria-hidden="true" />
           <strong>正在处理你的决定</strong>
         </div>
       </section>
@@ -68,10 +156,12 @@ export function BackgroundAgentInteractionCard({
   }
 
   if (interaction.kind === "permission") {
+    const isCancelArmed = cancelConfirm.isArmed();
     return (
       <section
         className="chat-agent-interaction-card"
         data-kind="permission"
+        data-highlighted={highlighted ? "true" : undefined}
         data-background-interaction-id={interaction.requestId}
         tabIndex={-1}
       >
@@ -87,28 +177,42 @@ export function BackgroundAgentInteractionCard({
         <div className="chat-agent-interaction-actions">
           <button
             type="button"
-            className="secondary"
+            className={isCancelArmed ? "danger-confirm" : "secondary"}
             disabled={isSubmitting}
-            onClick={() => void submit({
-              requestId: interaction.requestId,
-              kind: "permission",
-              outcome: "deny"
-            })}
+            onClick={() => {
+              if (!isCancelArmed) {
+                cancelConfirm.arm();
+                return;
+              }
+              void submit("deny", {
+                requestId: interaction.requestId,
+                kind: "permission",
+                outcome: "deny"
+              });
+            }}
           >
-            <CircleX size={15} aria-hidden="true" />
-            取消任务
+            {submittingAction === "deny"
+              ? <LoaderCircle size={15} className="chat-spin" aria-hidden="true" />
+              : <CircleX size={15} aria-hidden="true" />}
+            {submittingAction === "deny"
+              ? "取消中…"
+              : isCancelArmed
+                ? "确认取消任务"
+                : "取消任务"}
           </button>
           <button
             type="button"
             disabled={isSubmitting}
-            onClick={() => void submit({
+            onClick={() => void submit("allow", {
               requestId: interaction.requestId,
               kind: "permission",
               outcome: "allow"
             })}
           >
-            <Check size={15} aria-hidden="true" />
-            授权本次任务
+            {submittingAction === "allow"
+              ? <LoaderCircle size={15} className="chat-spin" aria-hidden="true" />
+              : <Check size={15} aria-hidden="true" />}
+            {submittingAction === "allow" ? "授权中…" : "授权本次任务"}
           </button>
         </div>
         {submitError ? <p className="chat-agent-interaction-error">{submitError}</p> : null}
@@ -121,13 +225,18 @@ export function BackgroundAgentInteractionCard({
     selectedAnswers,
     customAnswers
   );
-  const canSubmit = interaction.questions.length > 0
-    && interaction.questions.every(question => Boolean(answers[question.question]));
+  const unansweredCount = interaction.questions.filter(
+    question => !answers[question.question]
+  ).length;
+  const canSubmit = interaction.questions.length > 0 && unansweredCount === 0;
+  const hasAnyDraftAnswer = Object.keys(answers).length > 0;
+  const isCancelArmed = cancelConfirm.isArmed();
 
   return (
     <section
       className="chat-agent-interaction-card"
       data-kind="question"
+      data-highlighted={highlighted ? "true" : undefined}
       data-background-interaction-id={interaction.requestId}
       tabIndex={-1}
     >
@@ -143,45 +252,74 @@ export function BackgroundAgentInteractionCard({
             customAnswer={customAnswers[question.question] ?? ""}
             disabled={isSubmitting}
             onSelectedChange={selected => {
-              setSelectedAnswers(current => ({
+              updateDraft(current => ({
                 ...current,
-                [question.question]: selected
+                selectedAnswers: {
+                  ...current.selectedAnswers,
+                  [question.question]: selected
+                }
               }));
             }}
             onCustomAnswerChange={answer => {
-              setCustomAnswers(current => ({
+              updateDraft(current => ({
                 ...current,
-                [question.question]: answer
+                customAnswers: {
+                  ...current.customAnswers,
+                  [question.question]: answer
+                }
               }));
             }}
           />
         ))}
       </div>
       <div className="chat-agent-interaction-actions">
+        {unansweredCount > 0 ? (
+          <span className="chat-agent-question-hint">还有 {unansweredCount} 题未填写</span>
+        ) : null}
         <button
           type="button"
-          className="secondary"
+          className={isCancelArmed ? "danger-confirm" : "secondary"}
           disabled={isSubmitting}
-          onClick={() => void submit({
-            requestId: interaction.requestId,
-            kind: "question",
-            messageText: "取消当前这项工作。"
-          })}
+          title={hasAnyDraftAnswer ? "将放弃已填写内容并终止当前工作" : undefined}
+          onClick={() => {
+            if (!isCancelArmed) {
+              cancelConfirm.arm();
+              return;
+            }
+            void submit("cancel", {
+              requestId: interaction.requestId,
+              kind: "question",
+              messageText: "取消当前这项工作。"
+            });
+          }}
         >
-          <CircleX size={15} aria-hidden="true" />
-          取消任务
+          {submittingAction === "cancel" || awaitingQuestionReceipt?.action === "cancel"
+            ? <LoaderCircle size={15} className="chat-spin" aria-hidden="true" />
+            : <CircleX size={15} aria-hidden="true" />}
+          {submittingAction === "cancel" || awaitingQuestionReceipt?.action === "cancel"
+            ? "取消中…"
+            : isCancelArmed
+              ? "确认取消任务"
+              : "取消任务"}
         </button>
         <button
           type="button"
           disabled={isSubmitting || !canSubmit}
-          onClick={() => void submit({
+          title={unansweredCount > 0 ? `请先完成剩余 ${unansweredCount} 个问题` : undefined}
+          onClick={() => void submit("submit", {
             requestId: interaction.requestId,
             kind: "question",
             messageText: buildQuestionResponseText(interaction.questions, answers)
           })}
         >
-          <Send size={15} aria-hidden="true" />
-          提交回答
+          {submittingAction === "submit" || awaitingQuestionReceipt?.action === "submit"
+            ? <LoaderCircle size={15} className="chat-spin" aria-hidden="true" />
+            : <Send size={15} aria-hidden="true" />}
+          {submittingAction === "submit"
+            ? "提交中…"
+            : awaitingQuestionReceipt?.action === "submit"
+              ? "已提交，等待后台接收…"
+              : "提交回答"}
         </button>
       </div>
       {submitError ? <p className="chat-agent-interaction-error">{submitError}</p> : null}
@@ -249,21 +387,31 @@ function AgentQuestionField({
       </legend>
       {question.options.length > 0 ? (
         <div className="chat-agent-question-options">
-          {question.options.map(option => (
-            <label key={option.label}>
-              <input
-                type={question.multiSelect ? "checkbox" : "radio"}
-                name={`question-${question.question}`}
-                checked={selected.includes(option.label)}
-                disabled={disabled}
-                onChange={() => toggleOption(option.label)}
-              />
-              <span>
-                <strong>{option.label}</strong>
-                {option.description ? <small>{option.description}</small> : null}
-              </span>
-            </label>
-          ))}
+          {question.options.map(option => {
+            const isChecked = selected.includes(option.label);
+            return (
+              <label key={option.label}>
+                <input
+                  type={question.multiSelect ? "checkbox" : "radio"}
+                  name={`question-${question.question}`}
+                  checked={isChecked}
+                  disabled={disabled}
+                  onChange={() => toggleOption(option.label)}
+                  onClick={event => {
+                    // 单选允许再次点击取消，避免用户误点选项后被迫与下方自定义说明拼接。
+                    if (!question.multiSelect && isChecked) {
+                      event.preventDefault();
+                      onSelectedChange([]);
+                    }
+                  }}
+                />
+                <span>
+                  <strong>{option.label}</strong>
+                  {option.description ? <small>{option.description}</small> : null}
+                </span>
+              </label>
+            );
+          })}
         </div>
       ) : null}
       <input
@@ -337,6 +485,39 @@ function PermissionDetails({
       {preview && preview !== "{}"
         ? <pre className="chat-agent-permission-preview">{preview}</pre>
         : null}
+    </details>
+  );
+}
+
+/**
+ * 在收口卡片中保留默认折叠的原请求摘要，便于用户回看曾批准或取消的内容。
+ *
+ * Args:
+ *   interaction: 已收口的权限或资料问题交互。
+ *
+ * Returns:
+ *   有摘要内容时返回折叠详情，否则返回 null。
+ */
+function ResolvedInteractionSummary({ interaction }: { interaction: ChatAgentInteraction }) {
+  if (interaction.kind === "permission") {
+    return (
+      <details className="chat-agent-permission-details">
+        <summary>查看原申请</summary>
+        <p>{interaction.actionSummary}</p>
+      </details>
+    );
+  }
+  if (interaction.questions.length === 0) {
+    return null;
+  }
+  return (
+    <details className="chat-agent-permission-details">
+      <summary>查看原问题</summary>
+      <ul className="chat-agent-resolved-questions">
+        {interaction.questions.map(question => (
+          <li key={question.question}>{question.question}</li>
+        ))}
+      </ul>
     </details>
   );
 }

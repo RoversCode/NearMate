@@ -151,4 +151,49 @@ describe("createRuntimeContextEventWatcher", () => {
       reason: "unreadable_file"
     }]);
   });
+
+  it("控制连接断开时清零活跃后台工作与响铃提醒计数，避免 Backend 停止后误拦托盘退出", async () => {
+    const { createRuntimeContextEventWatcher } = await import("./runtimeContextEventWatcher");
+    const onShellStatusChanged = vi.fn();
+    const handlersRef: Array<{ onMessage(message: string): void; onClose(): void }> = [];
+    const watcher = createRuntimeContextEventWatcher({
+      httpBaseUrl: "http://127.0.0.1:8765",
+      socketFactory: (_url, handlers) => {
+        handlersRef.push(handlers);
+        return { close: vi.fn() };
+      },
+      environmentSnapshot: { captureVoiceSnapshot: vi.fn() },
+      managedAssetStore: { release: vi.fn() },
+      materialFeedback: { notifyMaterialPreflightFailures: vi.fn() },
+      onShellStatusChanged,
+      logger: { warn: vi.fn() }
+    });
+
+    await watcher.start();
+    handlersRef[0].onMessage(JSON.stringify({
+      type: "bootstrap.status_changed",
+      payload: { is_initialized: true }
+    }));
+    handlersRef[0].onMessage(JSON.stringify({
+      type: "activities.snapshot_changed",
+      payload: { active: [{ activity_id: "act-1" }] }
+    }));
+    handlersRef[0].onMessage(JSON.stringify({
+      type: "reminders.snapshot_changed",
+      payload: { active: [{ reminder_id: "rem-1", state: "ringing" }] }
+    }));
+    expect(onShellStatusChanged).toHaveBeenLastCalledWith({
+      bootstrapReady: true,
+      activeActivityCount: 1,
+      ringingReminderCount: 1
+    });
+
+    handlersRef[0].onClose();
+    expect(onShellStatusChanged).toHaveBeenLastCalledWith({
+      bootstrapReady: true,
+      activeActivityCount: 0,
+      ringingReminderCount: 0
+    });
+    watcher.stop();
+  });
 });

@@ -42,7 +42,7 @@ class CreateTimedReminderRequest(BaseModel):
         """
 
         if (self.trigger_at is None) == (self.delay_seconds is None):
-            raise ValueError("trigger_at 和 delay_seconds 必须且只能提供一个")
+            raise ValueError("请设置具体的提醒时间或倒计时秒数（二选一）")
         return self
 
 
@@ -83,7 +83,7 @@ class UpdateTimedReminderRequest(BaseModel):
         """
 
         if self.trigger_at is not None and self.delay_seconds is not None:
-            raise ValueError("trigger_at 和 delay_seconds 不能同时提供")
+            raise ValueError("提醒时间和倒计时秒数不能同时设置")
         if self.content is None and self.trigger_at is None and self.delay_seconds is None:
             raise ValueError("至少提供一项需要修改的字段")
         return self
@@ -111,7 +111,7 @@ class DismissTimedRemindersRequest(BaseModel):
 
         normalized = value.strip()
         if not normalized:
-            raise ValueError("runtime_id 不能为空")
+            raise ValueError("运行实例编号不能为空")
         return normalized
 
     @field_validator("reminder_ids")

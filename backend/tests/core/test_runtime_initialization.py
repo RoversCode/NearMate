@@ -882,3 +882,35 @@ async def test_lifespan_waits_for_inflight_load_before_original_shutdown(initial
     await closing
     assert original_closed.is_set()
     assert initialization_container.hub.runtime_events_enabled is False
+
+
+@pytest.mark.asyncio
+async def test_blocked_runtime_gate_allows_console_logs_and_qweather_routes(initialization_container):
+    """初始化失败阻断业务请求时，仍放行运行日志与和风天气配置/清除入口。"""
+    app = FastAPI()
+    app.get("/api/console/logs")(lambda: {"items": []})
+    app.post("/api/service-keys/qweather")(lambda: {"has_qweather_api_key": True})
+    app.delete("/api/service-keys/qweather")(lambda: {"has_qweather_api_key": False})
+    app.get("/api/console/activities")(lambda: {"active": []})
+    initialization_container.hub.bootstrap.runtime_blocked = True
+    install_runtime_initialization(app, initialization_container)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
+        assert (await api.get("/api/console/logs")).status_code == 200
+        assert (await api.post("/api/service-keys/qweather")).status_code == 200
+        assert (await api.delete("/api/service-keys/qweather")).status_code == 200
+        assert (await api.get("/api/console/activities")).status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_blocked_runtime_gate_matches_settings_boundary_precisely(initialization_container):
+    """门禁白名单放行 /api/settings 与 /api/settings/*，但不误放行 /api/settings-* 同前缀业务路由。"""
+    app = FastAPI()
+    app.get("/api/settings")(lambda: {"ok": True})
+    app.post("/api/settings/shortcut-status")(lambda: {"ok": True})
+    app.get("/api/settings-audit")(lambda: {"ok": True})
+    initialization_container.hub.bootstrap.runtime_blocked = True
+    install_runtime_initialization(app, initialization_container)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as api:
+        assert (await api.get("/api/settings")).status_code == 200
+        assert (await api.post("/api/settings/shortcut-status")).status_code == 200
+        assert (await api.get("/api/settings-audit")).status_code == 503

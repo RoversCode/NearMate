@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
+from urllib.parse import urlparse, urlunparse
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
@@ -294,25 +296,189 @@ def normalize_background_agent_model(value: str) -> str:
     return value.strip()
 
 
-def normalize_background_agent_environment(value: Any) -> dict[str, str]:
-    """归一化可公开保存的 Claude Code 环境变量。
+_RESERVED_ENVIRONMENT_GUIDANCE: dict[str, str] = {
+    "ANTHROPIC_MODEL": "主模型",
+    "CLAUDE_CODE_EFFORT_LEVEL": "推理强度",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "模型",
+}
+_VALID_ENVIRONMENT_KEY_PATTERN = re.compile(
+    r"^(?:ANTHROPIC|CLAUDE_CODE)_[A-Z0-9_]+$"
+)
+
+
+def _is_valid_schemeless_host_authority(candidate_host: str) -> bool:
+    """判断无协议头端点是否为合法 ``host[:port]``，拦截 ``http:/...`` 等残缺协议头。"""
+
+    if not candidate_host or "@" in candidate_host:
+        return False
+    host_only = candidate_host
+    if candidate_host.startswith("["):
+        closing = candidate_host.find("]")
+        if closing <= 1:
+            return False
+        remainder = candidate_host[closing + 1 :]
+        if remainder:
+            if not remainder.startswith(":"):
+                return False
+            port_text = remainder[1:]
+            if not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
+                return False
+        return True
+    if ":" in candidate_host:
+        host_only, port_text = candidate_host.rsplit(":", 1)
+        if ":" in host_only or not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
+            return False
+    if not host_only:
+        return False
+    return "." in host_only or host_only.lower() == "localhost"
+
+
+def _normalize_anthropic_base_url(value: str, *, strict: bool) -> str:
+    """规范化后台工作的 ANTHROPIC_BASE_URL。
+
+    自动补全缺失的 ``https://`` 协议并去除多余尾部斜杠；严格模式下对残缺协议、
+    非法主机端口或查询参数抛出可读中文提示。
 
     Args:
-        value: Console 或本地文件提供的环境变量对象。
+        value: 已去除首尾空白的原始端点字符串。
+        strict: 是否在 HTTP 表单提交边界执行严格格式校验。
+
+    Returns:
+        规范化后的端点字符串。
+
+    Raises:
+        ValueError: 严格模式下地址不是有效的 HTTP 或 HTTPS 端点。
+    """
+
+    cleaned = value.strip().rstrip("/")
+    if not cleaned:
+        return ""
+    candidate = cleaned
+    if "://" not in candidate and not any(ch.isspace() for ch in candidate):
+        host_part = candidate.split("/", 1)[0]
+        if _is_valid_schemeless_host_authority(host_part):
+            candidate = f"https://{candidate}"
+        elif strict:
+            raise ValueError(
+                "环境变量 ANTHROPIC_BASE_URL 格式无效，请输入以 http:// 或 https:// 开头的完整地址（例如 https://api.anthropic.com）。"
+            )
+    parsed = urlparse(candidate)
+    scheme = parsed.scheme.lower()
+    try:
+        port = parsed.port
+    except ValueError as exception:
+        if strict:
+            raise ValueError(
+                "环境变量 ANTHROPIC_BASE_URL 端口号无效，请填写 1 到 65535 之间的端口。"
+            ) from exception
+        return cleaned
+    if (
+        scheme not in {"http", "https"}
+        or not parsed.netloc
+        or not parsed.hostname
+        or (port is not None and not (1 <= port <= 65535))
+        or any(ch.isspace() for ch in candidate)
+    ):
+        if strict:
+            raise ValueError(
+                "环境变量 ANTHROPIC_BASE_URL 格式无效，请输入以 http:// 或 https:// 开头的完整地址（例如 https://api.anthropic.com）。"
+            )
+        return cleaned
+    if parsed.params or parsed.query or parsed.fragment:
+        if strict:
+            raise ValueError(
+                "环境变量 ANTHROPIC_BASE_URL 不能包含查询参数（?...）或锚点（#...），请只填写基础接口地址。"
+            )
+        return cleaned
+    return urlunparse(
+        (
+            scheme,
+            parsed.netloc,
+            parsed.path.rstrip("/"),
+            "",
+            "",
+            "",
+        )
+    ).rstrip("/")
+
+
+def normalize_background_agent_environment(
+    value: Any,
+    *,
+    strict: bool = False,
+) -> dict[str, str]:
+    """归一化可公开保存的 Claude Code 环境变量。
+
+    本地设置文件加载保持宽容过滤以兼容旧版配置文件；控制台提交保存时开启
+    ``strict=True``，对非法、保留或凭据类环境变量给出明确中文报错，不再静默丢弃。
+
+    Args:
+        value: 控制台或本地文件提供的环境变量对象。
+        strict: 是否在遇到不允许的键或无效格式时立即抛出中文 ``ValueError``。
 
     Returns:
         只包含官方前缀、非密钥且非一等配置字段的环境变量。
+
+    Raises:
+        ValueError: 输入不是对象，或严格模式下包含非法/保留/空环境变量。
     """
 
     if not isinstance(value, dict):
         raise ValueError("后台工作环境变量必须是对象")
-    return {
-        key: environment_value
-        for key, environment_value in _normalize_environment_entries(value).items()
-        if key not in SECRET_ENVIRONMENT_KEYS
-        and key not in FIXED_ENVIRONMENT_KEYS
-        and key not in RESERVED_ENVIRONMENT_KEYS
-    }
+    if not strict:
+        normalized = {
+            key: environment_value
+            for key, environment_value in _normalize_environment_entries(value).items()
+            if key not in SECRET_ENVIRONMENT_KEYS
+            and key not in FIXED_ENVIRONMENT_KEYS
+            and key not in RESERVED_ENVIRONMENT_KEYS
+        }
+        if "ANTHROPIC_BASE_URL" in normalized:
+            normalized["ANTHROPIC_BASE_URL"] = _normalize_anthropic_base_url(
+                normalized["ANTHROPIC_BASE_URL"],
+                strict=False,
+            )
+        return normalized
+
+    normalized: dict[str, str] = {}
+    for raw_key, raw_value in value.items():
+        if not isinstance(raw_key, str) or not isinstance(raw_value, str):
+            raise ValueError("后台工作环境变量的键名和值都必须是文本。")
+        key = raw_key.strip().upper()
+        value_text = raw_value.strip()
+        if not key:
+            raise ValueError("环境变量名称不能为空，请填写键名或删除空行。")
+        if key in SECRET_ENVIRONMENT_KEYS:
+            raise ValueError(
+                f"环境变量 {key} 属于认证凭据，请在上方「凭据」区域填写，不能写在环境变量中。"
+            )
+        if key in FIXED_ENVIRONMENT_KEYS:
+            raise ValueError(
+                f"环境变量 {key} 由 NearMate 本地服务自动管理，不能手动覆盖。"
+            )
+        if key in RESERVED_ENVIRONMENT_KEYS:
+            field_label = _RESERVED_ENVIRONMENT_GUIDANCE.get(key, "上方配置项")
+            raise ValueError(
+                f"环境变量 {key} 已由上方「{field_label}」统一管理，请勿在环境变量中重复填写。"
+            )
+        if not key.startswith(ALLOWED_ENVIRONMENT_PREFIXES):
+            raise ValueError(
+                f"不支持的环境变量 {key}：仅支持以 ANTHROPIC_ 或 CLAUDE_CODE_ 开头的配置项。"
+            )
+        if not _VALID_ENVIRONMENT_KEY_PATTERN.fullmatch(key):
+            raise ValueError(
+                f"环境变量名称 {key} 格式无效：仅允许包含字母、数字和下划线，且前缀后必须有具体名称。"
+            )
+        if key in normalized:
+            raise ValueError(
+                f"环境变量 {key} 重复填写，请合并或删除重复项后再保存。"
+            )
+        if not value_text:
+            raise ValueError(f"环境变量 {key} 的值不能为空，如不需要请删除该项。")
+        if key == "ANTHROPIC_BASE_URL":
+            value_text = _normalize_anthropic_base_url(value_text, strict=True)
+        normalized[key] = value_text
+    return normalized
 
 
 def normalize_background_agent_skill_preferences(value: Any) -> dict[str, bool]:
@@ -358,7 +524,11 @@ def _normalize_environment_entries(value: dict[object, object]) -> dict[str, str
             continue
         key = raw_key.strip().upper()
         value_text = raw_value.strip()
-        if not key.startswith(ALLOWED_ENVIRONMENT_PREFIXES) or not value_text:
+        if (
+            not key.startswith(ALLOWED_ENVIRONMENT_PREFIXES)
+            or not _VALID_ENVIRONMENT_KEY_PATTERN.fullmatch(key)
+            or not value_text
+        ):
             continue
 
         # 同一个键可能被手工写出多个大小写版本。规范的大写键优先，避免字典顺序

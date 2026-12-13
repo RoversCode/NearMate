@@ -53,7 +53,7 @@ async def delete_staged_turn_material(
 
     removal = container.hub.turn_materials.remove_staged(material_id.strip())
     if removal is None:
-        raise HTTPException(status_code=404, detail="staged turn material not found")
+        raise HTTPException(status_code=404, detail="找不到这条待发送材料，它可能已被移除。")
     material_context = await container.material_lifecycle.broadcast_changed(removal.released_managed_asset_ids)
     container.material_lifecycle.schedule_staged_preflight()
     return {

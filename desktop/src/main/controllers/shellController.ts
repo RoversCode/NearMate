@@ -59,6 +59,8 @@ type ShellControllerInput =
   | {
       avatarWindow: AvatarWindowPort;
       panelWindow: PanelWindowPort;
+      onStateChange?(state: ShellState): void;
+      now?: () => number;
       getPanelPlacement(
         avatarAnchorBounds: Bounds,
         panelSize: { width: number; height: number }
@@ -67,8 +69,14 @@ type ShellControllerInput =
   | {
       avatarWindow: AvatarWindowPort;
       panelWindow: PanelWindowPort;
+      onStateChange?(state: ShellState): void;
+      now?: () => number;
       getDisplayBounds(avatarAnchorBounds: Bounds): Bounds;
     };
+
+// 用户点击动作栏“虚拟形象”按钮时，面板会先收到 blur 并在 80ms 内关闭；
+// 260ms 内的点击视作“收起面板”，防止面板刚关又立刻弹回。
+const PANEL_TOGGLE_AFTER_EXTERNAL_BLUR_MS = 260;
 
 /**
  * createShellController 负责把纯 reducer 状态与窗口端口命令串联起来。
@@ -107,6 +115,8 @@ export function createShellController(input: ShellControllerInput) {
    * 所有公开命令都必须先推进 reducer，再统一同步到窗口端口，避免命令分叉。
    */
   let state: ShellState = initialShellState;
+  const now = input.now ?? (() => Date.now());
+  let lastExternalBlurCloseAt: number | null = null;
 
   /**
    * syncShell 负责把当前纯状态投影成窗口层副作用。
@@ -117,6 +127,7 @@ export function createShellController(input: ShellControllerInput) {
     if (state.summonMode === "hidden") {
       input.avatarWindow.applyPresentationMode("hidden");
       input.panelWindow.hide();
+      input.onStateChange?.(state);
       return;
     }
 
@@ -141,6 +152,7 @@ export function createShellController(input: ShellControllerInput) {
     if (state.panelMode === "closed") {
       input.panelWindow.hide();
     }
+    input.onStateChange?.(state);
   }
 
   /**
@@ -176,6 +188,13 @@ export function createShellController(input: ShellControllerInput) {
     },
 
     /**
+     * isPanelOpen 暴露独立人物面板当前是否处于打开态。
+     */
+    isPanelOpen(): boolean {
+      return state.panelMode !== "closed";
+    },
+
+    /**
      * hoverEnter 处理角色悬停进入。
      * 控制器本身不直接改窗口显示策略，而是交给 reducer 推导后统一同步，保证状态机仍是单一事实来源。
      */
@@ -202,6 +221,26 @@ export function createShellController(input: ShellControllerInput) {
       if (state.summonMode !== "hidden") {
         input.avatarWindow.show();
       }
+      syncShell();
+      return state.summonMode;
+    },
+
+    /**
+     * summonAvatar 强制把虚拟形象召回至置顶可见态，供第二实例复用，避免绕过状态机造出僵尸窗口。
+     */
+    summonAvatar(): AvatarSummonMode {
+      state = reduceShellState(state, { type: "avatar.summon_requested" });
+      input.avatarWindow.show();
+      syncShell();
+      return state.summonMode;
+    },
+
+    /**
+     * unpinAvatar 把已置顶的虚拟形象降回普通桌面被动可见态，补齐三态闭环，不再挡住其他工作窗口。
+     */
+    unpinAvatar(): AvatarSummonMode {
+      state = reduceShellState(state, { type: "avatar.passive_requested" });
+      input.avatarWindow.show();
       syncShell();
       return state.summonMode;
     },
@@ -246,6 +285,7 @@ export function createShellController(input: ShellControllerInput) {
      * preferredSide 先沿用当前状态中的偏好方向，后续如果入口事件带入显式方向，也只需要替换这一处调用参数。
      */
     openPanel(view: PanelView) {
+      lastExternalBlurCloseAt = null;
       state = reduceShellState(state, {
         type: "avatar.open_panel_clicked",
         payload: { preferredSide: state.preferredPanelSide, view }
@@ -265,10 +305,30 @@ export function createShellController(input: ShellControllerInput) {
     },
 
     /**
+     * togglePanel 实现“再按收回”：面板已打开（或刚刚被同一次点击引发的失焦关闭）时保持关闭，否则打开。
+     */
+    togglePanel(view: PanelView): boolean {
+      if (state.panelMode !== "closed") {
+        this.closePanelFromUserRequest();
+        return false;
+      }
+      if (
+        lastExternalBlurCloseAt !== null &&
+        now() - lastExternalBlurCloseAt <= PANEL_TOGGLE_AFTER_EXTERNAL_BLUR_MS
+      ) {
+        lastExternalBlurCloseAt = null;
+        return false;
+      }
+      this.openPanel(view);
+      return true;
+    },
+
+    /**
      * closePanelFromUserRequest 处理侧边板关闭按钮或显式 panel:close。
      * 这条路径代表用户主动关闭，不应和外部点击自动关闭共用同一个入口。
      */
     closePanelFromUserRequest() {
+      lastExternalBlurCloseAt = null;
       state = reduceShellState(state, { type: "panel.user_close_requested" });
       syncShell();
     },
@@ -278,6 +338,9 @@ export function createShellController(input: ShellControllerInput) {
      * 控制器只关心最终状态收口，不区分是谁触发了外部关闭守卫。
      */
     closePanelFromExternalBlur() {
+      if (state.panelMode !== "closed") {
+        lastExternalBlurCloseAt = now();
+      }
       state = reduceShellState(state, { type: "panel.external_click_close" });
       syncShell();
     },

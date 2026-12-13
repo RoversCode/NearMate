@@ -9,8 +9,14 @@ import {
   fetchActivities,
   fetchActivityDetail
 } from "../../api/services/activities";
-import { connectControlSocket, type ControlSocketConnection } from "../../lib/controlSocket";
+import {
+  connectControlSocket,
+  type ControlSocketConnection,
+  type ControlSocketHandlers
+} from "../../lib/controlSocket";
 import { isStandardUuid } from "../../lib/uuid";
+
+export type SubscribeControlSocket = (handlers: ControlSocketHandlers) => () => void;
 
 type ActivityDetailState =
   | { status: "idle"; activity: null; errorMessage: null }
@@ -24,7 +30,7 @@ const INITIAL_DETAIL_STATE: ActivityDetailState = {
   activity: null,
   errorMessage: null
 };
-const RESTART_NOTICE = "应用服务已重新启动，未完成的任务已结束。";
+const RESTART_NOTICE = "NearMate 本地服务已重启，未完成的任务已结束。";
 
 /**
  * 管理任务中心的 feature-local HTTP、WebSocket 失效和取消状态。
@@ -38,7 +44,8 @@ const RESTART_NOTICE = "应用服务已重新启动，未完成的任务已结�
  */
 export function useActivitiesRuntime(
   baseUrl: string,
-  selectedActivityId: string | null
+  selectedActivityId: string | null,
+  subscribeSocket?: SubscribeControlSocket
 ) {
   const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null);
   const [isLoadingList, setIsLoadingList] = useState(true);
@@ -199,59 +206,63 @@ export function useActivitiesRuntime(
 
   useEffect(() => {
     let disposed = false;
-    let connection: ControlSocketConnection | null = null;
-
-    const connect = (): void => {
-      connection = connectControlSocket(baseUrl, {
-        onMessage(message) {
-          if (message.type !== "activities.snapshot_changed") {
-            return;
-          }
-          const envelope = readSnapshotEnvelope(message.payload);
-          if (envelope === null) {
-            return;
-          }
-          // 合法快照证明控制连接恢复，清除断线提示。
-          setConnectionMessage(null);
-          const current = snapshotRef.current;
-          if (current !== null && envelope.runtimeId !== current.runtime_id) {
-            // runtime 改变：清空旧任务、取消中占位和旧详情，再重新获取权威快照。
-            resetAfterRuntimeRestart();
-            void loadList();
-            const activityId = selectedActivityIdRef.current;
-            if (activityId !== null) {
-              void loadDetail(activityId);
-            }
-            return;
-          }
-          // 同一 runtime 且通知 revision 不高于当前快照时忽略。
-          if (current !== null && envelope.revision <= current.revision) {
-            return;
-          }
-          // revision 只在单次后端进程内单调递增；更高 revision 使 HTTP 权威数据失效。
-          void loadList({ background: true });
-          const activityId = selectedActivityIdRef.current;
-          // 过期详情页不再跟随无关 Activity 变化反复 loading。
-          if (activityId !== null && detailStateRef.current.status !== "stale") {
-            void loadDetail(activityId, { background: true });
-          }
-        },
-        onClose() {
-          if (disposed) {
-            return;
-          }
-          // 普通断线不改变任务状态；连接恢复后由初始快照重新校准。
-          setConnectionMessage("任务状态连接已断开，正在重连。");
+    const handlers: ControlSocketHandlers = {
+      onMessage(message) {
+        if (message.type !== "activities.snapshot_changed") {
+          return;
         }
-      });
+        const envelope = readSnapshotEnvelope(message.payload);
+        if (envelope === null) {
+          return;
+        }
+        // 合法快照证明控制连接恢复，清除断线提示。
+        setConnectionMessage(null);
+        const current = snapshotRef.current;
+        if (current !== null && envelope.runtimeId !== current.runtime_id) {
+          // runtime 改变：清空旧任务、取消中占位和旧详情，再重新获取权威快照。
+          resetAfterRuntimeRestart();
+          void loadList();
+          const activityId = selectedActivityIdRef.current;
+          if (activityId !== null) {
+            void loadDetail(activityId);
+          }
+          return;
+        }
+        // 同一 runtime 且通知 revision 不高于当前快照时忽略。
+        if (current !== null && envelope.revision <= current.revision) {
+          return;
+        }
+        // revision 只在单次后端进程内单调递增；更高 revision 使 HTTP 权威数据失效。
+        void loadList({ background: true });
+        const activityId = selectedActivityIdRef.current;
+        // 过期详情页不再跟随无关 Activity 变化反复 loading。
+        if (activityId !== null && detailStateRef.current.status !== "stale") {
+          void loadDetail(activityId, { background: true });
+        }
+      },
+      onClose() {
+        if (disposed) {
+          return;
+        }
+        // 普通断线不改变任务状态；连接恢复后由初始快照重新校准。
+        setConnectionMessage("任务状态连接已断开，正在重连。");
+      }
     };
 
-    connect();
+    if (subscribeSocket !== undefined) {
+      const unsubscribe = subscribeSocket(handlers);
+      return () => {
+        disposed = true;
+        unsubscribe();
+      };
+    }
+
+    const connection: ControlSocketConnection = connectControlSocket(baseUrl, handlers);
     return () => {
       disposed = true;
-      connection?.close();
+      connection.close();
     };
-  }, [baseUrl, loadDetail, loadList, resetAfterRuntimeRestart]);
+  }, [baseUrl, loadDetail, loadList, resetAfterRuntimeRestart, subscribeSocket]);
 
   const requestCancel = useCallback(async (activityId: string): Promise<void> => {
     if (cancellingIdsRef.current.has(activityId)) {
@@ -281,6 +292,14 @@ export function useActivitiesRuntime(
     }
   }, [baseUrl, loadDetail, loadList]);
 
+  const dismissRestartMessage = useCallback((): void => {
+    setRestartMessage(null);
+  }, []);
+
+  const dismissCancelError = useCallback((): void => {
+    setCancelErrorMessage(null);
+  }, []);
+
   return {
     snapshot,
     isLoadingList,
@@ -290,6 +309,8 @@ export function useActivitiesRuntime(
     detailState,
     cancellingIds,
     cancelErrorMessage,
+    dismissRestartMessage,
+    dismissCancelError,
     requestCancel,
     reloadList: loadList,
     reloadDetail: selectedActivityId === null

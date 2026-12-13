@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPanelDismissGuard } from "./panelDismissGuard";
 
-type WindowEventName = "blur" | "focus";
+type WindowEventName = "blur" | "focus" | "hide";
 
 /**
  * FakePanelWindow 用最小事件能力模拟侧边板窗口。
@@ -46,6 +46,11 @@ class FakePanelWindow {
   requestFocus(): void {
     this.focused = true;
     this.emit("focus");
+  }
+
+  requestHide(): void {
+    this.focused = false;
+    this.emit("hide");
   }
 
   countListeners(eventName: WindowEventName): number {
@@ -183,6 +188,27 @@ describe("createPanelDismissGuard", () => {
       expect(closePanelFromExternalBlur).not.toHaveBeenCalled();
       expect(panelWindow.countListeners("blur")).toBe(0);
       expect(panelWindow.countListeners("focus")).toBe(0);
+      expect(panelWindow.countListeners("hide")).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("blur 后若面板已由用户显式关闭触发 hide，不会在 80ms 后再次触发外部失焦关闭", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const {
+        panelWindow,
+        closePanelFromExternalBlur
+      } = createHarness({ cursorPoint: { x: 20, y: 20 } });
+
+      panelWindow.requestBlur();
+      await vi.advanceTimersByTimeAsync(20);
+      panelWindow.requestHide();
+      await vi.advanceTimersByTimeAsync(80);
+
+      expect(closePanelFromExternalBlur).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }

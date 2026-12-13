@@ -251,3 +251,229 @@ def test_interrupted_file_download_restores_without_overwriting_voice_state(tmp_
         assert Path(settings.voice_setup_path).read_bytes() == original_voice
     finally:
         service.shutdown()
+
+
+def test_configure_auto_probes_when_capabilities_cache_is_empty(tmp_path: Path) -> None:
+    """重启后无探测缓存时，保存执行方式与目录必须自动按需探测而不报错拦截。"""
+
+    settings = _settings(tmp_path)
+    probe_calls: list[int] = []
+
+    def fake_probe() -> dict[str, object]:
+        probe_calls.append(1)
+        return {
+            "backends": [
+                {"kind": "onnx", "backend": "cpu", "available": True},
+                {"kind": "llama", "backend": "cpu", "available": True},
+            ],
+            "recommendation": {"onnx_provider": "cpu", "llama_backend": "cpu"},
+        }
+
+    service = TtsSetupService(
+        settings=settings,
+        active_card_provider=lambda: None,
+        save_card=lambda _card: None,
+        capability_probe=fake_probe,
+    )
+    try:
+        configured = service.configure(
+            ExecutionConfiguration(
+                selection=ExecutionSelection(onnx_provider="cpu", llama_backend="cpu"),
+                model_directory=str(tmp_path / "models"),
+            )
+        )
+        assert len(probe_calls) == 1
+        assert configured["confirmed"] is True
+        assert configured["selection"] == {"onnx_provider": "cpu", "llama_backend": "cpu"}
+        assert settings.streamvox_llama_backend == "cpu"
+    finally:
+        service.shutdown()
+
+
+def test_catalog_hides_internal_qa_jargon_and_disk_error_uses_gb(tmp_path: Path, monkeypatch) -> None:
+    """模型目录不再暴露内部 QA 文案，磁盘不足报错换算为 GB 并显示可用空间。"""
+
+    import shutil
+    from companion.core.voice_setup_assets import validate_model_directory
+
+    settings = _settings(tmp_path)
+    service = TtsSetupService(
+        settings=settings,
+        active_card_provider=lambda: None,
+        save_card=lambda _card: None,
+    )
+    try:
+        for item in service.catalog_payload()["models"]:
+            assert "数值与实机未验证" not in str(item["verification_status"])
+    finally:
+        service.shutdown()
+
+    monkeypatch.setattr(
+        shutil,
+        "disk_usage",
+        lambda _path: shutil._ntuple_diskusage(10 * 1024**3, 9 * 1024**3, 1 * 1024**3),
+    )
+    try:
+        validate_model_directory(str(tmp_path / "models"), required_bytes=5 * 1024**3)
+    except ValueError as error:
+        assert "1.0 GB" in str(error)
+        assert "5.0 GB" in str(error)
+        assert "字节" not in str(error)
+    else:
+        raise AssertionError("预期抛出磁盘空间不足错误")
+
+
+def test_verify_context_file_missing_does_not_leak_windows_path(tmp_path: Path) -> None:
+    """本地文件缺失触发待修复态时，不向前端泄露绝对路径或英文异常原文。"""
+
+    settings = _settings(tmp_path)
+    service = TtsSetupService(
+        settings=settings,
+        active_card_provider=lambda: None,
+        save_card=lambda _card: None,
+    )
+    service._state = {"phase": "ready", "is_ready": True, "model_id": "s2-pro-4b-gguf"}
+    service._verify_context = lambda: (_ for _ in ()).throw(  # type: ignore[method-assign]
+        FileNotFoundError(2, "No such file", "C:\\Users\\secret\\models\\preview.wav")
+    )
+    try:
+        status = service.status_payload()
+        assert status["phase"] == "repair_required"
+        assert "secret" not in str(status["error"])
+        assert "C:\\" not in str(status["error"])
+        assert "缺失" in str(status["error"])
+    finally:
+        service.shutdown()
+
+
+def test_configure_checks_idle_before_probing_deduplicates_probes_and_releases_mutation_lock(
+    tmp_path: Path,
+) -> None:
+    """运行中拒绝配置不得白跑硬件探测；并发首次配置单飞探测且不占用全局配置变更锁。"""
+
+    import asyncio
+    from concurrent.futures import Future
+    import threading
+    from types import SimpleNamespace
+
+    from companion.core.application.errors import StateConflict
+    from companion.core.application.runtime_reconfiguration import (
+        RuntimeReconfigurationCoordinator,
+    )
+    from companion.core.tts_setup_service import _format_tts_user_error
+    from companion.llm.config import LlmSettings
+
+    settings = _settings(tmp_path)
+    settings.llm = LlmSettings.model_validate(
+        {
+            "schema_version": 2,
+            "credentials": {
+                "deepseek": {"base_url": "https://api.deepseek.com/v1", "api_key": "k1"},
+                "qwen": {
+                    "base_url": "https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+                    "api_key": "k2",
+                },
+            },
+            "role_bindings": {
+                "foreground": "deepseek:deepseek-flash:chat",
+                "summary": "deepseek:deepseek-flash:chat",
+                "cognitive": "qwen:qwen3.6-plus:chat",
+                "character_authoring": None,
+            },
+        }
+    )
+
+    probe_started = threading.Event()
+    release_probe = threading.Event()
+    probe_calls: list[bool] = []
+    mutation_lock_states: list[bool] = []
+    coordinator_holder: list[RuntimeReconfigurationCoordinator] = []
+
+    def controlled_probe() -> dict[str, object]:
+        probe_calls.append(True)
+        if coordinator_holder:
+            mutation_lock_states.append(
+                coordinator_holder[0]._configuration_mutation_lock.locked()
+            )
+        probe_started.set()
+        assert release_probe.wait(timeout=3.0)
+        return {
+            "backends": [
+                {"kind": "onnx", "backend": "cpu", "available": True},
+                {"kind": "llama", "backend": "cpu", "available": True},
+            ],
+            "recommendation": {"onnx_provider": "cpu", "llama_backend": "cpu"},
+        }
+
+    service = TtsSetupService(
+        settings=settings,
+        active_card_provider=lambda: None,
+        save_card=lambda _card: None,
+        capability_probe=controlled_probe,
+    )
+    try:
+        # 1. 有未完成的语音任务时，configure 必须在拉起探测子进程前直接抛 StateConflict。
+        running_future: Future[None] = Future()
+        service._future = running_future
+        try:
+            service.configure(
+                ExecutionConfiguration(
+                    selection=ExecutionSelection(onnx_provider="cpu", llama_backend="cpu"),
+                    model_directory=str(tmp_path / "models"),
+                )
+            )
+        except StateConflict:
+            pass
+        else:
+            raise AssertionError("任务运行中调用 configure 应当抛出 StateConflict")
+        assert probe_calls == []
+        running_future.set_result(None)
+        service._future = None
+
+        # 2. 通过 RuntimeReconfigurationCoordinator 并发触发时，探测不在全局配置锁内且单飞执行。
+        coordinator = RuntimeReconfigurationCoordinator(
+            settings=settings,
+            hub=SimpleNamespace(  # type: ignore[arg-type]
+                bootstrap=SimpleNamespace(status_payload=lambda: {"voice": {"is_ready": False}}),
+                publisher=lambda _domain: SimpleNamespace(publish_ephemeral=lambda _e: asyncio.sleep(0)),
+                publish_application_status=lambda: asyncio.sleep(0),
+            ),
+            realtime_input_runtime_owner=SimpleNamespace(shutdown=lambda: None),  # type: ignore[arg-type]
+            assistant_process_supervisor=SimpleNamespace(  # type: ignore[arg-type]
+                detach_for_shutdown=lambda: None,
+                shutdown=lambda: None,
+            ),
+            activity_service=SimpleNamespace(),  # type: ignore[arg-type]
+            background_agent_interactions=SimpleNamespace(),  # type: ignore[arg-type]
+            interrupt_runtime_activities=lambda _epoch: [],
+            release_runtime_memory_compaction=lambda _epoch: False,
+            restart_livekit_media_session=lambda: asyncio.sleep(0, result=False),
+            tts_setup=service,
+        )
+        coordinator_holder.append(coordinator)
+
+        config = ExecutionConfiguration(
+            selection=ExecutionSelection(onnx_provider="cpu", llama_backend="cpu"),
+            model_directory=str(tmp_path / "models"),
+        )
+
+        async def run_concurrent_configure() -> None:
+            task1 = asyncio.create_task(coordinator.configure_voice_execution(config))
+            task2 = asyncio.create_task(coordinator.configure_voice_execution(config))
+            assert await asyncio.to_thread(probe_started.wait, 3.0)
+            assert coordinator._configuration_mutation_lock.locked() is False
+            release_probe.set()
+            res1, res2 = await asyncio.gather(task1, task2)
+            assert res1["confirmed"] is True
+            assert res2["confirmed"] is True
+
+        asyncio.run(run_concurrent_configure())
+        assert len(probe_calls) == 1
+        assert mutation_lock_states == [False]
+
+        # 3. _format_tts_user_error 必须拦截 UNC 路径和夹带中文名的英文 ValueError。
+        assert "nas" not in _format_tts_user_error(ValueError(r"模型校验失败 \\nas\语音\m.gguf"))
+        assert "Invalid" not in _format_tts_user_error(ValueError("Invalid role '火花': missing token"))
+    finally:
+        release_probe.set()
+        service.shutdown()

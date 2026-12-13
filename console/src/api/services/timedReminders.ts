@@ -2,7 +2,7 @@ import {
   parseTimedReminderSnapshot,
   type TimedReminderSnapshot
 } from "../contracts/timedReminders";
-import { readHttpErrorDetail } from "../httpClient";
+import { normalizeFetchError, readHttpErrorDetail } from "../httpClient";
 
 export type TimedReminderUpdate = {
   content?: string;
@@ -39,7 +39,12 @@ export async function fetchTimedReminders(
   baseUrl: string,
   signal?: AbortSignal
 ): Promise<TimedReminderSnapshot> {
-  const response = await fetch(buildUrl(baseUrl, "/api/timed-reminders"), { signal });
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(baseUrl, "/api/timed-reminders"), { signal });
+  } catch (error) {
+    throw normalizeFetchError(error, "读取定时提醒失败");
+  }
   await assertOk(response, "读取定时提醒失败");
   return parseTimedReminderSnapshot(await response.json());
 }
@@ -57,14 +62,19 @@ export async function updateTimedReminder(
   if (Object.keys(body).length === 0) {
     throw new Error("修改提醒时至少需要一个变化字段。");
   }
-  const response = await fetch(
-    buildUrl(baseUrl, `/api/timed-reminders/${encodeURIComponent(reminderId)}`),
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
-    }
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      buildUrl(baseUrl, `/api/timed-reminders/${encodeURIComponent(reminderId)}`),
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      }
+    );
+  } catch (error) {
+    throw normalizeFetchError(error, "修改提醒失败");
+  }
   if (response.ok) {
     return;
   }
@@ -73,10 +83,15 @@ export async function updateTimedReminder(
 
 /** 取消一条仍在等待触发的记录。 */
 export async function cancelTimedReminder(baseUrl: string, reminderId: string): Promise<void> {
-  const response = await fetch(
-    buildUrl(baseUrl, `/api/timed-reminders/${encodeURIComponent(reminderId)}`),
-    { method: "DELETE" }
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      buildUrl(baseUrl, `/api/timed-reminders/${encodeURIComponent(reminderId)}`),
+      { method: "DELETE" }
+    );
+  } catch (error) {
+    throw normalizeFetchError(error, "取消提醒失败");
+  }
   if (response.ok) {
     return;
   }
@@ -89,11 +104,16 @@ export async function dismissTimedReminders(
   runtimeId: string,
   reminderIds: readonly string[]
 ): Promise<DismissTimedRemindersResult> {
-  const response = await fetch(buildUrl(baseUrl, "/api/timed-reminders/dismiss"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ runtime_id: runtimeId, reminder_ids: reminderIds })
-  });
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(baseUrl, "/api/timed-reminders/dismiss"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runtime_id: runtimeId, reminder_ids: reminderIds })
+    });
+  } catch (error) {
+    throw normalizeFetchError(error, "关闭提醒失败");
+  }
   if (!response.ok) {
     throw await mutationError(response, "关闭");
   }
@@ -123,15 +143,21 @@ async function assertOk(response: Response, label: string): Promise<void> {
   );
 }
 
-/** 把写接口状态收敛成用户可以直接理解的提示。 */
+/** 把写接口状态收敛成用户可以直接理解的提示；422 优先透出后端安全业务校验原因。 */
 async function mutationError(
   response: Response,
   action: "修改" | "取消" | "关闭"
 ): Promise<Error> {
+  if (response.status === 422) {
+    const detail = await readHttpErrorDetail(response);
+    return new TimedReminderApiError(
+      422,
+      detail !== "HTTP 422" ? detail : "提醒内容或时间无效，请检查后重试。"
+    );
+  }
   const messageByStatus: Partial<Record<number, string>> = {
     404: "提醒已不在本次运行中。",
     409: `提醒状态已经变化，当前不能${action}。`,
-    422: "提醒内容或时间无效，请检查后重试。",
     503: "提醒运行时暂不可用，请稍后重试。"
   };
   return new TimedReminderApiError(

@@ -135,7 +135,7 @@ describe("bootstrap shell lifecycle", () => {
     expect(controllerMock.endDrag).toHaveBeenCalledOnce();
   });
 
-  it("召回桌宠入口时会同步恢复折叠态聊天按钮且不抢焦点", async () => {
+  it("召回桌宠入口时不强行隐藏已展开的聊天窗且不抢焦点", async () => {
     const harness = await setupBootstrapHarness();
     const trayRuntimeInput = harness.trayRuntimeInput as { toggleAvatarVisibility(): void } | null;
 
@@ -150,12 +150,10 @@ describe("bootstrap shell lifecycle", () => {
     expect(trayRuntimeInput).not.toBeNull();
     trayRuntimeInput?.toggleAvatarVisibility();
 
-    // collapsed 现在是隐藏态，桌面不再保留独立聊天浮球的几何位置。
+    // 召回置顶只确保虚拟形象浮到前方，不破坏用户已展开的聊天窗也不抢走系统焦点。
     expect(harness.chatWindow.setBounds).not.toHaveBeenCalled();
-    expect(harness.chatWindow.webContents.send).toHaveBeenCalledWith("chat:mode-requested", {
-      mode: "collapsed"
-    });
-    expect(harness.chatWindow.hide).toHaveBeenCalledOnce();
+    expect(harness.chatWindow.webContents.send).not.toHaveBeenCalled();
+    expect(harness.chatWindow.hide).not.toHaveBeenCalled();
     expect(harness.chatWindow.showInactive).not.toHaveBeenCalled();
     expect(harness.chatWindow.moveTop).not.toHaveBeenCalled();
     expect(harness.chatWindow.show).not.toHaveBeenCalled();
@@ -801,6 +799,7 @@ describe("bootstrap shell lifecycle", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }))
@@ -867,6 +866,7 @@ describe("bootstrap shell lifecycle", () => {
         notifyMaterialWarning,
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }))

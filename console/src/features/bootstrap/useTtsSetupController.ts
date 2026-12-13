@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BootstrapStatus, TtsModelDescriptor, TtsSetupTask } from "../../api/contracts/bootstrap";
 import type { TtsCapabilities, TtsConfiguration, TtsExecutionSelection } from "../../api/contracts/ttsSetup";
 import { cancelTtsModelDownload, cancelTtsSetup, confirmTtsSetup, fetchTtsConfiguration, fetchTtsModelDownloadStatus, fetchTtsModels, fetchTtsPreview, fetchTtsSetupStatus, probeTtsCapabilities, retryTtsModelDownload, retryTtsSetup, saveTtsConfiguration, startTtsModelDownload, startTtsSetup } from "../../api/services/bootstrap";
@@ -10,7 +10,7 @@ const ACTIVE_PHASES = new Set(["queued", "download", "copy", "verify", "publish"
  * 让首次配置与正式模型管理共用任务状态、恢复试听和明确提交动作。
  *
  * Args:
- *   baseUrl: Backend 控制面地址。
+ *   baseUrl: NearMate 本地服务地址。
  *   onStatusChange: 确认音色后接收完整 Bootstrap 状态。
  * Returns:
  *   面板需要的权威状态、用户草稿和明确操作。
@@ -29,6 +29,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
   const [actionError, setActionError] = useState<string | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [busy, setBusy] = useState(true);
+  const [probing, setProbing] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [hasPlayedPreview, setHasPlayedPreview] = useState(false);
   const generation = useRef(0);
@@ -45,7 +46,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
     const current = ++generation.current;
     actionInFlight.current = false;
     revision.current += 1;
-    setBusy(true); setInitialError(null); setPollError(null); setActionError(null);
+    setBusy(true); setProbing(false); setInitialError(null); setPollError(null); setActionError(null);
     setModels([]); setConfiguration(null); setCapabilities(null); setSelection(null); setModelDirectory(""); setSelectedModel("");
     setTask(null); setDownloadTask(null); setPreviewUrl(null); setHasPlayedPreview(false);
     void Promise.all([fetchTtsModels(baseUrl), fetchTtsConfiguration(baseUrl), fetchTtsSetupStatus(baseUrl)])
@@ -107,17 +108,20 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
     return () => { disposed = true; clearTimeout(timer); };
   }, [baseUrl, downloadTask?.task_id, downloadRunning, busy]);
 
-  useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
+  useEffect(() => () => { if (previewUrl && typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(previewUrl); }, [previewUrl]);
 
   /**
    * 将操作期间的迟到状态挡在提交边界之外，避免取消后恢复成旧下载进度。
    * Args:
    *   operation: 用户明确触发的一次请求；提交界面状态前检查其请求资格是否仍有效。
-   *   affectsVoice: 操作是否改变当前语音；纯下载失败不能清除现有试听或就绪任务。
+   *   failureRecovery: voice 表示清空旧状态后回读语音任务，voice-preserve 表示保留当前任务兜底并回读语音状态（如试听 409 资格失效或网络闪断），download 表示回读文件下载任务，none 表示纯只读请求失败时不改写任务。
    * Returns:
    *   请求已被服务端接纳且仍属于当前页面时为 true；失败、无效或重复动作均为 false。
    */
-  async function perform(operation: (isCurrent: () => boolean) => Promise<boolean>, affectsVoice = true): Promise<boolean> {
+  async function perform(
+    operation: (isCurrent: () => boolean) => Promise<boolean>,
+    failureRecovery: "voice" | "voice-preserve" | "download" | "none" = "voice"
+  ): Promise<boolean> {
     if (busy || actionInFlight.current) return false;
     const current = generation.current;
     const actionRevision = ++revision.current;
@@ -128,12 +132,17 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
     catch (exception) {
       if (!isCurrent()) return false;
       setActionError(exception instanceof Error ? exception.message : String(exception));
+      if (failureRecovery === "none") {
+        return false;
+      }
       // 失败响应不代表服务端没有接纳动作；只读一次真实状态，绝不自动重复下载或确认。
-      if (affectsVoice) { setTask(null); setPreviewUrl(null); setHasPlayedPreview(false); }
+      if (failureRecovery === "voice") { setTask(null); setPreviewUrl(null); setHasPlayedPreview(false); }
+      if (failureRecovery === "voice-preserve") { setPreviewUrl(null); setHasPlayedPreview(false); }
       try {
-        const currentTask = await (affectsVoice ? fetchTtsSetupStatus(baseUrl) : fetchTtsModelDownloadStatus(baseUrl));
+        const isVoiceRecovery = failureRecovery === "voice" || failureRecovery === "voice-preserve";
+        const currentTask = await (isVoiceRecovery ? fetchTtsSetupStatus(baseUrl) : fetchTtsModelDownloadStatus(baseUrl));
         if (isCurrent()) {
-          if (affectsVoice) setTask(currentTask);
+          if (isVoiceRecovery) setTask(currentTask);
           else setDownloadTask(currentTask);
           setPollError(null);
         }
@@ -159,19 +168,34 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
     capabilities.backends.some(item => item.kind === "onnx" && item.backend === selection.onnx_provider && item.available) &&
     capabilities.backends.some(item => item.kind === "llama" && item.backend === selection.llama_backend && item.available);
 
+  const resetConfigurationDraft = useCallback(() => {
+    if (!configuration) return;
+    setSelection(configuration.selection);
+    setModelDirectory(configuration.model_directory);
+    setActionError(null);
+  }, [configuration]);
+
   return {
     models, configuration, capabilities, selection, setSelection, modelDirectory, setModelDirectory,
-    selectedModel, setSelectedModel, task, downloadTask, downloadRunning, anyTaskRunning, error, initialError, pollError, actionError, busy, running, previewUrl, hasPlayedPreview,
+    selectedModel, setSelectedModel, task, downloadTask, downloadRunning, anyTaskRunning, error, initialError, pollError, actionError, busy, probing, running, previewUrl, hasPlayedPreview, reloadVersion,
     reload: () => setReloadVersion(value => value + 1),
-    markPreviewPlayed: () => setHasPlayedPreview(true), configurationMatches, selectedBackendsAvailable,
+    markPreviewPlayed: () => setHasPlayedPreview(true),
+    resetConfigurationDraft,
+    isAbsoluteDirectory,
+    configurationMatches, selectedBackendsAvailable,
     canSaveConfiguration: selectedBackendsAvailable && isAbsoluteDirectory && !anyTaskRunning && !busy,
     probe: () => perform(async isCurrent => {
       if (anyTaskRunning) return false;
-      const result = await probeTtsCapabilities(baseUrl);
-      if (!isCurrent()) return false;
-      setCapabilities(result);
-      return true;
-    }),
+      setProbing(true);
+      try {
+        const result = await probeTtsCapabilities(baseUrl);
+        if (!isCurrent()) return false;
+        setCapabilities(result);
+        return true;
+      } finally {
+        if (isCurrent()) setProbing(false);
+      }
+    }, "none"),
     saveConfiguration: () => perform(async isCurrent => {
       if (!selection || !isAbsoluteDirectory || anyTaskRunning) return false;
       const config = await saveTtsConfiguration(baseUrl, { schema_version: 1, selection, model_directory: modelDirectory.trim() });
@@ -213,7 +237,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
       if (!isCurrent()) return false;
       setPreviewUrl(URL.createObjectURL(preview)); setHasPlayedPreview(false);
       return true;
-    }),
+    }, "voice-preserve"),
     confirm: () => perform(async isCurrent => {
       if (!task?.task_id || !task.can_confirm || !configurationMatches || !hasPlayedPreview || anyTaskRunning) return false;
       const status = await confirmTtsSetup(baseUrl, task.task_id);
@@ -234,7 +258,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
       if (!isCurrent()) return false;
       setModels(catalog.models); setDownloadTask(catalog.download_task);
       return true;
-    }, false),
+    }, "none"),
     download: (modelId: string) => perform(async isCurrent => {
       if (!configurationMatches || anyTaskRunning || !models.some(model => model.model_id === modelId && model.download_available)) return false;
       const status = await startTtsModelDownload(baseUrl, modelId);
@@ -247,20 +271,20 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
       }
       setDownloadTask(status); setPollError(null);
       return true;
-    }, false),
+    }, "download"),
     cancelDownload: () => perform(async isCurrent => {
       if (!downloadTask?.task_id || !downloadTask.can_cancel) return false;
       const status = await cancelTtsModelDownload(baseUrl, downloadTask.task_id);
       if (!isCurrent()) return false;
       setDownloadTask(status); setPollError(null);
       return true;
-    }, false),
+    }, "download"),
     retryDownload: () => perform(async isCurrent => {
       if (!downloadTask?.task_id || !downloadTask.can_retry || !configurationMatches || anyTaskRunning) return false;
       const status = await retryTtsModelDownload(baseUrl, downloadTask.task_id);
       if (!isCurrent()) return false;
       setDownloadTask(status); setPollError(null);
       return true;
-    }, false)
+    }, "download")
   };
 }

@@ -1,12 +1,19 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
+  Bell,
   BellOff,
+  BellRing,
+  CheckCircle2,
   ChevronRight,
-  Circle,
   CircleAlert,
+  CircleHelp,
+  CircleX,
+  Clock3,
   ListChecks,
+  LoaderCircle,
   Sparkles,
-  WalletCards
+  WalletCards,
+  X
 } from "lucide-react";
 import {
   MAX_TIMED_REMINDER_CONTENT_LENGTH,
@@ -18,8 +25,14 @@ import type { ChatRuntime, ChatVoiceState } from "./useChatRuntime";
 import { ChatVoiceOrb } from "./ChatVoiceOrb";
 import type { LlmAccountStatusSnapshot, LlmAccountProvider } from "./llmAccountStatus";
 import type { CompanionStatusPresentation } from "../companion/companionStatus";
+import { useInlineConfirm } from "./useInlineConfirm";
 
 type Workspace = ChatRuntime["workspace"];
+
+export type PendingActivityInteraction = {
+  requestId: string;
+  kind: "permission" | "question";
+};
 
 /**
  * ChatStatusRail 投影当前角色、语音、模型账户、活动任务、提醒和已启用 Skill。
@@ -35,6 +48,8 @@ export function ChatStatusRail(props: {
   companionStatus?: CompanionStatusPresentation;
   workspace: Workspace;
   llmAccountStatus?: LlmAccountStatusSnapshot;
+  pendingInteractionsByActivityId?: ReadonlyMap<string, PendingActivityInteraction>;
+  onFocusInteraction?(requestId: string): void;
 }) {
   const llmAccountStatus = props.llmAccountStatus ?? props.workspace.llmAccountStatus;
   // 厂商错误会随 HTTP 200 返回，重试入口必须同时检查账户状态和传输错误。
@@ -51,20 +66,27 @@ export function ChatStatusRail(props: {
     <aside className="chat-status-rail" aria-label="当前状态">
       <ChatVoiceOrb state={props.voiceState} companionName={props.companionName} companionStatus={props.companionStatus} />
       {props.workspace.runtimeRestartMessage ? (
-        <p className="chat-status-notice" role="status">
+        <div className="chat-status-notice" role="status">
           <CircleAlert size={14} aria-hidden="true" />
-          {props.workspace.runtimeRestartMessage}
-        </p>
-      ) : null}
-      {props.workspace.errors.activity || props.workspace.errors.reminder ? (
-        <p className="chat-status-error" role="status">
-          {props.workspace.errors.activity ?? props.workspace.errors.reminder}
-        </p>
+          <span>{props.workspace.runtimeRestartMessage}</span>
+          {props.workspace.dismissRuntimeRestartMessage ? (
+            <button
+              type="button"
+              className="chat-status-dismiss"
+              aria-label="关闭重启提示"
+              title="关闭"
+              onClick={props.workspace.dismissRuntimeRestartMessage}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       ) : null}
       <StatusGroup
         icon={<WalletCards size={15} aria-hidden="true" />}
         title="模型账户余额"
         count={llmAccountStatus?.providers.length ?? null}
+        attentionTokens={hasLlmAccountError ? ["llm-error"] : []}
       >
         {props.workspace.llmAccountStatusError ? (
           <div role="status">
@@ -93,7 +115,22 @@ export function ChatStatusRail(props: {
         icon={<ListChecks size={15} aria-hidden="true" />}
         title="进行中的任务"
         count={props.workspace.activitySnapshot.active.length}
+        attentionTokens={[
+          ...props.workspace.activitySnapshot.active.map(item => `active:${item.activity_id}`),
+          ...props.workspace.activitySnapshot.active
+            .filter(item => item.status === "waiting_user")
+            .map(item => `waiting:${item.activity_id}`),
+          ...(props.workspace.errors.activity ? [`error:${props.workspace.errors.activity}`] : [])
+        ]}
       >
+        {props.workspace.errors.activity ? (
+          <GroupErrorBanner
+            message={props.workspace.errors.activity}
+            onDismiss={props.workspace.clearWorkspaceError
+              ? () => props.workspace.clearWorkspaceError?.("activity")
+              : undefined}
+          />
+        ) : null}
         {props.workspace.activitySnapshot.active.length === 0 ? (
           <StatusEmpty message="当前没有活动任务" />
         ) : props.workspace.activitySnapshot.active.map(activity => (
@@ -102,16 +139,31 @@ export function ChatStatusRail(props: {
             activity={activity}
             now={now}
             requesting={props.workspace.requestingActivityIds.has(activity.activity_id)}
+            pendingInteraction={props.pendingInteractionsByActivityId?.get(activity.activity_id)}
+            onFocusInteraction={props.onFocusInteraction}
             onCancel={() => void props.workspace.requestCancelActivity(activity.activity_id)}
             onDetail={() => props.workspace.openActivityDetail(activity.activity_id)}
           />
         ))}
       </StatusGroup>
       <StatusGroup
-        icon={<BellOff size={15} aria-hidden="true" />}
+        icon={ringing.length > 0 ? <BellRing size={15} aria-hidden="true" /> : <Bell size={15} aria-hidden="true" />}
         title="提醒"
         count={props.workspace.reminderSnapshot.active.length}
+        attentionTokens={[
+          ...props.workspace.reminderSnapshot.active.map(item => `active:${item.reminder_id}`),
+          ...ringing.map(item => `ringing:${item.reminder_id}`),
+          ...(props.workspace.errors.reminder ? [`error:${props.workspace.errors.reminder}`] : [])
+        ]}
       >
+        {props.workspace.errors.reminder ? (
+          <GroupErrorBanner
+            message={props.workspace.errors.reminder}
+            onDismiss={props.workspace.clearWorkspaceError
+              ? () => props.workspace.clearWorkspaceError?.("reminder")
+              : undefined}
+          />
+        ) : null}
         {ringing.length > 0 ? (
           <RingingReminderGroup
             reminders={ringing}
@@ -159,6 +211,25 @@ export function ChatStatusRail(props: {
   );
 }
 
+function GroupErrorBanner(props: { message: string; onDismiss?(): void }) {
+  return (
+    <div className="chat-status-error" role="status">
+      <span>{props.message}</span>
+      {props.onDismiss ? (
+        <button
+          type="button"
+          className="chat-status-dismiss"
+          aria-label="关闭错误提示"
+          title="关闭"
+          onClick={props.onDismiss}
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function LlmAccountCard(props: { provider: LlmAccountProvider }) {
   const { provider } = props;
   const balanceText = provider.status === "available"
@@ -191,15 +262,34 @@ function StatusGroup(props: {
   icon: ReactNode;
   title: string;
   count: number | null;
+  attentionTokens?: readonly string[];
   children: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(true);
+  const previousTokensRef = useRef<Set<string>>(new Set(props.attentionTokens ?? []));
+
+  useEffect(() => {
+    const currentTokens = props.attentionTokens ?? [];
+    // 用户曾手动折叠某分组，但一旦出现新增任务/提醒、提醒转响铃、任务转等待用户或组内报错，自动展开确保不漏看关键操作。
+    const hasNewAttentionToken = currentTokens.some(token => !previousTokensRef.current.has(token));
+    if (hasNewAttentionToken) {
+      setExpanded(true);
+    }
+    previousTokensRef.current = new Set(currentTokens);
+  }, [props.attentionTokens]);
+
   return (
-    <section className="chat-status-group" data-count={props.count}>
-      <div className="chat-status-group-heading">
+    <section className="chat-status-group" data-count={props.count} data-expanded={expanded ? "true" : "false"}>
+      <button
+        type="button"
+        className="chat-status-group-heading"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(current => !current)}
+      >
         <h2>{props.icon}<span>{props.title}</span><span className="chat-status-group-count">{props.count ?? "—"}</span></h2>
         <ChevronRight className="chat-status-group-chevron" size={17} aria-hidden="true" />
-      </div>
-      <div className="chat-status-group-body">{props.children}</div>
+      </button>
+      {expanded ? <div className="chat-status-group-body">{props.children}</div> : null}
     </section>
   );
 }
@@ -218,27 +308,84 @@ function ActivityCard(props: {
   activity: ActivityCompact;
   now: number;
   requesting: boolean;
+  pendingInteraction?: PendingActivityInteraction;
+  onFocusInteraction?(requestId: string): void;
   onCancel(): void;
   onDetail(): void;
 }) {
-  const { activity } = props;
+  const { activity, pendingInteraction } = props;
+  const cancelConfirm = useInlineConfirm();
   const isActive = activity.finished_at === null;
   const canCancel = isActive && activity.can_cancel && !props.requesting;
+  const isCancelArmed = cancelConfirm.isArmed();
+  const activeStatusText = activity.status === "waiting_user"
+    ? (pendingInteraction?.kind === "permission"
+      ? "等你授权"
+      : pendingInteraction?.kind === "question"
+        ? "等你补充"
+        : "等待你处理")
+    : statusLabel(activity.status);
+  const durationText = isActive ? formatSafeDuration(activity.started_at, props.now) : null;
+  const timeOrStatusLine = isActive
+    ? [activeStatusText, durationText].filter(Boolean).join(" · ")
+    : statusLabel(activity.status);
+  const cancelDisabledTitle = props.requesting
+    ? "正在提交取消请求"
+    : !activity.can_cancel
+      ? (activity.status === "cancelling" ? "任务正在取消中" : "任务当前阶段不可取消")
+      : undefined;
+
+  const StatusIcon = activity.status === "waiting_user"
+    ? CircleHelp
+    : activity.status === "cancelling" || activity.status === "failed" || activity.status === "cancelled"
+      ? CircleX
+      : isActive
+        ? LoaderCircle
+        : CheckCircle2;
+
   return (
     <article className="chat-status-card chat-activity-card" data-status={activity.status}>
       <div className="chat-status-card-main">
-        <span className="chat-status-card-icon" aria-hidden="true"><Circle size={22} strokeWidth={1.8} /></span>
+        <span className="chat-status-card-icon" data-status={activity.status} aria-hidden="true">
+          <StatusIcon
+            size={19}
+            strokeWidth={1.8}
+            className={isActive && activity.status === "running" ? "chat-spin" : undefined}
+          />
+        </span>
         <div className="chat-status-card-copy">
           <strong title={activity.goal_summary}>{activity.goal_summary || activity.type_label}</strong>
           <span>{[activity.type_label, activity.stage_label].filter(Boolean).join(" · ")}</span>
         </div>
       </div>
-      <small className="chat-status-card-time">{isActive ? formatDuration(Math.max(0, props.now - Date.parse(activity.started_at ?? ""))) : statusLabel(activity.status)}</small>
+      <small className="chat-status-card-time">{timeOrStatusLine}</small>
       <div className="chat-status-card-actions">
+        {activity.status === "waiting_user" && pendingInteraction && props.onFocusInteraction ? (
+          <button
+            type="button"
+            className="chat-status-action-primary"
+            onClick={() => props.onFocusInteraction?.(pendingInteraction.requestId)}
+          >
+            去处理
+          </button>
+        ) : null}
         <button type="button" onClick={props.onDetail}>详情</button>
         {isActive ? (
-          <button type="button" disabled={!canCancel} onClick={props.onCancel}>
-            {props.requesting ? "取消中" : "取消"}
+          <button
+            type="button"
+            className={isCancelArmed ? "chat-status-action-danger-confirm" : "chat-status-action-danger"}
+            disabled={!canCancel}
+            title={cancelDisabledTitle}
+            onClick={() => {
+              if (!isCancelArmed) {
+                cancelConfirm.arm();
+                return;
+              }
+              cancelConfirm.reset();
+              props.onCancel();
+            }}
+          >
+            {props.requesting ? "取消中" : isCancelArmed ? "确认取消？" : "取消"}
           </button>
         ) : null}
       </div>
@@ -279,6 +426,7 @@ function ReminderCard(props: {
   const [content, setContent] = useState(props.reminder.content);
   const [triggerAt, setTriggerAt] = useState(() => toDateTimeLocal(props.reminder.trigger_at));
   const [error, setError] = useState<string | null>(null);
+  const cancelConfirm = useInlineConfirm();
 
   useEffect(() => {
     if (!editing) {
@@ -320,11 +468,45 @@ function ReminderCard(props: {
     }
   }
 
+  function handleEditKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      setEditing(false);
+      setError(null);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void save();
+    }
+  }
+
   if (editing) {
     return (
       <article className="chat-status-card chat-reminder-card" data-status="scheduled">
-        <label>内容<input value={content} disabled={props.requesting} onChange={event => setContent(event.currentTarget.value)} /></label>
-        <label>时间<input type="datetime-local" step={1} value={triggerAt} disabled={props.requesting} onChange={event => setTriggerAt(event.currentTarget.value)} /></label>
+        <label>
+          内容
+          <input
+            value={content}
+            disabled={props.requesting}
+            onChange={event => setContent(event.currentTarget.value)}
+            onKeyDown={handleEditKeyDown}
+          />
+        </label>
+        <label>
+          时间
+          <input
+            type="datetime-local"
+            step={1}
+            value={triggerAt}
+            disabled={props.requesting}
+            onChange={event => setTriggerAt(event.currentTarget.value)}
+            onKeyDown={handleEditKeyDown}
+          />
+        </label>
         {error ? <small className="chat-status-inline-error">{error}</small> : null}
         <div className="chat-status-card-actions">
           <button type="button" disabled={props.requesting} onClick={() => void save()}>{props.requesting ? "保存中" : "保存"}</button>
@@ -334,19 +516,51 @@ function ReminderCard(props: {
     );
   }
 
+  const isCancelArmed = cancelConfirm.isArmed();
+  const triggerTimestamp = Date.parse(props.reminder.trigger_at);
+  const countdownText = Number.isFinite(triggerTimestamp)
+    ? `还有 ${formatCountdown(Math.max(0, triggerTimestamp - props.now))}`
+    : null;
   return (
     <article className="chat-status-card chat-reminder-card" data-status={props.reminder.state}>
       <div className="chat-status-card-main">
-        <span className="chat-status-card-icon" aria-hidden="true"><Circle size={22} strokeWidth={1.8} /></span>
+        <span className="chat-status-card-icon" aria-hidden="true"><Clock3 size={18} strokeWidth={1.8} /></span>
         <div className="chat-status-card-copy">
           <strong title={props.reminder.content}>{props.reminder.content}</strong>
           <span>{formatReminderTime(props.reminder.trigger_at)}</span>
         </div>
       </div>
-      <small className="chat-status-card-time">还有 {formatCountdown(Math.max(0, Date.parse(props.reminder.trigger_at) - props.now))}</small>
+      {countdownText ? <small className="chat-status-card-time">{countdownText}</small> : null}
       <div className="chat-status-card-actions">
-        {props.reminder.can_modify ? <button type="button" disabled={props.requesting} onClick={() => setEditing(true)}>修改</button> : null}
-        {props.reminder.can_cancel ? <button type="button" disabled={props.requesting} onClick={props.onCancel}>{props.requesting ? "处理中" : "取消"}</button> : null}
+        {props.reminder.can_modify ? (
+          <button
+            type="button"
+            disabled={props.requesting}
+            onClick={() => {
+              cancelConfirm.reset();
+              setEditing(true);
+            }}
+          >
+            修改
+          </button>
+        ) : null}
+        {props.reminder.can_cancel ? (
+          <button
+            type="button"
+            className={isCancelArmed ? "chat-status-action-danger-confirm" : "chat-status-action-danger"}
+            disabled={props.requesting}
+            onClick={() => {
+              if (!isCancelArmed) {
+                cancelConfirm.arm();
+                return;
+              }
+              cancelConfirm.reset();
+              props.onCancel();
+            }}
+          >
+            {props.requesting ? "处理中" : isCancelArmed ? "确认取消？" : "取消"}
+          </button>
+        ) : null}
       </div>
     </article>
   );
@@ -364,14 +578,25 @@ function useCurrentTime(enabled: boolean): number {
 
 function statusLabel(status: ActivityCompact["status"]): string {
   return {
-    running: "运行中",
-    waiting_user: "等待输入",
+    running: "执行中",
+    waiting_user: "等待你处理",
     cancelling: "取消中",
     completed: "已完成",
-    failed: "失败",
+    failed: "执行失败",
     cancelled: "已取消",
     interrupted: "已中断"
   }[status];
+}
+
+function formatSafeDuration(startedAt: string | null, now: number): string | null {
+  if (!startedAt) {
+    return null;
+  }
+  const parsed = Date.parse(startedAt);
+  if (!Number.isFinite(parsed)) {
+    return null;
+  }
+  return formatDuration(Math.max(0, now - parsed));
 }
 
 function formatDuration(value: number): string {
@@ -380,9 +605,13 @@ function formatDuration(value: number): string {
 }
 
 function formatReminderTime(value: string): string {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return "时间待定";
+  }
   return new Intl.DateTimeFormat("zh-CN", {
     month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false
-  }).format(new Date(value));
+  }).format(new Date(parsed));
 }
 
 function formatCountdown(value: number): string {
@@ -393,7 +622,11 @@ function formatCountdown(value: number): string {
 }
 
 function toDateTimeLocal(value: string): string {
-  const date = new Date(value);
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    return "";
+  }
+  const date = new Date(parsed);
   const part = (number: number) => String(number).padStart(2, "0");
   return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}T${part(date.getHours())}:${part(date.getMinutes())}:${part(date.getSeconds())}`;
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ActivityDetail } from "../../api/contracts/activities";
 import { ActivityDetailView } from "./ActivityDetailView";
@@ -298,5 +298,165 @@ describe("ActivityDetailView", () => {
       "第一轮\n继续",
       "第二轮"
     ]);
+    expect(screen.getByText("第 1 轮")).toBeTruthy();
+    expect(screen.getByText("第 2 轮")).toBeTruthy();
+  });
+
+  it("失败终态在时间线中将最后所在阶段标为「失败于此」，并折叠技术排查字段", () => {
+    const activity = makeActivity({
+      status: "failed",
+      result_text: "",
+      stage_code: "generating_result",
+      stage_label: "生成结果",
+      failure_summary: "模型输出超限。",
+      stage_timeline: [
+        {
+          stage_code: "preparing",
+          stage_label: "准备任务",
+          started_at: "2026-07-22T10:00:00+08:00",
+          finished_at: "2026-07-22T10:00:01+08:00"
+        },
+        {
+          stage_code: "generating_result",
+          stage_label: "生成结果",
+          started_at: "2026-07-22T10:00:01+08:00",
+          finished_at: "2026-07-22T10:00:02+08:00"
+        }
+      ],
+      failure: {
+        stage_code: "generating_result",
+        stage_label: "生成结果",
+        code: "invalid_provider_response",
+        summary: "模型输出超限。",
+        technical_detail: "error_type=BadResponse",
+        suggested_action: "请缩短任务目标后重新发起。"
+      }
+    });
+
+    const { container } = render(
+      <ActivityDetailView
+        activity={activity}
+        cancelling={false}
+        now={NOW}
+        onBack={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("失败于此")).toBeTruthy();
+    const techDetails = container.querySelector("details");
+    expect(techDetails?.open).toBe(false);
+    expect(screen.getByText("技术排查信息（供开发者定位）")).toBeTruthy();
+  });
+
+  it("支持一键复制任务编号与结果正文，且取消运行中任务需二次确认", async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true
+    });
+    const onCancel = vi.fn();
+
+    const { rerender } = render(
+      <ActivityDetailView
+        activity={makeActivity({ status: "completed", result_text: "完整交付结果" })}
+        cancelling={false}
+        now={NOW}
+        onBack={vi.fn()}
+        onCancel={onCancel}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "复制任务编号" }));
+    fireEvent.click(screen.getByRole("button", { name: "复制结果" }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith("123e4567-e89b-42d3-a456-426614174000");
+      expect(writeText).toHaveBeenCalledWith("完整交付结果");
+    });
+
+    rerender(
+      <ActivityDetailView
+        activity={makeActivity({ status: "running", finished_at: null, can_cancel: true })}
+        cancelling={false}
+        now={NOW}
+        onBack={vi.fn()}
+        onCancel={onCancel}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "取消任务" }));
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认取消任务" }));
+    expect(onCancel).toHaveBeenCalledWith("123e4567-e89b-42d3-a456-426614174000");
+  });
+
+  it("详情取消弹窗在任务进入不可取消收口阶段时自动关闭，且阶段回退重入时以最后停留阶段标示失败落点", () => {
+    const { rerender } = render(
+      <ActivityDetailView
+        activity={makeActivity({ status: "running", finished_at: null, can_cancel: true })}
+        cancelling={false}
+        now={NOW}
+        onBack={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "取消任务" }));
+    expect(screen.getByRole("dialog", { name: "停止正在运行的任务" })).toBeTruthy();
+
+    rerender(
+      <ActivityDetailView
+        activity={makeActivity({ status: "running", finished_at: null, can_cancel: false })}
+        cancelling={false}
+        now={NOW}
+        onBack={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("dialog", { name: "停止正在运行的任务" })).toBeNull();
+
+    // 阶段曾进入生成结果又回退到分析与处理并失败时，「失败于此」应落在最后停留的分析与处理阶段。
+    rerender(
+      <ActivityDetailView
+        activity={makeActivity({
+          status: "failed",
+          stage_code: "processing",
+          stage_label: "分析与处理",
+          stage_timeline: [
+            {
+              stage_code: "preparing",
+              stage_label: "准备任务",
+              started_at: "2026-07-22T10:00:00+08:00",
+              finished_at: "2026-07-22T10:00:01+08:00"
+            },
+            {
+              stage_code: "generating_result",
+              stage_label: "生成结果",
+              started_at: "2026-07-22T10:00:01+08:00",
+              finished_at: "2026-07-22T10:00:02+08:00"
+            },
+            {
+              stage_code: "processing",
+              stage_label: "分析与处理",
+              started_at: "2026-07-22T10:00:02+08:00",
+              finished_at: "2026-07-22T10:00:03+08:00"
+            }
+          ],
+          failure: {
+            stage_code: "processing",
+            stage_label: "分析与处理",
+            code: "rate_limited",
+            summary: "处理出错",
+            technical_detail: "",
+            suggested_action: "重试"
+          }
+        })}
+        cancelling={false}
+        now={NOW}
+        onBack={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    );
+    const failedItem = screen.getByText("失败于此").closest("li");
+    expect(failedItem?.textContent).toContain("分析与处理");
   });
 });

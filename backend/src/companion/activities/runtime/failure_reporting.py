@@ -60,7 +60,7 @@ _FAILURE_COPY: dict[str, tuple[str, str]] = {
     ),
     "agent_max_turns": (
         "后台工作已达到本任务的最大执行轮数，尚未完成。",
-        "请缩小任务范围，或在控制台提高 max_turns 后重新发起任务。",
+        "请缩小任务范围，或在控制台提高「最大执行轮数」后重新发起任务。",
     ),
     "agent_execution_error": (
         "后台工作在执行过程中停止，任务未能完成。",
@@ -73,6 +73,10 @@ _FAILURE_COPY: dict[str, tuple[str, str]] = {
     "agent_transport_overflow": (
         "后台工作返回的数据超过安全传输上限，任务未能完成。",
         "请缩小页面或应用的观察范围后重新发起任务；若反复出现，请把任务编号提供给开发者排查。",
+    ),
+    "correction_session_resume_failed": (
+        "原任务的执行上下文已失效，无法在原会话中继续纠正。",
+        "请直接重新发起一项新任务并说明最终目标。",
     ),
     "runtime_reconfigured": (
         "运行配置已更新，任务随旧后台运行时结束。",
@@ -110,6 +114,7 @@ _STRUCTURED_REASON_CODES: dict[str, ActivityFailureCode] = {
     "agent_execution_error": "agent_execution_error",
     "agent_cli_crash": "agent_cli_crash",
     "agent_transport_overflow": "agent_transport_overflow",
+    "correction_session_resume_failed": "correction_session_resume_failed",
 }
 
 _ERROR_TYPE_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")

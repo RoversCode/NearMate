@@ -21,6 +21,7 @@ export type CompanionStatusState = {
   legacyVoice: ChatVoiceProjection;
   legacyFollowup: "followup_cool" | "followup_hot" | null;
   outputUnavailable: boolean;
+  outputErrorMessage: string | null;
   manualToggleRevision: number | null;
   interactions: Record<string, { activityId: string; kind: "permission" | "question" }>;
 };
@@ -46,7 +47,7 @@ const STATUS_COPY: Record<CompanionDisplayState, { label: string; description: s
   responding: { label: "正在回复", description: "我正在回答你。" },
   working: { label: "执行任务中", description: "任务正在进行，可以在下方查看进度。" },
   waiting_user: { label: "等待你处理", description: "任务需要你的确认或补充。" },
-  error: { label: "暂时无法回复", description: "连接恢复后会重新同步状态。" }
+  error: { label: "暂时无法回复", description: "与 NearMate 本地服务断开连接，恢复后会自动同步状态。" }
 };
 
 /**
@@ -62,6 +63,7 @@ export function createInitialCompanionStatusState(): CompanionStatusState {
     legacyVoice: createInitialChatVoiceProjection(),
     legacyFollowup: null,
     outputUnavailable: false,
+    outputErrorMessage: null,
     manualToggleRevision: null,
     interactions: {}
   };
@@ -136,7 +138,12 @@ export function reduceCompanionStatusState(
     // 旧协议的失败提示没有完整交互快照可覆盖，输出恢复时也要明确清掉旧错误。
     const legacyVoice = event.payload.available && !state.interaction && !hasOpenChatVoiceTurn(state.legacyVoice)
       ? { ...state.legacyVoice, voiceState: "ready" as const } : state.legacyVoice;
-    return { ...state, outputUnavailable: !event.payload.available, legacyVoice };
+    return {
+      ...state,
+      outputUnavailable: !event.payload.available,
+      outputErrorMessage: event.payload.available ? null : (event.payload.message.trim() || null),
+      legacyVoice
+    };
   }
   if (event.type === "background_agent.interactions_snapshot") {
     return {
@@ -203,11 +210,26 @@ export function projectCompanionStatus(
   else if (activities.length > 0) displayState = "thinking";
   else if (wakeMode === "unknown") displayState = "syncing";
   const copy = STATUS_COPY[displayState];
+  // 区分断线与助手输出异常，避免连接正常但模型不可用时误报“断线重连”。
+  let description = copy.description;
+  if (displayState === "error") {
+    if (!connected) {
+      description = "与 NearMate 本地服务断开连接，恢复后会自动同步状态。";
+    } else if (state.outputUnavailable) {
+      description = state.outputErrorMessage || "当前暂时无法回复，请稍后重试或检查模型配置。";
+    } else {
+      description = "上一次回复遇到异常，你可以直接重新发送。";
+    }
+  } else if (displayState === "waiting_user" && pending) {
+    description = pending.kind === "permission"
+      ? "后台任务需要你确认操作权限。"
+      : "后台任务需要你补充信息后继续。";
+  }
   return {
     state: displayState,
     label: displayState === "waiting_user" && pending
       ? pending.kind === "permission" ? "等你授权" : "等你补充" : copy.label,
-    description: copy.description,
+    description,
     wakeMode,
     wakeLabel: wakeMode === "unknown" ? "正在同步唤醒状态" : wakeMode === "followup" ? "无需再唤醒" : "需要唤醒",
     manualToggleRevision: state.manualToggleRevision,

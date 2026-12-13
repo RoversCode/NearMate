@@ -14,7 +14,11 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from companion.core.execution_config import atomic_write_json
-from companion.core.runtime_profile import runtime_profile_defaults
+from companion.core.runtime_profile import resolve_runtime_profile
+
+
+class _ProbeCheckError(RuntimeError):
+    """表示本模块主动生成的受控中文硬件探测诊断信息。"""
 
 
 # 输入 [[1, 2]] 与固定二维权重相乘，期望 [[7, 10]]；只用于证明一次运算确实执行。
@@ -39,7 +43,7 @@ def _probe_onnx(provider: str, directory: Path) -> dict[str, object]:
         "cpu": "CPUExecutionProvider",
     }[provider]
     if name not in ort.get_available_providers():
-        raise RuntimeError(f"当前 ONNX Runtime 没有 {name}")
+        raise _ProbeCheckError(f"当前 ONNX Runtime 没有 {name}")
     options = ort.SessionOptions()
     options.enable_profiling = True
     options.profile_file_prefix = str(directory / "onnx-probe")
@@ -49,7 +53,7 @@ def _probe_onnx(provider: str, directory: Path) -> dict[str, object]:
     actual_session_providers = session.get_providers()
     if name not in actual_session_providers:
         session.end_profiling()
-        raise RuntimeError(
+        raise _ProbeCheckError(
             f"已请求 {name}，但会话实际只启用了 {actual_session_providers}；请检查 CUDA/cuDNN DLL 和显卡驱动"
         )
     session.disable_fallback()
@@ -57,7 +61,7 @@ def _probe_onnx(provider: str, directory: Path) -> dict[str, object]:
     events = json.loads(Path(session.end_profiling()).read_text(encoding="utf-8"))
     executed = sorted({item.get("args", {}).get("provider") for item in events if item.get("args", {}).get("provider")})
     if not np.array_equal(result, np.array([[7, 10]], dtype=np.float32)) or name not in executed:
-        raise RuntimeError(f"小矩阵未由指定后端正确执行，实际提供方：{executed}")
+        raise _ProbeCheckError(f"小矩阵未由指定后端正确执行，实际提供方：{executed}")
     return {"available": True, "evidence": "matmul", "actual_providers": executed}
 
 
@@ -66,10 +70,10 @@ def _probe_llama(backend: str) -> dict[str, object]:
 
     spec = importlib.util.find_spec("streamvox")
     if spec is None or spec.submodule_search_locations is None:
-        raise RuntimeError("未安装 StreamVox")
+        raise _ProbeCheckError("未安装 StreamVox")
     binary_root = Path(next(iter(spec.submodule_search_locations))) / "bin"
     if os.name != "nt":
-        raise RuntimeError("此发行探测只支持 Windows x64")
+        raise _ProbeCheckError("此发行探测只支持 Windows x64")
     if backend == "cuda":
         from streamvox_runtime import initialize_nvidia_runtime
         initialize_nvidia_runtime(consumer="llama", required=True)
@@ -86,11 +90,11 @@ def _probe_llama(backend: str) -> dict[str, object]:
         filename = "ggml-cpu-x64.dll" if backend == "cpu" else f"ggml-{backend}.dll"
         registration = load_backend(str(binary_root / filename).encode("utf-8"))
         if not registration:
-            raise RuntimeError(f"无法加载 {backend} 插件")
+            raise _ProbeCheckError(f"无法加载 {backend} 插件")
         count = symbol("ggml_backend_reg_dev_count")
         count.argtypes, count.restype = [ctypes.c_void_p], ctypes.c_size_t
         if count(registration) == 0:
-            raise RuntimeError(f"{backend} 插件未发现可用设备，请检查显卡驱动")
+            raise _ProbeCheckError(f"{backend} 插件未发现可用设备，请检查显卡驱动")
         get_device = symbol("ggml_backend_reg_dev_get")
         get_device.argtypes, get_device.restype = [ctypes.c_void_p, ctypes.c_size_t], ctypes.c_void_p
         device = get_device(registration, 0)
@@ -98,13 +102,43 @@ def _probe_llama(backend: str) -> dict[str, object]:
         initialize.argtypes, initialize.restype = [ctypes.c_void_p, ctypes.c_char_p], ctypes.c_void_p
         instance = initialize(device, None)
         if not instance:
-            raise RuntimeError(f"{backend} 设备初始化失败")
+            raise _ProbeCheckError(f"{backend} 设备初始化失败")
         release = symbol("ggml_backend_free")
         release.argtypes, release.restype = [ctypes.c_void_p], None
         release(instance)
         description = symbol("ggml_backend_dev_description")
         description.argtypes, description.restype = [ctypes.c_void_p], ctypes.c_char_p
         return {"available": True, "evidence": "device_initialization", "device": description(device).decode("utf-8", errors="replace")}
+
+
+def _format_probe_failure_reason(kind: str, backend: str, error: Exception) -> str:
+    """把硬件探测底层异常转换为简洁中文原因，不向用户暴露堆栈或本地路径。
+
+    Args:
+        kind: ``onnx`` 或 ``llama``。
+        backend: 本次检测的后端名称。
+        error: 探测过程抛出的异常。
+
+    Returns:
+        面向用户的中文不可用说明。
+    """
+
+    label = {
+        "cuda": "NVIDIA CUDA",
+        "directml": "Windows DirectML",
+        "vulkan": "Vulkan 显卡加速",
+        "cpu": "CPU",
+    }.get(backend, backend)
+    if isinstance(error, _ProbeCheckError):
+        raw = str(error).strip()
+        if raw:
+            return raw
+    if isinstance(error, (ModuleNotFoundError, ImportError)):
+        return f"当前运行环境未包含 {label} 加速组件，可改选其他可用方式。"
+    if isinstance(error, (FileNotFoundError, OSError)):
+        return f"未检测到可用的 {label} 运行库或显卡驱动，可改选其他可用方式。"
+    component = "语音编码组件" if kind == "onnx" else "推理引擎"
+    return f"{label} 暂不支持当前电脑的{component}，请改选其他可用方式。"
 
 
 def write_probe_result(kind: str, backend: str, output_path: str) -> None:
@@ -124,7 +158,7 @@ def write_probe_result(kind: str, backend: str, output_path: str) -> None:
         configure_native_runtime_environment()
         result = _probe_onnx(backend, output.parent) if kind == "onnx" else _probe_llama(backend)
     except Exception as error:
-        result = {"available": False, "reason": str(error)}
+        result = {"available": False, "reason": _format_probe_failure_reason(kind, backend, error)}
     atomic_write_json(output, result)
 
 
@@ -145,14 +179,44 @@ def probe_backend(kind: str, backend: str) -> dict[str, object]:
 
 
 def probe_execution_capabilities() -> dict[str, object]:
-    """并行检查独立后端，并返回可供首次配置确认的推荐组合。"""
+    """并行检查当前运行边界支持的独立后端，并返回可供首次配置确认的推荐组合。
 
-    candidates = [("onnx", "cuda"), ("onnx", "directml"), ("onnx", "cpu"), ("llama", "cuda"), ("llama", "vulkan"), ("llama", "cpu")]
+    安装态或显式指定 ``NEARMATE_RUNTIME_PROFILE`` 时，候选与推荐严格对齐
+    ``normalize_execution_selection`` 的发行档位边界（``cuda`` 档位仅探测
+    CUDA/CPU，``universal`` 档位仅探测 DirectML/Vulkan/CPU），避免推荐出
+    保存后会被 profile 归一化强制回退的跨档位组合。未固定 profile 的纯源码
+    开发态保留全部六项候选。
+    """
+
+    has_fixed_profile = (
+        os.environ.get("NEARMATE_PACKAGED") == "1"
+        or bool(os.environ.get("NEARMATE_RUNTIME_PROFILE", "").strip())
+    )
+    enforced_profile = resolve_runtime_profile() if has_fixed_profile else None
+    if enforced_profile == "universal":
+        candidates = [("onnx", "directml"), ("onnx", "cpu"), ("llama", "vulkan"), ("llama", "cpu")]
+        preferred_onnx: tuple[str, ...] = ("directml", "cpu")
+        preferred_llama: tuple[str, ...] = ("vulkan", "cpu")
+    elif enforced_profile == "cuda":
+        candidates = [("onnx", "cuda"), ("onnx", "cpu"), ("llama", "cuda"), ("llama", "cpu")]
+        preferred_onnx = ("cuda", "cpu")
+        preferred_llama = ("cuda", "cpu")
+    else:
+        candidates = [
+            ("onnx", "cuda"),
+            ("onnx", "directml"),
+            ("onnx", "cpu"),
+            ("llama", "cuda"),
+            ("llama", "vulkan"),
+            ("llama", "cpu"),
+        ]
+        preferred_onnx = ("cuda", "directml", "cpu")
+        preferred_llama = ("cuda", "vulkan", "cpu")
+
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = [executor.submit(probe_backend, kind, backend) for kind, backend in candidates]
         results = [future.result() for future in futures]
     available = {(item["kind"], item["backend"]) for item in results if item["available"]}
-    preferred_onnx = ("cuda", "directml", "cpu") if runtime_profile_defaults().name == "cuda" else ("directml", "cpu")
     onnx = next((item for item in preferred_onnx if ("onnx", item) in available), None)
-    llama = next((item for item in ("cuda", "vulkan", "cpu") if ("llama", item) in available), None)
+    llama = next((item for item in preferred_llama if ("llama", item) in available), None)
     return {"backends": results, "recommendation": {"onnx_provider": onnx, "llama_backend": llama} if onnx and llama else None}

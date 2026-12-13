@@ -161,7 +161,10 @@ async def get_audio_devices(container: SettingsDependency) -> dict[str, object]:
         return await asyncio.to_thread(lambda: AudioDeviceProbeService().inspect_devices(selection=selection))
     except Exception as exception:
         logger.exception("音频设备枚举失败")
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail="读取本机音频设备失败，请检查系统音频服务或麦克风权限后重试。",
+        ) from exception
 
 
 @router.post("/api/audio/devices/test")
@@ -187,7 +190,10 @@ async def test_audio_device(
         )
     except Exception as exception:
         logger.exception("音频设备测试失败")
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail="麦克风录音测试失败，请检查麦克风连接、系统隐私权限或确认未被其他软件独占后重试。",
+        ) from exception
 
 
 @router.post("/api/settings/audio-devices", status_code=202)

@@ -31,12 +31,14 @@ type CalculateResizedAvatarBoundsInput = {
   currentPoint: AvatarResizePoint;
   minWidth: number;
   minHeight: number;
+  maxWidth?: number;
+  maxHeight?: number;
   aspectRatio: number;
 };
 
 /**
  * calculateResizedAvatarBounds 根据八方向缩放手柄计算新的桌宠窗口边界。
- * 核心目标是让窗口缩放始终保持人物档案比例，使窗口变大和 Live2D 等比放大具备一致手感。
+ * 核心目标是让窗口缩放始终保持人物档案比例，单边拖拽与四角拖拽均能自然放大与缩小，且不越出屏幕上限。
  */
 export function calculateResizedAvatarBounds(
   input: CalculateResizedAvatarBoundsInput
@@ -44,14 +46,13 @@ export function calculateResizedAvatarBounds(
   const deltaX = input.currentPoint.screenX - input.startPoint.screenX;
   const deltaY = input.currentPoint.screenY - input.startPoint.screenY;
   const aspectRatio = readSafeAspectRatio(input);
-  const candidateWidth = readCandidateWidth(input, deltaX);
-  const candidateHeight = readCandidateHeight(input, deltaY);
-  const scale = Math.max(
-    candidateWidth / input.startBounds.width,
-    candidateHeight / input.startBounds.height,
+  const minScale = Math.max(
     input.minWidth / input.startBounds.width,
     input.minHeight / input.startBounds.height
   );
+  const maxScale = readMaxScale(input, minScale);
+  const rawScale = readDesiredScale(input, deltaX, deltaY);
+  const scale = Math.min(maxScale, Math.max(minScale, rawScale));
   const nextWidth = Math.max(input.minWidth, Math.round(input.startBounds.width * scale));
   const nextHeight = Math.max(
     input.minHeight,
@@ -77,6 +78,58 @@ export function calculateResizedAvatarBounds(
     width: nextWidth,
     height: nextHeight
   };
+}
+
+/**
+ * 按拖动方向决定等比缩放倍率：单边只看拖动轴，四角看相对位移更显著的主导轴，确保向内拖拽可平滑缩小。
+ */
+function readDesiredScale(
+  input: CalculateResizedAvatarBoundsInput,
+  deltaX: number,
+  deltaY: number
+): number {
+  const hasHorizontal = input.direction.includes("e") || input.direction.includes("w");
+  const hasVertical = input.direction.includes("n") || input.direction.includes("s");
+
+  if (hasHorizontal && !hasVertical) {
+    return readCandidateWidth(input, deltaX) / input.startBounds.width;
+  }
+  if (hasVertical && !hasHorizontal) {
+    return readCandidateHeight(input, deltaY) / input.startBounds.height;
+  }
+
+  const widthRatio = readCandidateWidth(input, deltaX) / input.startBounds.width;
+  const heightRatio = readCandidateHeight(input, deltaY) / input.startBounds.height;
+  const widthDelta = widthRatio - 1;
+  const heightDelta = heightRatio - 1;
+  // 同向放大或同向缩小时沿用更显著的主导轴；一轴放大一轴缩小时线性抵消，消除跨对角线时的瞬时跳变。
+  if (widthDelta >= 0 && heightDelta >= 0) {
+    return 1 + Math.max(widthDelta, heightDelta);
+  }
+  if (widthDelta <= 0 && heightDelta <= 0) {
+    return 1 + Math.min(widthDelta, heightDelta);
+  }
+  return 1 + widthDelta + heightDelta;
+}
+
+/**
+ * 根据显示器工作区推导最大等比倍率，防止窗口无限放大导致手柄越出屏幕。
+ */
+function readMaxScale(
+  input: CalculateResizedAvatarBoundsInput,
+  minScale: number
+): number {
+  const candidates: number[] = [];
+  if (typeof input.maxWidth === "number" && Number.isFinite(input.maxWidth) && input.maxWidth > 0) {
+    candidates.push(input.maxWidth / input.startBounds.width);
+  }
+  if (typeof input.maxHeight === "number" && Number.isFinite(input.maxHeight) && input.maxHeight > 0) {
+    candidates.push(input.maxHeight / input.startBounds.height);
+  }
+  if (candidates.length === 0) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return Math.max(minScale, Math.min(...candidates));
 }
 
 /**

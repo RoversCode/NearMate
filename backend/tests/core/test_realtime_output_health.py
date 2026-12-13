@@ -75,7 +75,7 @@ def test_bootstrap_gate_runs_before_live_bridge_health_check() -> None:
     with pytest.raises(HTTPException) as raised:
         _require_assistant_output(container)
 
-    assert raised.value.detail == "bootstrap is not initialized"
+    assert "首次初始化" in str(raised.value.detail)
 
 
 def test_health_changed_at_only_moves_when_state_really_changes() -> None:

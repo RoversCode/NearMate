@@ -406,8 +406,51 @@ def _inspect_file(path: Path) -> _ItemFacts:
         raise _PreflightFailure("io_error") from exception
 
 
+def _trim_incomplete_utf8_head(chunk: bytes) -> bytes:
+    """跳过文件尾部定长切片开头可能落入字符中段的 UTF-8 续字节。
+
+    Args:
+        chunk: 从文件中间偏移开始读取的字节片段。
+
+    Returns:
+        跳过开头最多 3 个 UTF-8 续字节后的片段。
+    """
+
+    offset = 0
+    limit = min(3, len(chunk))
+    while offset < limit and (chunk[offset] & 0xC0) == 0x80:
+        offset += 1
+    return chunk[offset:]
+
+
+def _extend_chunk_across_utf8_continuations(
+    buffer: bytes,
+    target_end: int,
+) -> bytes:
+    """将定长字节切片终点向后顺延最多 3 个真实续字节，对齐完整 UTF-8 字符边界。
+
+    Args:
+        buffer: 至少多读取了 3 个字节的原始字节缓冲。
+        target_end: 理想切片长度上限。
+
+    Returns:
+        对齐到字符边界的字节切片；若原位置存在非法或截断序列则交由完整 ``decode`` 报错。
+    """
+
+    end = min(target_end, len(buffer))
+    limit = min(end + 3, len(buffer))
+    while end < limit and (buffer[end] & 0xC0) == 0x80:
+        end += 1
+    return buffer[:end]
+
+
 def _validate_text_sample(path: Path, size: int) -> None:
     """抽样文本首尾内容，快速验证编码可读且正文非空。
+
+    文件不超过 ``128 KiB``（或单次读取已达真实文件末尾）时直接整段解码，彻底消除
+    ``64 KiB`` 接缝盲区与并发截断误裁真实文件末尾的问题；超长文件利用已读入缓冲的
+    真实续字节补齐跨界字符后执行完整 ``utf-8-sig`` / ``utf-8`` 严格解码，不放过任何
+    RFC 3629 非法首字节、代理项或截断序列。
 
     Args:
         path: 要抽样检查的文本文件路径。
@@ -417,15 +460,30 @@ def _validate_text_sample(path: Path, size: int) -> None:
         _PreflightFailure: 文本解码失败或去空白后没有有效内容时抛出。
     """
 
-    # 只采样首尾可以显著降低大文本预检成本，同时仍能发现编码错误和空白文件。
+    full_read_limit = MAX_TEXT_SAMPLE_BYTES * 2
     with path.open("rb") as stream:
-        head = stream.read(MAX_TEXT_SAMPLE_BYTES)
-        tail = b""
-        if size > MAX_TEXT_SAMPLE_BYTES:
-            stream.seek(max(0, size - MAX_TEXT_SAMPLE_BYTES))
-            tail = stream.read(MAX_TEXT_SAMPLE_BYTES)
-    sample = (head + tail).decode("utf-8")
-    if not sample.strip():
+        initial_chunk = stream.read(full_read_limit + 1)
+        if len(initial_chunk) <= full_read_limit:
+            full_text = initial_chunk.decode("utf-8-sig")
+            if not full_text.strip():
+                raise _PreflightFailure("empty_text")
+            return
+
+        head = _extend_chunk_across_utf8_continuations(
+            initial_chunk,
+            MAX_TEXT_SAMPLE_BYTES,
+        )
+        actual_size = max(size, os.fstat(stream.fileno()).st_size)
+        tail_offset = max(MAX_TEXT_SAMPLE_BYTES, actual_size - MAX_TEXT_SAMPLE_BYTES)
+        stream.seek(tail_offset)
+        tail_raw = stream.read(MAX_TEXT_SAMPLE_BYTES + 4)
+        tail = _trim_incomplete_utf8_head(
+            _extend_chunk_across_utf8_continuations(tail_raw, MAX_TEXT_SAMPLE_BYTES)
+        )
+
+    head_text = head.decode("utf-8-sig")
+    tail_text = tail.decode("utf-8") if tail else ""
+    if not (head_text.strip() or tail_text.strip()):
         raise _PreflightFailure("empty_text")
 
 

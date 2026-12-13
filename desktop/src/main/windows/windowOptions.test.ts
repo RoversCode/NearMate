@@ -61,7 +61,8 @@ describe("window options", () => {
     expect(options.resizable).toBe(true);
     expect(options.minWidth).toBe(760);
     expect(options.minHeight).toBe(520);
-    expect(options.skipTaskbar).toBe(true);
+    expect(options.skipTaskbar).toBe(false);
+    expect(options.title).toBe("NearMate 聊天");
     expect(options.frame).toBe(false);
     expect(options.transparent).toBe(true);
   });
