@@ -127,9 +127,10 @@ export function useSkillLibrary(
    *   请求和必要的冲突刷新结束后完成；业务失败由页面错误状态展示。
    */
   const setSkillEnabled = useCallback(async (skillId: string, enabled: boolean): Promise<void> => {
+    // 仅在列表正在请求或已有开关在途时串行阻塞；后台重检失败时仍允许基于已有快照尝试切换。
     if (
       snapshot === null ||
-      requestState !== "ready" ||
+      requestState === "loading" ||
       activeUpdateSkillId.current !== null
     ) {
       return;
@@ -167,6 +168,8 @@ export function useSkillLibrary(
           summary: summarizeSkills(skills)
         };
       });
+      setLoadErrorMessage(null);
+      setRequestState("ready");
       // Skill 偏好保存也会推进 Backend 的全局 settings_revision；同步普通设置
       // 快照，避免用户随后切回常用页保存时携带旧版本。
       try {

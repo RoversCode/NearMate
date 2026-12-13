@@ -17,9 +17,12 @@ export type CompanionAvatarBridge = {
   reportDiagnostic(level: "info" | "warn" | "error", message: string, details?: unknown): void;
   getChatMode?(): Promise<"collapsed" | "expanded" | null>;
   onChatModeChanged?(listener: (mode: "collapsed" | "expanded") => void): () => void;
+  getPanelOpen?(): Promise<boolean>;
+  onPanelModeChanged?(listener: (open: boolean) => void): () => void;
   onShortcutFeedback?(listener: (feedback: ShortcutFeedback) => void): () => void;
-  openBackgroundAgentInteraction?(requestId: string): void;
+  openBackgroundAgentInteraction?(requestId: string, options?: { autoTriggered?: boolean }): void;
   openChat?(): void;
+  toggleChat?(): void;
   runtime: {
     controlGateway: {
       websocketUrl: string;
@@ -51,7 +54,7 @@ export type CompanionAvatarBridge = {
   reportPetBounds?(bounds: AvatarDragRegion | null): void;
   addStagedMaterials?(items: unknown[]): Promise<unknown>;
   getPathForFile?(file: File): string;
-  openPanel(view: PanelView): void;
+  openPanel(view: PanelView, options?: { toggle?: boolean; closeOnly?: boolean }): void;
   /**
    * openConsole 提交经过类型约束的 Console 导航目标。
    * 浏览器预览缺失 preload 时该能力为空，renderer 不自行打开外部地址。

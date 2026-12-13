@@ -4,15 +4,36 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from companion.core.api.dependencies import StreamVoxDependency
+from companion.core.api.exception_handlers import is_safe_chinese_error_message
 from companion.core.api.schemas import StreamVoxConfigRequest, StreamVoxRolePreviewRequest
 from companion.core.application.errors import ServiceUnavailable
 from companion.core.settings import Settings
 from companion.core.streamvox_assets import save_streamvox_role_reference_audio
 from companion.core.streamvox_runtime_config import StreamVoxRuntimeConfiguration
+from companion.observability.logging_config import get_backend_logger
 from companion.realtime.assistant_process_client import AssistantProcessNotReadyError
 
 
 router = APIRouter()
+logger = get_backend_logger(__name__)
+
+
+def _safe_streamvox_runtime_error(fallback_message: str, exception: Exception) -> str:
+    """将语音服务运行时异常收敛为不暴露路径和英文堆栈的中文提示。
+
+    Args:
+        fallback_message: 默认面向用户的中文排查提示。
+        exception: 跨进程语音管理 RPC 抛出的异常。
+
+    Returns:
+        可安全返回给控制台展示的中文错误信息。
+    """
+
+    logger.warning("语音管理运行时调用失败：%s", exception)
+    raw = str(exception).strip()
+    if is_safe_chinese_error_message(raw):
+        return raw
+    return fallback_message
 
 
 @router.get("/api/streamvox/runtime")
@@ -27,7 +48,10 @@ async def get_streamvox_runtime(container: StreamVoxDependency) -> dict[str, obj
     except AssistantProcessNotReadyError as exception:
         raise ServiceUnavailable(str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_streamvox_runtime_error("读取语音运行状态失败，请稍后重试。", exception),
+        ) from exception
 
 
 @router.post("/api/streamvox/config", status_code=202)
@@ -103,10 +127,13 @@ async def update_streamvox_config(
     except AssistantProcessNotReadyError as exception:
         raise ServiceUnavailable(str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_streamvox_runtime_error("切换语音配置失败，请检查模型与计算方式后重试。", exception),
+        ) from exception
 
     if committed_runtime_state is None:
-        raise HTTPException(status_code=500, detail="StreamVox config switch returned no state")
+        raise HTTPException(status_code=500, detail="语音配置切换未返回状态，请刷新后重试。")
     response_payload = {
         **committed_runtime_state,
     }
@@ -129,7 +156,7 @@ async def create_streamvox_role(
     runtime = container.assistant_process_supervisor.require_for_streamvox_management()
     normalized_prompt_text = prompt_text.strip()
     if not normalized_prompt_text:
-        raise HTTPException(status_code=400, detail="StreamVox prompt_text must not be blank")
+        raise HTTPException(status_code=400, detail="参考音频对应的文本内容不能为空。")
     try:
         # 两次跨进程管理 RPC 都会硬阻塞当前线程，统一经线程池执行以保持事件循环可用。
         current_runtime_state = await run_in_threadpool(
@@ -161,7 +188,10 @@ async def create_streamvox_role(
     except AssistantProcessNotReadyError as exception:
         raise ServiceUnavailable(str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_streamvox_runtime_error("创建自定义音色失败，请确认参考音频和文本无误后重试。", exception),
+        ) from exception
     finally:
         await audio_file.close()
 
@@ -186,10 +216,13 @@ async def preview_streamvox_role(
     except AssistantProcessNotReadyError as exception:
         raise ServiceUnavailable(str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_streamvox_runtime_error("音色试听失败，请稍后重试。", exception),
+        ) from exception
     wav_bytes = preview.get("wav_bytes", b"")
     if not isinstance(wav_bytes, bytes):
-        raise HTTPException(status_code=500, detail="StreamVox preview response missing wav bytes")
+        raise HTTPException(status_code=500, detail="音色试听音频生成失败，请稍后重试。")
     return Response(content=wav_bytes, media_type="audio/wav")
 
 
@@ -211,9 +244,12 @@ async def delete_streamvox_role(
     except AssistantProcessNotReadyError as exception:
         raise ServiceUnavailable(str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_streamvox_runtime_error("读取当前音色状态失败，请稍后重试。", exception),
+        ) from exception
     if normalized_role_name == str(current_runtime_state.get("role_name", "")):
-        raise HTTPException(status_code=409, detail="cannot delete current StreamVox role")
+        raise HTTPException(status_code=409, detail="当前正在使用这个音色，请先切换到其他音色后再删除。")
     try:
         return await run_in_threadpool(
             runtime.delete_streamvox_role,
@@ -223,4 +259,7 @@ async def delete_streamvox_role(
     except AssistantProcessNotReadyError as exception:
         raise ServiceUnavailable(str(exception)) from exception
     except RuntimeError as exception:
-        raise HTTPException(status_code=500, detail=str(exception)) from exception
+        raise HTTPException(
+            status_code=500,
+            detail=_safe_streamvox_runtime_error("删除音色失败，请稍后重试。", exception),
+        ) from exception

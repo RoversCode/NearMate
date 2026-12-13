@@ -83,8 +83,14 @@ describe("AvatarApp material drop", () => {
     expect(play).not.toHaveBeenCalled();
     expect(container.textContent).toContain("所选 2 项均为不支持的格式，已过滤");
 
+    // 警示文案停留 4.5s，留出足够阅读和点击打开聊天的时间。
     act(() => {
       vi.advanceTimersByTime(2000);
+    });
+    expect(container.textContent).toContain("所选 2 项均为不支持的格式，已过滤");
+
+    act(() => {
+      vi.advanceTimersByTime(2500);
     });
 
     expect(container.textContent).not.toContain("所选 2 项均为不支持的格式，已过滤");

@@ -163,6 +163,7 @@ def test_shutdown_wiring_closes_all_llm_clients(
             QWEN_COGNITIVE_REPAIR_INTEGRATION_ID, purpose="cognitive_result_repair"
         ),
         "summary_client": factory.client("summary"),
+        "weather_tools": SimpleNamespace(close=lambda: observed.append("weather_tools")),
     }
     worker_names = (
         "foreground_turn_processor",
@@ -210,7 +211,13 @@ def test_shutdown_wiring_closes_all_llm_clients(
         runtime.shutdown(timeout=timeout)
 
         assert observed == [
-            "runner", *worker_names, "client_0", "client_1", "client_2", "client_3"
+            "runner",
+            *worker_names,
+            "client_0",
+            "client_1",
+            "client_2",
+            "client_3",
+            "weather_tools",
         ]
         assert all(client.is_closed for client in http_clients)
         assert caplog.text.count("助手附属运行时关闭失败") == int(fail_first_client)
@@ -222,3 +229,151 @@ def test_shutdown_wiring_closes_all_llm_clients(
         for client in http_clients:
             if not client.is_closed:
                 client.close()
+
+
+def test_build_assistant_child_runtime_unwinds_clients_on_assembly_failure_and_hot_clears_qweather(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """装配中途抛错时 ExitStack 必须回收全部已创建的连接池；子进程热清除天气密钥后遇 SQLite 异常不得复活启动快照。"""
+
+    from companion.background_agent.settings import BackgroundAgentSettings
+    from companion.realtime.assistant_process import AssistantProcessConfig
+    from companion.records.bootstrap_secret_store import BootstrapSecretStore
+
+    http_clients: list[httpx.Client] = []
+    weather_tools_closed: list[bool] = []
+    captured_weather_tools: list[object] = []
+
+    def create_sdk_client(**kwargs: object) -> OpenAI:
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200))
+        http_client = httpx.Client(transport=transport)
+        http_clients.append(http_client)
+        return OpenAI(http_client=http_client, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.delenv("NEARMATE_PACKAGED", raising=False)
+    monkeypatch.setattr("companion.llm.chat_client.OpenAI", create_sdk_client)
+    monkeypatch.setattr(
+        "companion.realtime.assistant_process._warmup_foreground_role_client",
+        lambda _client: None,
+    )
+    monkeypatch.setattr(
+        "companion.realtime.assistant_process.WindowsApplicationForegroundTool.from_system",
+        lambda: SimpleNamespace(),
+    )
+
+    from companion.foreground_tools.external.weather_tool import WeatherForegroundTool
+
+    original_from_config = WeatherForegroundTool.from_config
+
+    def tracking_weather_from_config(config, *, config_provider=None):
+        tool = original_from_config(config, config_provider=config_provider)
+        original_close = tool.close
+
+        def tracked_close() -> None:
+            weather_tools_closed.append(True)
+            original_close()
+
+        tool.close = tracked_close  # type: ignore[method-assign]
+        captured_weather_tools.append(tool)
+        return tool
+
+    monkeypatch.setattr(
+        "companion.realtime.assistant_process.WeatherForegroundTool.from_config",
+        tracking_weather_from_config,
+    )
+
+    db_path = tmp_path / "bootstrap.sqlite3"
+    store = BootstrapSecretStore(str(db_path))
+    store.initialize()
+
+    process_config = AssistantProcessConfig(
+        llm_settings={
+            "schema_version": 2,
+            "credentials": {
+                "deepseek": {"base_url": "https://llm.example/v1", "api_key": "k1"},
+                "qwen": {
+                    "base_url": "https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+                    "api_key": "k2",
+                },
+            },
+            "role_bindings": {
+                "foreground": "deepseek:deepseek-flash:chat",
+                "summary": "deepseek:deepseek-flash:chat",
+                "cognitive": "qwen:qwen3.6-plus:chat",
+                "character_authoring": None,
+            },
+        },
+        qweather_api_host="https://startup-env.example.com",
+        qweather_api_key="startup-env-key",
+        qweather_timeout_s=5.0,
+        tool_waiting_policies_path=str(tmp_path / "policies.yaml"),
+        streamvox_model="s2-pro-4b-gguf",
+        streamvox_device="cpu",
+        streamvox_llama_backend="cpu",
+        streamvox_role_name="huohua",
+        streamvox_seed=None,
+        streamvox_inference_options={},
+        streamvox_reference_audio_path=None,
+        latency_enabled=False,
+        background_agent_user_settings_path=str(tmp_path / "user-settings.json"),
+        background_agent_bootstrap_db_path=str(db_path),
+        background_agent_defaults=BackgroundAgentSettings().model_dump(mode="json"),
+        background_agent_runtime_dir=str(tmp_path / "agent-runtime"),
+        background_agent_workspace_root=str(tmp_path / "workspace"),
+    )
+
+    # 1. 模拟 TTS Provider 装配失败：已创建的 4 个 LLM 客户端和天气工具连接池必须全部被 ExitStack 关闭。
+    def fail_tts_provider(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("simulated tts assembly failure")
+
+    monkeypatch.setattr(
+        "companion.realtime.assistant_process.StreamVoxTtsProvider",
+        fail_tts_provider,
+    )
+    with pytest.raises(RuntimeError, match="simulated tts assembly failure"):
+        _build_assistant_child_runtime(process_config)
+
+    assert len(http_clients) == 4
+    assert all(client.is_closed for client in http_clients)
+    assert weather_tools_closed == [True]
+
+    # 2. 正常装配启动后，验证子进程能热清除启动期 env Key，且瞬时 SQLite 故障不会复活旧 Key。
+    http_clients.clear()
+    weather_tools_closed.clear()
+    captured_weather_tools.clear()
+
+    class StubTtsProvider:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "companion.realtime.assistant_process.StreamVoxTtsProvider",
+        StubTtsProvider,
+    )
+    child_runtime = _build_assistant_child_runtime(process_config)
+    try:
+        active_weather_tool = captured_weather_tools[-1]
+        assert active_weather_tool._config_provider().api_key == "startup-env-key"  # type: ignore[attr-defined]
+
+        # 主进程执行删除，写入显式清空墓碑：子进程立即感知为空配置。
+        store.delete_qweather_api_key()
+        cleared_cfg = active_weather_tool._config_provider()  # type: ignore[attr-defined]
+        assert cleared_cfg.api_key == ""
+        assert cleared_cfg.api_host == ""
+
+        # 此后若 SQLite 瞬时繁忙抛错，必须保留已清空的 last_known_qweather_config 并记录告警，绝不回退启动快照。
+        monkeypatch.setattr(
+            BootstrapSecretStore,
+            "get_qweather_credentials",
+            lambda _self: (_ for _ in ()).throw(OSError("database is locked")),
+        )
+        fallback_cfg = active_weather_tool._config_provider()  # type: ignore[attr-defined]
+        assert fallback_cfg.api_key == ""
+        assert "读取和风天气持久化凭据失败" in caplog.text
+    finally:
+        child_runtime.shutdown(timeout=1.0)

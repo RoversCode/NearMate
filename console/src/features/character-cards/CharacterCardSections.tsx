@@ -7,19 +7,18 @@ import type {
   WakeResponseItem
 } from "../../api/contracts/wakeResponse";
 import { WakeResponseSettingsPanel } from "../settings/WakeResponseSettingsPanel";
+import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
-import { CharacterField, FieldGroup, ListField, TextAreaField, TextField } from "./CharacterCardFields";
+import { CharacterField, FieldGroup, ListField, TextAreaField, TextField, useStableRowKeys } from "./CharacterCardFields";
 import {
   type BackgroundContextRow,
-  type EmotionGradingValue,
   type ExampleDialogueRow,
   type ListFieldPath,
   type RelationshipRow,
   type TextFieldPath,
 } from "./characterCardDraft";
-import { formatEmotionGrading } from "./characterCardFormat";
 import { WakewordKeywordListField } from "./WakewordKeywordListField";
 
 export type SectionId =
@@ -112,14 +111,20 @@ export function IdentitySectionEditor({
 
 export function BackgroundContextSectionEditor({
   card,
+  rowKeyEpoch = 0,
   onTermsChange
 }: {
   card: CharacterCard;
+  rowKeyEpoch?: number;
   onTermsChange: (terms: BackgroundContextRow[]) => void;
 }): JSX.Element {
   return (
     <FieldGroup title="背景暗知识">
-      <BackgroundContextTermEditor value={card.background_context.terms} onChange={onTermsChange} />
+      <BackgroundContextTermEditor
+        scopeKey={`bg-${card.meta.card_id}-${rowKeyEpoch}`}
+        value={card.background_context.terms}
+        onChange={onTermsChange}
+      />
     </FieldGroup>
   );
 }
@@ -189,11 +194,13 @@ export function InnerCoreSectionEditor({
 
 export function RelationshipsSectionEditor({
   card,
+  rowKeyEpoch = 0,
   onTextChange,
   onListChange,
   onRelationshipsChange
 }: {
   card: CharacterCard;
+  rowKeyEpoch?: number;
   onTextChange: (path: TextFieldPath, value: string) => void;
   onListChange: (path: ListFieldPath, value: string) => void;
   onRelationshipsChange: (value: RelationshipRow[]) => void;
@@ -206,7 +213,11 @@ export function RelationshipsSectionEditor({
         onChange={(value) => onTextChange("relationships.social_circle", value)}
         value={card.relationships.social_circle}
       />
-      <RelationshipEditor value={card.relationships.social_relationships} onChange={onRelationshipsChange} />
+      <RelationshipEditor
+        scopeKey={`rel-${card.meta.card_id}-${rowKeyEpoch}`}
+        value={card.relationships.social_relationships}
+        onChange={onRelationshipsChange}
+      />
       <TextField
         description="她和用户是什么连接：朋友、伴侣、命定陪伴、上下级等。"
         label="主控羁绊类型"
@@ -250,12 +261,18 @@ export function RelationshipsSectionEditor({
 
 export function VoiceprintSectionEditor({
   card,
+  emotionGradingError = null,
+  emotionGradingText,
+  rowKeyEpoch = 0,
   onTextChange,
   onListChange,
   onEmotionGradingChange,
   onExamplesChange
 }: {
   card: CharacterCard;
+  emotionGradingError?: string | null;
+  emotionGradingText: string;
+  rowKeyEpoch?: number;
   onTextChange: (path: TextFieldPath, value: string) => void;
   onListChange: (path: ListFieldPath, value: string) => void;
   onEmotionGradingChange: (value: string) => void;
@@ -275,14 +292,18 @@ export function VoiceprintSectionEditor({
         onChange={(value) => onListChange("voiceprint.catchphrases", value)}
         value={card.voiceprint.catchphrases.join("\n")}
       />
-      <EmotionGradingField value={card.voiceprint.emotion_grading} onChange={onEmotionGradingChange} />
+      <EmotionGradingField error={emotionGradingError} value={emotionGradingText} onChange={onEmotionGradingChange} />
       <ListField
         description="每行写一个断句、标点、语气词或 TTS 友好的表达习惯。"
         label="句式细节"
         onChange={(value) => onListChange("voiceprint.sentence_habits", value)}
         value={card.voiceprint.sentence_habits.join("\n")}
       />
-      <ExampleDialogueEditor value={card.voiceprint.example_dialogues.items} onChange={onExamplesChange} />
+      <ExampleDialogueEditor
+        scopeKey={`dlg-${card.meta.card_id}-${rowKeyEpoch}`}
+        value={card.voiceprint.example_dialogues.items}
+        onChange={onExamplesChange}
+      />
     </FieldGroup>
   );
 }
@@ -312,11 +333,40 @@ export function ModelConstraintsSectionEditor({
   );
 }
 
+/**
+ * 渲染角色唤醒词与四时段唤醒回复编辑区。
+ *
+ * Args:
+ *   card: 当前草稿角色卡。
+ *   characterAuthoringEnabled: 角色创作模型职责是否开启。
+ *   isBusy: 外层角色卡操作是否忙碌。
+ *   isWakeResponseLoading: 当前角色卡的唤醒回复是否正在拉取。
+ *   rowKeyEpoch: 整卡替换或还原时重置列表行 key 的世代号。
+ *   wakeResponseMatchesCard: 当前传入的唤醒回复配置是否归属当前编辑卡，不匹配时拦截渲染以防跨卡串改。
+ *   wakeResponseResetVersion: 触发唤醒回复草稿还原的版本号。
+ *   onKeywordsChange: 唤醒词列表变更回调。
+ *   onRetryLoadWakeResponse: 唤醒回复未就绪时重新读取回调。
+ *   onWakeResponseDirtyChange: 唤醒回复未保存草稿状态变化回调。
+ *   wakeResponseConfig: 当前角色卡的唤醒回复配置。
+ *   onGenerateWakeResponse: AI 生成四时段唤醒回复回调。
+ *   onDeleteWakeResponseItem: 删除已保存唤醒回复条目回调。
+ *   onSynthesizeWakeResponse: 单条唤醒回复语音合成回调。
+ *   onSaveWakeResponse: 保存唤醒回复配置回调。
+ *
+ * Returns:
+ *   唤醒词列表及归属校验通过后的唤醒回复编辑面板。
+ */
 export function WakeEntrySectionEditor({
   card,
   characterAuthoringEnabled,
   isBusy,
+  isWakeResponseLoading = false,
+  rowKeyEpoch = 0,
+  wakeResponseMatchesCard = true,
+  wakeResponseResetVersion,
   onKeywordsChange,
+  onRetryLoadWakeResponse,
+  onWakeResponseDirtyChange,
   wakeResponseConfig,
   onGenerateWakeResponse,
   onDeleteWakeResponseItem,
@@ -326,7 +376,13 @@ export function WakeEntrySectionEditor({
   card: CharacterCard;
   characterAuthoringEnabled: boolean;
   isBusy: boolean;
+  isWakeResponseLoading?: boolean;
+  rowKeyEpoch?: number;
+  wakeResponseMatchesCard?: boolean;
+  wakeResponseResetVersion?: number;
   onKeywordsChange: (keywords: string[]) => void;
+  onRetryLoadWakeResponse?: () => void;
+  onWakeResponseDirtyChange?: (dirty: boolean) => void;
   wakeResponseConfig?: WakeResponseConfig;
   onGenerateWakeResponse?: (cardId: string) => Promise<WakeResponseGeneratedTexts>;
   onDeleteWakeResponseItem?: (cardId: string, itemId: string) => Promise<void>;
@@ -341,18 +397,53 @@ export function WakeEntrySectionEditor({
     onSaveWakeResponse !== undefined;
   return (
     <FieldGroup title="唤醒入口">
-      <WakewordKeywordListField keywords={card.meta.wakeword.keywords} onChange={onKeywordsChange} />
-      {canEditWakeResponse ? (
-        <WakeResponseSettingsPanel
-          config={wakeResponseConfig}
-          cardId={card.meta.card_id}
-          generationEnabled={characterAuthoringEnabled}
-          isBusy={isBusy}
-          onDeleteSavedItem={onDeleteWakeResponseItem}
-          onGenerate={onGenerateWakeResponse}
-          onSynthesize={onSynthesizeWakeResponse}
-          onSave={onSaveWakeResponse}
+      <WakewordKeywordListField
+        keywords={card.meta.wakeword.keywords}
+        onChange={onKeywordsChange}
+        scopeKey={`wake-${card.meta.card_id}-${rowKeyEpoch}`}
+      />
+      {!characterAuthoringEnabled ? (
+        <InlineBanner
+          message="当前未开启角色创作模型，无法自动生成唤醒回复；仍可手动填写与合成。如需自动生成，请前往「设置 → AI 与服务」开启角色创作职责。"
+          tone="info"
         />
+      ) : null}
+      {canEditWakeResponse ? (
+        wakeResponseMatchesCard ? (
+          <div className="space-y-2">
+            <p className="text-xs text-muted-foreground">
+              提示：下方唤醒回复使用面板内独立的「保存」按钮；切换到角色卡的其他编辑阶段不会丢失这里尚未保存的草稿。
+            </p>
+            <WakeResponseSettingsPanel
+              config={wakeResponseConfig}
+              cardId={card.meta.card_id}
+              generationEnabled={characterAuthoringEnabled}
+              isBusy={isBusy}
+              onDirtyChange={onWakeResponseDirtyChange}
+              onDeleteSavedItem={onDeleteWakeResponseItem}
+              onGenerate={onGenerateWakeResponse}
+              onSynthesize={onSynthesizeWakeResponse}
+              onSave={onSaveWakeResponse}
+              resetVersion={wakeResponseResetVersion}
+            />
+          </div>
+        ) : (
+          <InlineBanner
+            action={
+              !isWakeResponseLoading && onRetryLoadWakeResponse !== undefined ? (
+                <Button onClick={onRetryLoadWakeResponse} size="sm" type="button" variant="outline">
+                  重新读取唤醒回复
+                </Button>
+              ) : undefined
+            }
+            message={
+              isWakeResponseLoading
+                ? "正在读取当前角色卡的唤醒回复…"
+                : "当前角色卡的唤醒回复尚未同步完成，已暂停展示旧卡内容以防误存。"
+            }
+            tone="info"
+          />
+        )
       ) : (
         <p className="text-sm text-muted-foreground">唤醒回复会跟随当前激活角色卡保存；当前控制台状态尚未载入完整配置。</p>
       )}
@@ -361,59 +452,85 @@ export function WakeEntrySectionEditor({
 }
 
 function BackgroundContextTermEditor({
+  scopeKey,
   value,
   onChange
 }: {
+  scopeKey: string;
   value: BackgroundContextRow[];
   onChange: (value: BackgroundContextRow[]) => void;
 }): JSX.Element {
   const resolvedValue = value.length > 0 ? value : [{ name: "", aliases: [], explanation: "" }];
+  const { keys, removeKeyAt } = useStableRowKeys(resolvedValue.length, scopeKey);
+
+  function removeAt(index: number): void {
+    removeKeyAt(index);
+    const nextRows = resolvedValue.filter((_, itemIndex) => itemIndex !== index);
+    onChange(nextRows);
+  }
 
   return (
     <div className="space-y-4">
-      {/* 列表仅在末尾增删，使用行号保留输入焦点，不能把可编辑文本放进 key。 */}
-      {resolvedValue.map((term, index) => (
-        <div className="space-y-3 rounded-lg border bg-muted/30 p-4" key={index}>
-          <TextField
-            description="写设定里会出现的核心名词，例如稻妻、鸣神大社、雷电将军。"
-            label={`术语名称 ${index + 1}`}
-            onChange={(nextName) =>
-              onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, name: nextName } : item)))
-            }
-            value={term.name}
-          />
-          <ListField
-            description="每行写一个别名或用户可能说出的叫法。"
-            itemLabelPrefix="术语别名"
-            label={`术语别名 ${index + 1}`}
-            onChange={(nextAliases) =>
-              onChange(
-                resolvedValue.map((item, itemIndex) =>
-                  itemIndex === index
-                    ? {
-                        ...item,
-                        aliases: nextAliases.split(/\r?\n/)
-                      }
-                    : item
+      {resolvedValue.map((term, index) => {
+        const canRemove = resolvedValue.length > 1 || Boolean(term.name || term.explanation || term.aliases.some(Boolean));
+        return (
+          <div className="space-y-3 rounded-lg border bg-muted/30 p-4" key={keys[index]}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground">背景术语 {index + 1}</span>
+              {canRemove ? (
+                <Button
+                  aria-label={`删除背景术语 ${index + 1}`}
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => removeAt(index)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  删除此条
+                </Button>
+              ) : null}
+            </div>
+            <TextField
+              description="写设定里会出现的核心名词，例如稻妻、鸣神大社、雷电将军。"
+              label={`术语名称 ${index + 1}`}
+              onChange={(nextName) =>
+                onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, name: nextName } : item)))
+              }
+              value={term.name}
+            />
+            <ListField
+              description="每行写一个别名或用户可能说出的叫法。"
+              itemLabelPrefix="术语别名"
+              label={`术语别名 ${index + 1}`}
+              onChange={(nextAliases) =>
+                onChange(
+                  resolvedValue.map((item, itemIndex) =>
+                    itemIndex === index
+                      ? {
+                          ...item,
+                          aliases: nextAliases.length === 0 ? [] : nextAliases.split(/\r?\n/)
+                        }
+                      : item
+                  )
                 )
-              )
-            }
-            value={term.aliases.join("\n")}
-          />
-          <TextAreaField
-            description="解释这个词在角色世界里的含义，只供模型理解，不作为角色主动台词。"
-            label={`术语解释 ${index + 1}`}
-            onChange={(nextExplanation) =>
-              onChange(
-                resolvedValue.map((item, itemIndex) =>
-                  itemIndex === index ? { ...item, explanation: nextExplanation } : item
+              }
+              value={term.aliases.join("\n")}
+            />
+            <TextAreaField
+              description="解释这个词在角色世界里的含义，只供模型理解，不作为角色主动台词。"
+              label={`术语解释 ${index + 1}`}
+              onChange={(nextExplanation) =>
+                onChange(
+                  resolvedValue.map((item, itemIndex) =>
+                    itemIndex === index ? { ...item, explanation: nextExplanation } : item
+                  )
                 )
-              )
-            }
-            value={term.explanation}
-          />
-        </div>
-      ))}
+              }
+              value={term.explanation}
+            />
+          </div>
+        );
+      })}
       <div className="flex flex-wrap gap-2">
         <Button
           onClick={() => onChange([...resolvedValue, { name: "", aliases: [], explanation: "" }])}
@@ -422,128 +539,172 @@ function BackgroundContextTermEditor({
         >
           添加背景术语
         </Button>
-        {resolvedValue.length > 1 ? (
-          <Button onClick={() => onChange(resolvedValue.slice(0, -1))} type="button" variant="outline">
-            删除最后一条
-          </Button>
-        ) : null}
       </div>
     </div>
   );
 }
 
 function RelationshipEditor({
+  scopeKey,
   value,
   onChange
 }: {
+  scopeKey: string;
   value: RelationshipRow[];
   onChange: (value: RelationshipRow[]) => void;
 }): JSX.Element {
   const resolvedValue = value.length > 0 ? value : [{ type: "", pattern: "" }];
+  const { keys, removeKeyAt } = useStableRowKeys(resolvedValue.length, scopeKey);
+
+  function removeAt(index: number): void {
+    removeKeyAt(index);
+    onChange(resolvedValue.filter((_, itemIndex) => itemIndex !== index));
+  }
 
   return (
     <div className="space-y-4">
-      {/* 列表仅在末尾增删，使用行号保留输入焦点，不能把可编辑文本放进 key。 */}
-      {resolvedValue.map((relationship, index) => (
-        <div className="space-y-3 rounded-lg border bg-muted/30 p-4" key={index}>
-          <TextField
-            description="写她对这类人的称呼或关系类型，例如妈妈、同事、闺蜜。"
-            label={`关系类型 ${index + 1}`}
-            onChange={(nextType) =>
-              onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, type: nextType } : item)))
-            }
-            value={relationship.type}
-          />
-          <TextAreaField
-            description="写她对这类人的态度、距离感和互动模式。"
-            label={`关系模式 ${index + 1}`}
-            onChange={(nextPattern) =>
-              onChange(
-                resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, pattern: nextPattern } : item))
-              )
-            }
-            value={relationship.pattern}
-          />
-        </div>
-      ))}
+      {resolvedValue.map((relationship, index) => {
+        const canRemove = resolvedValue.length > 1 || Boolean(relationship.type || relationship.pattern);
+        return (
+          <div className="space-y-3 rounded-lg border bg-muted/30 p-4" key={keys[index]}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground">社交关系 {index + 1}</span>
+              {canRemove ? (
+                <Button
+                  aria-label={`删除社交关系 ${index + 1}`}
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => removeAt(index)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  删除此条
+                </Button>
+              ) : null}
+            </div>
+            <TextField
+              description="写她对这类人的称呼或关系类型，例如妈妈、同事、闺蜜。"
+              label={`关系类型 ${index + 1}`}
+              onChange={(nextType) =>
+                onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, type: nextType } : item)))
+              }
+              value={relationship.type}
+            />
+            <TextAreaField
+              description="写她对这类人的态度、距离感和互动模式。"
+              label={`关系模式 ${index + 1}`}
+              onChange={(nextPattern) =>
+                onChange(
+                  resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, pattern: nextPattern } : item))
+                )
+              }
+              value={relationship.pattern}
+            />
+          </div>
+        );
+      })}
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onChange([...resolvedValue, { type: "", pattern: "" }])} type="button" variant="outline">
           添加关系
         </Button>
-        {resolvedValue.length > 1 ? (
-          <Button onClick={() => onChange(resolvedValue.slice(0, -1))} type="button" variant="outline">
-            删除最后一条
-          </Button>
-        ) : null}
       </div>
     </div>
   );
 }
 
 function ExampleDialogueEditor({
+  scopeKey,
   value,
   onChange
 }: {
+  scopeKey: string;
   value: ExampleDialogueRow[];
   onChange: (value: ExampleDialogueRow[]) => void;
 }): JSX.Element {
   const resolvedValue = value.length > 0 ? value : [{ user: "", char: "" }];
+  const { keys, removeKeyAt } = useStableRowKeys(resolvedValue.length, scopeKey);
+
+  function removeAt(index: number): void {
+    removeKeyAt(index);
+    onChange(resolvedValue.filter((_, itemIndex) => itemIndex !== index));
+  }
 
   return (
     <div className="space-y-4">
-      {/* 列表仅在末尾增删，使用行号保留输入焦点，不能把可编辑文本放进 key。 */}
-      {resolvedValue.map((dialogue, index) => (
-        <div className="space-y-3 rounded-lg border bg-muted/30 p-4" key={index}>
-          <TextAreaField
-            description="写用户会怎么问，选能触发角色特色的场景。"
-            label={`示例用户 ${index + 1}`}
-            onChange={(nextUser) =>
-              onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, user: nextUser } : item)))
-            }
-            value={dialogue.user}
-          />
-          <TextAreaField
-            description="写角色最有代表性的回应，少量但要定调。"
-            label={`示例角色 ${index + 1}`}
-            onChange={(nextChar) =>
-              onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, char: nextChar } : item)))
-            }
-            value={dialogue.char}
-          />
-        </div>
-      ))}
+      {resolvedValue.map((dialogue, index) => {
+        const canRemove = resolvedValue.length > 1 || Boolean(dialogue.user || dialogue.char);
+        return (
+          <div className="space-y-3 rounded-lg border bg-muted/30 p-4" key={keys[index]}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground">高光对白 {index + 1}</span>
+              {canRemove ? (
+                <Button
+                  aria-label={`删除高光对白 ${index + 1}`}
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => removeAt(index)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  删除此条
+                </Button>
+              ) : null}
+            </div>
+            <TextAreaField
+              description="写用户会怎么问，选能触发角色特色的场景。"
+              label={`示例用户 ${index + 1}`}
+              onChange={(nextUser) =>
+                onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, user: nextUser } : item)))
+              }
+              value={dialogue.user}
+            />
+            <TextAreaField
+              description="写角色最有代表性的回应，少量但要定调。"
+              label={`示例角色 ${index + 1}`}
+              onChange={(nextChar) =>
+                onChange(resolvedValue.map((item, itemIndex) => (itemIndex === index ? { ...item, char: nextChar } : item)))
+              }
+              value={dialogue.char}
+            />
+          </div>
+        );
+      })}
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => onChange([...resolvedValue, { user: "", char: "" }])} type="button" variant="outline">
           添加示例
         </Button>
-        {resolvedValue.length > 1 ? (
-          <Button onClick={() => onChange(resolvedValue.slice(0, -1))} type="button" variant="outline">
-            删除最后一条
-          </Button>
-        ) : null}
       </div>
     </div>
   );
 }
 
 function EmotionGradingField({
+  error = null,
   value,
   onChange
 }: {
-  value: EmotionGradingValue;
+  error?: string | null;
+  value: string;
   onChange: (value: string) => void;
 }): JSX.Element {
   return (
     <CharacterField
-      description="每行一条，格式为“情绪档: 原话”，用来控制不同烈度时怎么说。"
+      description="每行一条，格式为“情绪档: 原话”（支持中英文冒号），用来控制不同烈度时怎么说。"
       title="情绪分档词典"
     >
       <Textarea
+        aria-invalid={error !== null}
         aria-label="情绪分档词典"
         onChange={(event) => onChange(event.target.value)}
+        placeholder={"开心: 哈哈，今天运气不错呀\n生气: 别糊弄我，把话说清楚"}
         rows={3}
-        value={formatEmotionGrading(value)}
+        value={value}
       />
+      {error !== null ? (
+        <p className="mt-1.5 text-xs font-medium text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
     </CharacterField>
   );
 }

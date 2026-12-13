@@ -34,7 +34,7 @@ export function getTtsFailureGuidance(error: string | null, taskKind: "voice" | 
     title: "暂时无法保存本地文件", help: "请关闭可能占用相关文件的程序后重试。持续失败时，展开详细原因查看无法写入的位置。", retryLabel: "重新尝试"
   };
   if (/not enough space|insufficient.*space|no space left|空间不足/i.test(error)) return {
-    title: "磁盘空间不足", help: "请释放磁盘空间，或返回“检查电脑”更换模型保存位置后继续。", retryLabel: "已释放空间，继续准备"
+    title: "磁盘空间不足", help: "请释放磁盘空间，或更换模型保存位置后继续。", retryLabel: "已释放空间，继续准备"
   };
   if (/timeout|timed out|connection|network|网络|连接/i.test(error)) return {
     title: "连接中断，暂时没能完成", help: "请检查网络后继续准备。已经验证可用的下载缓存会被复用。", retryLabel: "继续准备"

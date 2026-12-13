@@ -96,7 +96,12 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
   const [pendingModelId, setPendingModelId] = useState<string | null>(null);
   const [materialFeedback, setMaterialFeedback] = useState<AvatarMaterialFeedback>(null);
   const [supportsAvatarReactions, setSupportsAvatarReactions] = useState(false);
+  const [supportsAvatarExpressions, setSupportsAvatarExpressions] = useState(false);
+  const [activeExpressionName, setActiveExpressionName] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [isFileDragActive, setIsFileDragActive] = useState(false);
   const materialFeedbackTimerRef = useRef<number | null>(null);
+  const lastTapOpenedChatAtRef = useRef(0);
   const appliedPresentationProfileModelIdRef = useRef<string | null>(null);
   const lipSyncControllerRef = useRef<Live2dLipSyncController | null>(null);
   const avatarActionControllerRef = useRef<DeepSeekAvatarController | null>(null);
@@ -116,6 +121,9 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
     avatarActionControllerRef.current = new DeepSeekAvatarController({
       reportDiagnostic(level, message, details) {
         avatarBridge?.reportDiagnostic(level, message, details);
+      },
+      onExpressionStateChanged(nextActiveName) {
+        setActiveExpressionName(nextActiveName);
       }
     });
   }
@@ -183,6 +191,20 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const dispose = avatarBridge?.onPanelModeChanged?.(open => {
+      if (active) setPanelOpen(open);
+    });
+    void avatarBridge?.getPanelOpen?.().then(open => {
+      if (active && typeof open === "boolean") setPanelOpen(open);
+    });
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [avatarBridge]);
+
+  useEffect(() => {
     return avatarBridge?.onMaterialDeliveryFeedback?.((payload) => {
       const feedback = readAvatarMaterialDeliveryFeedback(payload);
       if (!feedback) {
@@ -218,10 +240,27 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
     if (!autoDismiss) {
       return;
     }
+    // 告警与错误文案往往较长，停留 4.5s 留足阅读和点击时间；常规成功提示保持 2s 轻快收起。
+    const dismissDelayMs = feedback.kind === "warning" || feedback.kind === "error" ? 4500 : 2000;
     materialFeedbackTimerRef.current = window.setTimeout(() => {
       materialFeedbackTimerRef.current = null;
       setMaterialFeedback(null);
-    }, 2000);
+    }, dismissDelayMs);
+  }
+
+  function showExpressionFeedback(text: string): void {
+    // 材料正在检查或正停留 4.5s 可点击失败/告警提示时，切换表情不冲掉更高优先级的材料反馈。
+    if (
+      materialFeedback?.kind === "progress" ||
+      materialFeedback?.kind === "warning" ||
+      materialFeedback?.kind === "error"
+    ) {
+      return;
+    }
+    showMaterialFeedback({
+      kind: "success",
+      text
+    });
   }
 
   /**
@@ -246,6 +285,7 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
     bubbleText: bottomBubbleText,
     controlsVisible: viewState.controlsVisible,
     hasReactionButton: supportsAvatarReactions,
+    hasExpressionButton: supportsAvatarExpressions,
     presentationProfile
   });
   const {
@@ -267,10 +307,43 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
     hideAvatarControlsImmediately();
     avatarBridge?.openChat?.();
   };
+  const toggleChat = () => {
+    releaseAvatarInteraction();
+    hideAvatarControlsImmediately();
+    if (avatarBridge?.toggleChat) {
+      avatarBridge.toggleChat();
+      return;
+    }
+    avatarBridge?.openChat?.();
+  };
   const reactToAvatarTap = () => {
     avatarActionControllerRef.current?.reactToTap();
-    openChat();
+    const now = Date.now();
+    // 桌面双击习惯防反跳：刚由轻点从收起态展开后 350ms 内的第二次轻点保持展开，避免双击把刚打开的聊天窗关掉。
+    if (now - lastTapOpenedChatAtRef.current < 350) {
+      openChat();
+      return;
+    }
+    if (!chatExpanded) {
+      lastTapOpenedChatAtRef.current = now;
+    } else {
+      lastTapOpenedChatAtRef.current = 0;
+    }
+    toggleChat();
   };
+  const hasVisibleBottomBubble = !chatExpanded && Boolean(
+    pendingInteraction ||
+    avatarRuntime.bottomBubble?.kind === "speech" ||
+    avatarRuntime.bottomBubble?.kind === "notice" ||
+    avatarRuntime.bottomBubble?.kind === "smart_turn_waiting"
+  );
+  const bottomNoticeOpensConsole = Boolean(
+    !chatExpanded &&
+    !pendingInteraction &&
+    avatarRuntime.bottomBubble?.kind === "notice" &&
+    avatarRuntime.bottomBubble.text.includes("控制台") &&
+    avatarBridge?.openConsole
+  );
 
   return (
     <main
@@ -284,6 +357,7 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         }
 
         event.preventDefault();
+        setIsFileDragActive(true);
         avatarBridge?.startMaterialDrop?.();
       }}
       onDragOver={event => {
@@ -292,6 +366,7 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         }
 
         event.preventDefault();
+        setIsFileDragActive(true);
         avatarBridge?.startMaterialDrop?.();
       }}
       onDragLeave={event => {
@@ -299,9 +374,11 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
           return;
         }
 
+        setIsFileDragActive(false);
         avatarBridge?.endMaterialDrop?.();
       }}
       onDragEnd={() => {
+        setIsFileDragActive(false);
         avatarBridge?.endMaterialDrop?.();
       }}
       onDrop={event => {
@@ -310,12 +387,13 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         }
 
         event.preventDefault();
+        setIsFileDragActive(false);
         avatarBridge?.endMaterialDrop?.();
         const items = materialItemsFromDrop(event.dataTransfer.files, file => avatarBridge?.getPathForFile?.(file) ?? "");
         if (items.length === 0) {
           showMaterialFeedback({
             kind: "error",
-            text: "没有拿到文件路径"
+            text: "没有拿到文件路径，请从资源管理器拖入本地文件。"
           });
           return;
         }
@@ -327,13 +405,18 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         });
       }}
     >
+      {isFileDragActive ? (
+        <div className="avatar-drop-indicator" role="status" aria-live="polite">
+          <span>松开以添加到本轮材料</span>
+        </div>
+      ) : null}
       <AvatarStage
         diagnosticsBridge={avatarBridge}
         modelPath={avatarRuntime.settingsHydrated ? resolvedModelPath || null : null}
         presentationProfile={presentationProfile}
         assistantStateLabel="待机中"
-        controlStatusLabel="悬停后可展开面板"
-        mediaStatusLabel="拖拽可移动桌宠"
+        controlStatusLabel="悬停后可展开功能栏"
+        mediaStatusLabel="拖拽可移动虚拟形象"
         mode="pet"
         onModelReady={handleModelReady}
         onModelLoadFailed={handleModelLoadFailed}
@@ -344,9 +427,12 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         onActiveLive2dModelChanged={(binding: Live2dLipSyncModelBinding | null) => {
           lipSyncControllerRef.current?.setModelBinding(binding);
           // 只有已经提交到舞台的模型才能启用动作，切换中的目标不能改变旧人物的交互。
-          setSupportsAvatarReactions(
-            avatarActionControllerRef.current?.setModelBinding(binding) ?? false
+          const supportsReactions = avatarActionControllerRef.current?.setModelBinding(binding) ?? false;
+          setSupportsAvatarReactions(supportsReactions);
+          setSupportsAvatarExpressions(
+            supportsReactions && (avatarActionControllerRef.current?.supportsExpressions() ?? false)
           );
+          setActiveExpressionName(null);
         }}
       />
       <AvatarResizeFrame
@@ -418,20 +504,53 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
       ) : !chatExpanded && (avatarRuntime.bottomBubble?.kind === "speech" ||
         avatarRuntime.bottomBubble?.kind === "notice" ||
         avatarRuntime.bottomBubble?.kind === "smart_turn_waiting") ? (
-        <AvatarSpeechBubble text={avatarRuntime.bottomBubble.text} style={petSurface.bottomBubbleStyle} />
+        <AvatarSpeechBubble
+          text={avatarRuntime.bottomBubble.text}
+          style={petSurface.bottomBubbleStyle}
+          onClick={bottomNoticeOpensConsole
+            ? () => avatarBridge?.openConsole?.({ section: "settings" })
+            : undefined}
+        />
       ) : null}
-      <AvatarMaterialFeedbackToast feedback={materialFeedback} style={petSurface.bottomBubbleStyle} />
+      <AvatarMaterialFeedbackToast
+        feedback={materialFeedback}
+        style={petSurface.bottomBubbleStyle}
+        stacked={hasVisibleBottomBubble}
+        onClick={materialFeedback?.text.includes("打开聊天查看原因") ? openChat : undefined}
+      />
       <AvatarActionRail
         visible={viewState.controlsVisible}
         petBounds={petSurface.petBounds}
-        onOpenChat={openChat}
+        visibleArea={petSurface.visibleArea}
+        chatExpanded={chatExpanded}
+        panelOpen={panelOpen}
+        activeExpressionName={activeExpressionName}
+        onOpenChat={toggleChat}
         onPlayReaction={supportsAvatarReactions
           ? () => avatarActionControllerRef.current?.playNextReaction()
           : undefined}
-        onOpenModels={() => {
+        onPlayExpression={supportsAvatarExpressions
+          ? () => {
+              const nextName = avatarActionControllerRef.current?.playNextExpression() ?? null;
+              setActiveExpressionName(nextName);
+              showExpressionFeedback(nextName ? `表情：${nextName}（右键还原）` : "已恢复默认表情");
+            }
+          : undefined}
+        onResetExpression={supportsAvatarExpressions
+          ? () => {
+              avatarActionControllerRef.current?.resetExpression();
+              setActiveExpressionName(null);
+              showExpressionFeedback("已恢复默认表情");
+            }
+          : undefined}
+        onOpenModels={options => {
           releaseAvatarInteraction();
           hideAvatarControlsImmediately();
-          avatarBridge?.openPanel("models");
+          if (options?.closeOnly) {
+            avatarBridge?.openPanel("models", { closeOnly: true });
+            return;
+          }
+          avatarBridge?.openPanel("models", { toggle: true });
         }}
         onOpenConsole={() => {
           releaseAvatarInteraction();
@@ -453,7 +572,7 @@ async function submitAvatarMaterialDrop(input: {
   } catch {
     input.showMaterialFeedback({
       kind: "error",
-      text: "材料添加失败"
+      text: "材料添加失败，请稍后重试"
     });
   }
 }

@@ -18,16 +18,20 @@ export type PanelRuntime = {
   selectedModelId: string | null;
   pendingModelId: string | null;
   modelSwitchError: string | null;
+  hasCustomLayout: boolean;
+  canUndoReset: boolean;
   resetAvatarLayout(): void;
+  undoResetAvatarLayout(): void;
   onSelectModel(modelId: string): void;
 };
 
 /**
- * usePanelRuntime 负责水合人物设置并处理人物切换。
+ * usePanelRuntime 负责水合人物设置并处理人物切换与位置重置状态同步。
  */
 export function usePanelRuntime(): PanelRuntime {
   const [settings, setSettings] = useState<ReminderSettings | null>(null);
   const [settingsHydrated, setSettingsHydrated] = useState(false);
+  const [layoutState, setLayoutState] = useState({ hasCustomLayout: false, canUndoReset: false });
   const controlSocketRef = useRef<ControlSocket | null>(null);
   const settingsRef = useRef<ReminderSettings | null>(null);
   const panelBridge = useMemo(() => getPanelBridge(), []);
@@ -35,6 +39,20 @@ export function usePanelRuntime(): PanelRuntime {
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
+
+  useEffect(() => {
+    let active = true;
+    const dispose = panelBridge?.onAvatarLayoutStateChanged?.(nextState => {
+      if (active) setLayoutState(nextState);
+    });
+    void panelBridge?.getAvatarLayoutState?.().then(initialState => {
+      if (active && initialState) setLayoutState(initialState);
+    });
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [panelBridge]);
 
   const modelSwitch = usePanelModelSwitch({
     panelBridge,
@@ -59,12 +77,13 @@ export function usePanelRuntime(): PanelRuntime {
     selectedModelId: settings?.selected_live2d_model_id ?? null,
     pendingModelId: modelSwitch.pendingModelId,
     modelSwitchError: modelSwitch.modelSwitchError,
+    hasCustomLayout: layoutState.hasCustomLayout,
+    canUndoReset: layoutState.canUndoReset,
     resetAvatarLayout() {
-      /**
-       * 位置重置只表达当前人物恢复默认布局的意图。
-       * 具体清理哪条记录和如何重算窗口位置，都收敛在主进程。
-       */
       panelBridge?.resetAvatarLayout?.();
+    },
+    undoResetAvatarLayout() {
+      panelBridge?.undoResetAvatarLayout?.();
     },
     onSelectModel: modelSwitch.onSelectModel
   };

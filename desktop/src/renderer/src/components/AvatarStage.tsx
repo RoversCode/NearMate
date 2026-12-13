@@ -30,9 +30,7 @@ export function AvatarStage({
    * renderState 与 renderHint 只属于展示层，不进入全局状态机。
    */
   const [renderState, setRenderState] = useState<StageRenderState>("fallback");
-  const [renderHint, setRenderHint] = useState(
-    "当前没有挂接真实 Live2D 资源，所以这里先展示一个可交互的占位舞台。"
-  );
+  const [renderHint, setRenderHint] = useState("正在准备虚拟形象资源。");
 
   useEffect(() => {
     /**
@@ -88,7 +86,7 @@ export function AvatarStage({
 
   if (mode === "pet") {
     return (
-      <section className="avatar-stage avatar-stage-pet" aria-label="桌宠角色舞台">
+      <section className="avatar-stage avatar-stage-pet" aria-label="虚拟形象舞台">
         <div className="avatar-stage-content-pet">
           <div ref={hostRef} className="avatar-canvas avatar-canvas-pet" />
 
@@ -96,10 +94,10 @@ export function AvatarStage({
             <div className="avatar-stage-fallback avatar-stage-fallback-pet">
               <strong>
                 {renderState === "loading"
-                  ? "正在加载桌宠"
+                  ? "正在加载虚拟形象"
                   : renderState === "failed"
-                    ? "桌宠载入失败"
-                    : "桌宠资源未接入"}
+                    ? "虚拟形象载入失败"
+                    : "等待加载虚拟形象"}
               </strong>
               <p>{renderHint}</p>
             </div>
@@ -114,16 +112,15 @@ export function AvatarStage({
       <button className="avatar-stage-button" type="button" onClick={onAvatarTap}>
         <div className="stage-meta">
           <div>
-            <h1 className="stage-title">桌宠头像壳</h1>
+            <h1 className="stage-title">虚拟形象预览</h1>
             <p className="stage-subtitle">
-              当前窗口只负责承载桌宠形象与最小交互。模型、媒体与控制链路都可以分别演进，
-              不再假设这里是承载全部功能的大主界面。
+              展示当前虚拟形象外观与互动状态。
             </p>
           </div>
           <div className="stage-status-list">
             <span className="status-chip">陪伴状态 · {assistantStateLabel}</span>
-            <span className="status-chip">控制层 · {controlStatusLabel}</span>
-            <span className="status-chip">媒体层 · {mediaStatusLabel}</span>
+            <span className="status-chip">交互状态 · {controlStatusLabel}</span>
+            <span className="status-chip">操作提示 · {mediaStatusLabel}</span>
           </div>
         </div>
 
@@ -134,17 +131,12 @@ export function AvatarStage({
             <div className="avatar-stage-fallback">
               <strong>
                 {renderState === "loading"
-                  ? "正在加载舞台资源"
+                  ? "正在加载虚拟形象"
                   : renderState === "failed"
-                    ? "暂时没能载入 Live2D"
-                    : "当前展示头像占位舞台"}
+                    ? "暂时未能载入虚拟形象"
+                    : "等待加载虚拟形象"}
               </strong>
               <p>{renderHint}</p>
-              <div className="fallback-pills">
-                <span className="fallback-pill">点击舞台可触发头像交互入口</span>
-                <span className="fallback-pill">未来可替换真实 moc3 / model3.json 资源</span>
-                <span className="fallback-pill">当前保留媒体层与控制层接入边界</span>
-              </div>
             </div>
           ) : null}
         </div>

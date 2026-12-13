@@ -40,6 +40,7 @@ describe("materialCommandService", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }
@@ -48,11 +49,11 @@ describe("materialCommandService", () => {
     await expect(service.add([
       item("asset-1", "a.md"),
       item("asset-2", "bad.exe")
-    ])).resolves.toMatchObject({ materialContext: context });
+    ], { feedbackTarget: "chat" })).resolves.toMatchObject({ materialContext: context });
 
-    expect(notifyMaterialProgress).toHaveBeenCalledWith("正在检查 2 项…", 2);
+    expect(notifyMaterialProgress).toHaveBeenCalledWith("正在检查 2 项…", 2, { pushToChat: false });
     expect(release).toHaveBeenCalledWith("asset-2");
-    expect(notifyMaterialAdmission).toHaveBeenCalledOnce();
+    expect(notifyMaterialAdmission).toHaveBeenCalledWith(expect.anything(), "chat");
   });
 
   it("删除以 Backend 快照确认目标消失并释放受管资产", async () => {
@@ -74,6 +75,7 @@ describe("materialCommandService", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }
@@ -110,6 +112,7 @@ describe("materialCommandService", () => {
         notifyMaterialWarning,
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }
@@ -142,6 +145,7 @@ describe("materialCommandService", () => {
         notifyMaterialWarning,
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }
@@ -165,6 +169,7 @@ describe("materialCommandService", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }

@@ -50,6 +50,7 @@ def test_known_structured_reasons_map_to_stable_codes() -> None:
         "agent_max_turns": "agent_max_turns",
         "agent_execution_error": "agent_execution_error",
         "agent_cli_crash": "agent_cli_crash",
+        "correction_session_resume_failed": "correction_session_resume_failed",
     }
     for reason, expected_code in cases.items():
         failure = failure_from_reason(reason, stage_code="loading_materials")
@@ -279,3 +280,16 @@ def test_parse_activity_failure_rejects_illegal_structure() -> None:
                 "technical_detail": "provider_request_id=sk-proj-secretvalue",
             }
         )
+
+
+def test_correction_session_resume_failed_and_max_turns_copy_use_plain_chinese() -> None:
+    """后台纠正恢复失败必须有专属说明，且 max_turns 建议不暴露内部字段名。"""
+
+    correction = failure_from_reason("correction_session_resume_failed", stage_code="processing")
+    assert correction.code == "correction_session_resume_failed"
+    assert "原会话" in correction.summary or "上下文" in correction.summary
+    assert "新任务" in correction.suggested_action
+
+    max_turns = failure_from_reason("agent_max_turns", stage_code="processing")
+    assert "max_turns" not in max_turns.suggested_action
+    assert "最大执行轮数" in max_turns.suggested_action

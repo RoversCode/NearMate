@@ -159,7 +159,10 @@ export async function main(argv = process.argv.slice(2), { ports, dependencies, 
     return;
   }
 
-  const children = SERVICES.map(startServiceImpl);
+  const runningServices = SERVICES.map(service => ({
+    service,
+    child: startServiceImpl(service)
+  }));
   let isShuttingDown = false;
 
   /**
@@ -174,14 +177,14 @@ export async function main(argv = process.argv.slice(2), { ports, dependencies, 
     isShuttingDown = true;
     process.exitCode = exitCode;
 
-    for (const child of children) {
+    for (const { child } of runningServices) {
       stopProcessTree(child);
     }
   };
 
-  for (const child of children) {
+  for (const { service, child } of runningServices) {
     child.on("error", error => {
-      console.error(`[dev] failed to start service: ${error.message}`);
+      console.error(`[dev] 启动服务「${service.name}」失败：${error.message}。请检查依赖环境后重试。`);
       shutdownAll(1);
     });
 
@@ -190,7 +193,10 @@ export async function main(argv = process.argv.slice(2), { ports, dependencies, 
         return;
       }
 
-      console.error(`[dev] service exited unexpectedly: code=${code ?? "null"} signal=${signal ?? "null"}`);
+      const reason = signal ? `信号 ${signal}` : `退出码 ${code ?? "未知"}`;
+      console.error(
+        `[dev] 服务「${service.name}」异常退出（${reason}），正在停止其余开发服务。请查看上方 [${service.name}] 日志定位原因。`
+      );
       shutdownAll(code && code > 0 ? code : 1);
     });
   }

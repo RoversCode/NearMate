@@ -17,6 +17,32 @@ export function formatEmotionGrading(value: EmotionGradingValue): string {
 }
 
 /**
+ * 格式化语音随机种子为输入框文本。
+ *
+ * Args:
+ *   seed: 角色卡语音绑定中的随机种子。
+ *
+ * Returns:
+ *   有值时返回十进制字符串，空值返回空字符串。
+ */
+export function formatVoiceSeed(seed: number | null): string {
+  return seed === null ? "" : String(seed);
+}
+
+/**
+ * 格式化推理参数对象为缩进 JSON 文本。
+ *
+ * Args:
+ *   options: 模型族专属推理参数字典。
+ *
+ * Returns:
+ *   便于人工阅读与编辑的多行 JSON 字符串。
+ */
+export function formatVoiceInferenceOptions(options: Record<string, unknown>): string {
+  return JSON.stringify(options, null, 2);
+}
+
+/**
  * 格式化字幕语速测算结果。
  *
  * Args:

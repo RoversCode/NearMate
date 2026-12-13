@@ -33,7 +33,8 @@
   display: flex;
   gap: 8px;
   margin: 0;
-  padding: 0 0 4px;
+  /* 预留顶部和右侧内边距，避免位于角标的删除按钮被 overflow-y: hidden 裁切。 */
+  padding: 6px 6px 4px 0;
   overflow-x: auto;
   overflow-y: hidden;
   list-style: none;
@@ -87,13 +88,18 @@
   background: #c95142;
   color: #ffffff;
   cursor: pointer;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 18px;
-  opacity: 0;
+  opacity: 0.78;
   transition: opacity 120ms ease;
 }
 
 .material-shelf-thumb:hover button,
 .material-shelf-thumb button:focus-visible {
   opacity: 1;
+}
+
+.material-shelf-thumb button:disabled {
+  opacity: 0.45;
+  cursor: wait;
 }

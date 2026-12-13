@@ -14,8 +14,9 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { InlineBanner } from "@/components/ui/InlineBanner";
 import { Switch } from "@/components/ui/switch";
-import { EmptyState } from "@/components/layout/EmptyState";
 import { formatSavedRefreshWarning } from "../../lib/mutationFeedback";
 import { float32ToPcm16 } from "./speakerRecordingAudio";
 
@@ -27,7 +28,7 @@ type SpeakerVerificationSettingsFormProps = {
 };
 
 type RecordingState = {
-  status: "idle" | "recording" | "saving";
+  status: "idle" | "connecting" | "recording" | "saving";
   replacingSampleId: string | null;
   speechSeconds: number;
   errorMessage: string | null;
@@ -46,9 +47,10 @@ const initialRecordingState: RecordingState = {
  * Args:
  *   baseUrl: 控制面 HTTP 根地址。
  *   isSavingSettings: 父级普通设置是否正在保存。
+ *   onSettingsSnapshotRefresh: 变更成功后刷新普通设置版本的回调。
  *
  * Returns:
- *   说话人确认开关、可取消的录音、试听、替换和删除控件；写入时阻止重复操作。
+ *   说话人确认开关、区分准备/录音状态的录音控制、试听、替换和带确认的删除控件。
  */
 export function SpeakerVerificationSettingsForm({
   baseUrl,
@@ -58,8 +60,11 @@ export function SpeakerVerificationSettingsForm({
   const [profile, setProfile] = useState<SpeakerVerificationProfile | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusTone, setStatusTone] = useState<"success" | "warning" | "info">("info");
   const [recordingState, setRecordingState] = useState<RecordingState>(initialRecordingState);
   const [isSampleListExpanded, setIsSampleListExpanded] = useState(false);
+  const [deleteCandidate, setDeleteCandidate] = useState<{ id: string; label: string } | null>(null);
+  const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [pendingWrite, setPendingWrite] = useState<string | null>(null);
   const writeInProgressRef = useRef(false);
@@ -95,18 +100,19 @@ export function SpeakerVerificationSettingsForm({
     };
   }, [baseUrl, loadAttempt]);
 
-  const canRecord = profile !== null && profile.samples.length < profile.max_sample_count;
+  const sampleCount = profile?.samples.length ?? 0;
+  const canRecord = profile !== null && sampleCount < profile.max_sample_count;
   const isBusy = pendingWrite !== null || recordingState.status !== "idle" || isSavingSettings;
   const canToggle = profile !== null && (profile.enabled || profile.can_enable) && !isBusy;
 
+  useEffect(() => {
+    if (sampleCount === 0 && isSampleListExpanded) {
+      setIsSampleListExpanded(false);
+    }
+  }, [sampleCount, isSampleListExpanded]);
+
   /**
    * 切换说话人确认开关。
-   *
-   * Args:
-   *   enabled: 目标开关状态。
-   *
-   * Returns:
-   *   无；保存成功后刷新 profile。
    */
   async function handleToggle(enabled: boolean): Promise<void> {
     if (!canToggle || profile === null || writeInProgressRef.current) {
@@ -122,7 +128,11 @@ export function SpeakerVerificationSettingsForm({
       setProfile(nextProfile);
       const refreshWarning = await refreshSettingsSnapshotAfterMutation(nextProfile.settings);
       if (refreshWarning !== null) {
+        setStatusTone("warning");
         setStatusMessage(refreshWarning);
+      } else {
+        setStatusTone("success");
+        setStatusMessage(enabled ? "已开启「只回应我的声音」。" : "已关闭「只回应我的声音」。");
       }
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "未知说话人确认保存错误");
@@ -133,29 +143,32 @@ export function SpeakerVerificationSettingsForm({
   }
 
   /**
-   * 删除指定样本，并在服务端返回前锁住其他写入。
-   *
-   * Args:
-   *   sampleId: 要删除的录音编号。
-   *
-   * Returns:
-   *   删除后显示服务端返回的最新样本列表。
+   * 确认后删除指定声纹样本，并在服务端返回前锁住其他写入。
    */
-  async function handleDelete(sampleId: string): Promise<void> {
-    if (isBusy || writeInProgressRef.current) return;
+  async function handleConfirmDelete(): Promise<void> {
+    if (deleteCandidate === null || isBusy || writeInProgressRef.current) return;
+    const { id: sampleId, label } = deleteCandidate;
     writeInProgressRef.current = true;
     setPendingWrite(sampleId);
     try {
       setErrorMessage(null);
+      setDeleteDialogError(null);
       setStatusMessage(null);
       const nextProfile = await deleteSpeakerVerificationSample(baseUrl, sampleId);
       setProfile(nextProfile);
+      setDeleteCandidate(null);
       const refreshWarning = await refreshSettingsSnapshotAfterMutation(nextProfile.settings);
       if (refreshWarning !== null) {
+        setStatusTone("warning");
         setStatusMessage(refreshWarning);
+      } else {
+        setStatusTone("success");
+        setStatusMessage(`已删除声纹录音（${label}）。`);
       }
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "未知录音删除错误");
+      const message = error instanceof Error ? error.message : "未知录音删除错误";
+      setDeleteDialogError(formatSpeakerError(message));
+      setErrorMessage(message);
     } finally {
       writeInProgressRef.current = false;
       setPendingWrite(null);
@@ -163,13 +176,7 @@ export function SpeakerVerificationSettingsForm({
   }
 
   /**
-   * 请求麦克风并开始录音；取消后到达的许可和旧连接回调都会被忽略。
-   *
-   * Args:
-   *   replacingSampleId: 要替换的已有录音编号；为空时创建新样本。
-   *
-   * Returns:
-   *   有效人声达到要求后自动保存，用户也可提前取消。
+   * 请求麦克风并开始录音；仅在授权与通道就绪后提示“请自然说话”，取消后到达的迟到流会立即释放。
    */
   async function handleStartRecording(replacingSampleId: string | null = null): Promise<void> {
     if (profile === null || isBusy || writeInProgressRef.current || recordingInProgressRef.current) {
@@ -184,8 +191,9 @@ export function SpeakerVerificationSettingsForm({
     try {
       setErrorMessage(null);
       setStatusMessage(null);
+      // 麦克风许可与 WebSocket 建连前不能提前提示“请自然说话”，避免用户开口但未开始采集。
       setRecordingState({
-        status: "recording",
+        status: "connecting",
         replacingSampleId,
         speechSeconds: 0,
         errorMessage: null
@@ -245,6 +253,11 @@ export function SpeakerVerificationSettingsForm({
         };
         source.connect(processor);
         processor.connect(audioContext.destination);
+        // 音频管线真正开始发送 PCM 后才切换为录音态并引导用户说话。
+        setRecordingState((currentState) => ({
+          ...currentState,
+          status: "recording"
+        }));
       };
     } catch (error) {
       if (recordingGeneration !== recordingGenerationRef.current) return;
@@ -269,6 +282,7 @@ export function SpeakerVerificationSettingsForm({
     const nextSpeechSeconds = progress.speech_seconds ?? 0;
     setRecordingState((currentState) => ({
       ...currentState,
+      status: currentState.status === "connecting" ? "recording" : currentState.status,
       speechSeconds: nextSpeechSeconds
     }));
 
@@ -299,7 +313,17 @@ export function SpeakerVerificationSettingsForm({
       setProfile(nextProfile);
       const refreshWarning = await refreshSettingsSnapshotAfterMutation(nextProfile.settings);
       if (refreshWarning !== null) {
+        setStatusTone("warning");
         setStatusMessage(refreshWarning);
+      } else {
+        setStatusTone("success");
+        setStatusMessage(
+          replacingSampleId !== null
+            ? "声纹录音已替换并保存。"
+            : nextProfile.enabled
+              ? "新声纹录音已保存。"
+              : "声纹录音已保存，现在可以开启「只回应我的声音」。"
+        );
       }
       setRecordingState(initialRecordingState);
     } catch (error) {
@@ -310,12 +334,6 @@ export function SpeakerVerificationSettingsForm({
     }
   }
 
-  /**
-   * 保存说话人配置后同步普通设置版本；失败只生成提醒，不改变已保存结论。
-   *
-   * Returns:
-   *   刷新失败提示；刷新成功或没有刷新回调时返回 null。
-   */
   async function refreshSettingsSnapshotAfterMutation(
     candidateSettings?: ConsoleSettings
   ): Promise<string | null> {
@@ -357,23 +375,34 @@ export function SpeakerVerificationSettingsForm({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {errorMessage !== null ? (
-          <div className="flex items-center justify-between gap-3" role="alert">
-            <p className="text-sm font-medium text-destructive">说话人确认异常：{errorMessage}</p>
-            {profile === null ? <Button onClick={() => setLoadAttempt((current) => current + 1)} size="sm" type="button" variant="outline">重试</Button> : null}
-          </div>
+        {errorMessage !== null && deleteCandidate === null ? (
+          <InlineBanner
+            message={formatSpeakerError(errorMessage)}
+            onRetry={profile === null ? () => setLoadAttempt((current) => current + 1) : undefined}
+            tone="error"
+          />
         ) : null}
         {recordingState.errorMessage !== null ? (
-          <p className="text-sm font-medium text-destructive" role="alert">录音失败：{recordingState.errorMessage}</p>
+          <InlineBanner
+            message={formatRecordingError(recordingState.errorMessage)}
+            onDismiss={() => setRecordingState((current) => ({ ...current, errorMessage: null }))}
+            tone="error"
+          />
         ) : null}
         {statusMessage !== null ? (
-          <p className="text-sm text-muted-foreground" role="status">{statusMessage}</p>
+          <InlineBanner
+            message={statusMessage}
+            onDismiss={() => setStatusMessage(null)}
+            tone={statusTone}
+          />
         ) : null}
 
         {profile === null ? (
-          errorMessage === null ? <p className="py-2 text-sm text-muted-foreground" role="status">
-            正在读取说话人确认状态。
-          </p> : null
+          errorMessage === null ? (
+            <p className="py-2 text-sm text-muted-foreground" role="status">
+              正在读取说话人确认状态。
+            </p>
+          ) : null
         ) : (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -387,7 +416,7 @@ export function SpeakerVerificationSettingsForm({
                     {profile.enabled ? "已开启" : "未开启"}
                   </Badge>
                   <Badge variant="secondary">
-                    已录制 {profile.samples.length} / {profile.max_sample_count} 段
+                    已录制 {sampleCount} / {profile.max_sample_count} 段
                   </Badge>
                 </div>
               </div>
@@ -406,54 +435,70 @@ export function SpeakerVerificationSettingsForm({
                   onClick={() => void handleStartRecording()}
                   type="button"
                 >
-                  {profile.samples.length >= profile.max_sample_count ? "录音已满" : "开始录制"}
+                  {sampleCount >= profile.max_sample_count ? "录音已满" : "开始录制"}
                 </Button>
-                <Button
-                  aria-expanded={isSampleListExpanded}
-                  onClick={() => setIsSampleListExpanded((current) => !current)}
-                  type="button"
-                  variant="outline"
-                >
-                  {isSampleListExpanded ? "收起说话人样本" : "管理说话人样本"}
-                </Button>
+                {sampleCount > 0 ? (
+                  <Button
+                    aria-expanded={isSampleListExpanded}
+                    onClick={() => setIsSampleListExpanded((current) => !current)}
+                    type="button"
+                    variant="outline"
+                  >
+                    {isSampleListExpanded ? "收起说话人样本" : "管理说话人样本"}
+                  </Button>
+                ) : null}
               </div>
             </div>
 
             {recordingState.status !== "idle" ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-accent px-4 py-2.5">
                 <p className="text-sm font-medium text-accent-foreground" role="status">
-                  {recordingState.status === "saving" ? "正在保存录音…" : `请自然说话 · 有效人声 ${recordingState.speechSeconds.toFixed(1)} / ${profile.required_speech_seconds.toFixed(1)} 秒`}
+                  {recordingState.status === "connecting"
+                    ? "正在请求麦克风权限并连接录音服务…"
+                    : recordingState.status === "saving"
+                      ? "正在保存录音…"
+                      : `请自然说话 · 有效人声 ${recordingState.speechSeconds.toFixed(1)} / ${profile.required_speech_seconds.toFixed(1)} 秒`}
                 </p>
-                {recordingState.status === "recording" ? (
-                  <Button onClick={() => {
-                    stopRecordingResources();
-                    setRecordingState(initialRecordingState);
-                  }} size="sm" type="button" variant="outline">取消录音</Button>
+                {recordingState.status === "connecting" || recordingState.status === "recording" ? (
+                  <Button
+                    onClick={() => {
+                      stopRecordingResources();
+                      setRecordingState(initialRecordingState);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    取消录音
+                  </Button>
                 ) : null}
               </div>
             ) : null}
-            {pendingWrite !== null ? <p className="text-xs text-muted-foreground" role="status">{pendingWrite === "toggle" ? "正在保存说话人设置…" : "正在删除录音…"}</p> : null}
+            {pendingWrite !== null ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                {pendingWrite === "toggle" ? "正在保存说话人设置…" : "正在删除录音…"}
+              </p>
+            ) : null}
 
             <p className="rounded-lg border bg-muted/50 px-4 py-3 text-sm text-muted-foreground">
               建议录制自然说、稍轻声和稍大声等不同音量片段，白名单会更稳定。
             </p>
 
-            {isSampleListExpanded ? (
+            {isSampleListExpanded && sampleCount > 0 ? (
               <div className="space-y-3">
-                {profile.samples.length === 0 ? (
-                  <EmptyState>还没有白名单录音，先点击开始录制。</EmptyState>
-                ) : (
-                  profile.samples.map((sample, index) => (
+                {profile.samples.map((sample, index) => {
+                  const sampleLabel = `片段 ${index + 1}`;
+                  return (
                     <article
                       className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-lg border p-3"
                       key={sample.id}
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <h3 className="text-sm font-medium">片段 {index + 1}</h3>
-                        <p className="truncate text-xs text-muted-foreground">{sample.id}</p>
+                        <h3 className="text-sm font-medium">{sampleLabel}</h3>
+                        <p className="text-xs text-muted-foreground">白名单声纹样本</p>
                       </div>
                       <audio aria-label={`白名单片段 ${index + 1} 音频`} className="h-9 max-w-full" controls src={sample.audio_url} />
-                      <div className="flex gap-2">
+                      <div className="flex items-center gap-2">
                         <Button
                           disabled={isBusy}
                           onClick={() => void handleStartRecording(sample.id)}
@@ -465,25 +510,63 @@ export function SpeakerVerificationSettingsForm({
                         </Button>
                         <Button
                           aria-label={`删除 ${sample.id}`}
+                          className="ml-1 text-destructive hover:bg-destructive/10 hover:text-destructive"
                           disabled={isBusy}
-                          onClick={() => void handleDelete(sample.id)}
+                          onClick={() => {
+                            setDeleteDialogError(null);
+                            setDeleteCandidate({ id: sample.id, label: sampleLabel });
+                          }}
                           size="sm"
                           type="button"
-                          variant="outline"
+                          variant="ghost"
                         >
                           删除
                         </Button>
                       </div>
                     </article>
-                  ))
-                )}
+                  );
+                })}
               </div>
             ) : null}
           </div>
         )}
       </CardContent>
+
+      <ConfirmDialog
+        cancelLabel="取消"
+        confirmLabel="确认删除"
+        description={
+          deleteCandidate !== null
+            ? sampleCount <= 1 && profile?.enabled
+              ? `确定要删除最后一段声纹录音（${deleteCandidate.label}）吗？删除后「只回应我的声音」将被自动关闭。`
+              : `确定要永久删除声纹录音（${deleteCandidate.label}）吗？删除后需要重新录制才能恢复。`
+            : ""
+        }
+        errorMessage={deleteDialogError}
+        onConfirm={handleConfirmDelete}
+        onOpenChange={(open) => {
+          if (!open && pendingWrite === null) {
+            setDeleteCandidate(null);
+            setDeleteDialogError(null);
+          }
+        }}
+        open={deleteCandidate !== null}
+        pending={pendingWrite !== null && pendingWrite !== "toggle"}
+        title="删除声纹样本？"
+        variant="destructive"
+      />
     </Card>
   );
+}
+
+function formatSpeakerError(errorMessage: string): string {
+  return errorMessage.includes("失败") || errorMessage.includes("异常")
+    ? errorMessage
+    : `说话人确认异常：${errorMessage}`;
+}
+
+function formatRecordingError(errorMessage: string): string {
+  return errorMessage.includes("失败") ? errorMessage : `录音失败：${errorMessage}`;
 }
 
 function buildSpeakerRecordingWebSocketUrl(baseUrl: string): string {

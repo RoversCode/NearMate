@@ -5,7 +5,7 @@ const LIVEKIT_FAILURES = {
   assistant_not_ready: { message: "助手正在准备，请稍候，连接会自动恢复。", retryable: true },
   livekit_request_timeout: { message: "语音连接等待超时，正在自动重试。", retryable: true },
   livekit_invalid_response: { message: "语音服务响应异常，请检查安装版本。", retryable: false },
-  livekit_access_denied: { message: "语音连接未获许可，请先完成授权和初始化。", retryable: false }
+  livekit_access_denied: { message: "语音连接暂未就绪，请先完成首次初始化。", retryable: false }
 } as const;
 
 export type LiveKitSessionFailureCode = keyof typeof LIVEKIT_FAILURES;

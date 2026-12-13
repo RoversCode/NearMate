@@ -126,6 +126,25 @@ describe("ChatVoiceOrb", () => {
     expect(container.querySelector(`.chat-voice-orb--${state === "ready" ? "syncing" : state}`)).toBeTruthy();
     expect(container.querySelector("button")).toBeNull();
   });
+
+  it("空闲态不重复展示冗余唤醒小字", () => {
+    const { container } = render(
+      <ChatVoiceOrb
+        state="ready"
+        companionName="火花"
+        companionStatus={{
+          state: "available",
+          label: "无需再唤醒",
+          description: "跟进模式已开启，可以继续当前对话。",
+          wakeMode: "followup",
+          wakeLabel: "无需再唤醒",
+          manualToggleRevision: null
+        }}
+      />
+    );
+    expect(screen.getAllByText("无需再唤醒")).toHaveLength(1);
+    expect(container.querySelector(".chat-voice-copy small")).toBeNull();
+  });
 });
 
 describe("ChatStatusRail", () => {
@@ -230,7 +249,7 @@ describe("ChatStatusRail", () => {
     expect(screen.queryByText("正在读取余额…")).toBeNull();
   });
 
-  it("活动任务取消和详情按钮沿用现有操作回调", () => {
+  it("活动任务取消需原位二次确认，详情沿用现有回调", () => {
     const cancel = vi.fn(async () => undefined);
     const detail = vi.fn();
     render(<ChatStatusRail
@@ -241,9 +260,69 @@ describe("ChatStatusRail", () => {
 
     const activityCard = screen.getByText("整理本周会议纪要").closest("article")!;
     fireEvent.click(within(activityCard).getByRole("button", { name: "取消" }));
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(within(activityCard).getByRole("button", { name: "确认取消？" }));
     fireEvent.click(within(activityCard).getByRole("button", { name: "详情" }));
     expect(cancel).toHaveBeenCalledWith(activityId);
     expect(detail).toHaveBeenCalledWith(activityId);
+  });
+
+  it("分组标题支持折叠与展开，等待任务展示统一状态与直达入口且防御空开始时间", () => {
+    const onFocusInteraction = vi.fn();
+    const pendingMap = new Map([
+      [activityId, { requestId: "req-perm-1", kind: "permission" as const }]
+    ]);
+    const waitingSnapshot: ActivitySnapshot = {
+      revision: 2,
+      runtime_id: runtimeId,
+      active: [{
+        ...activitySnapshot().active[0],
+        status: "waiting_user",
+        started_at: null,
+        can_cancel: false
+      }],
+      recent: []
+    };
+    render(<ChatStatusRail
+      companionName="火花"
+      voiceState="ready"
+      workspace={workspace({ activitySnapshot: waitingSnapshot })}
+      pendingInteractionsByActivityId={pendingMap}
+      onFocusInteraction={onFocusInteraction}
+    />);
+
+    const activityCard = screen.getByText("整理本周会议纪要").closest("article")!;
+    expect(activityCard.textContent).toContain("等你授权");
+    expect(activityCard.textContent).not.toContain("NaN");
+    expect(within(activityCard).getByRole("button", { name: "取消" }).getAttribute("title")).toContain("不可取消");
+    fireEvent.click(within(activityCard).getByRole("button", { name: "去处理" }));
+    expect(onFocusInteraction).toHaveBeenCalledWith("req-perm-1");
+
+    const groupToggle = screen.getByRole("button", { name: /进行中的任务/ });
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(groupToggle);
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("整理本周会议纪要")).toBeNull();
+  });
+
+  it("任务与提醒错误就近同时展示且可独立关闭", () => {
+    const clearWorkspaceError = vi.fn();
+    render(<ChatStatusRail
+      companionName="火花"
+      voiceState="ready"
+      workspace={workspace({
+        errors: { activity: "取消任务失败", reminder: "修改提醒失败" },
+        clearWorkspaceError
+      })}
+    />);
+
+    expect(screen.getByText("取消任务失败")).toBeTruthy();
+    expect(screen.getByText("修改提醒失败")).toBeTruthy();
+    const closeButtons = screen.getAllByRole("button", { name: "关闭错误提示" });
+    fireEvent.click(closeButtons[0]);
+    fireEvent.click(closeButtons[1]);
+    expect(clearWorkspaceError).toHaveBeenNthCalledWith(1, "activity");
+    expect(clearWorkspaceError).toHaveBeenNthCalledWith(2, "reminder");
   });
 
   it("提醒知道了会把当前响铃批次作为整体提交", () => {
@@ -276,10 +355,12 @@ describe("ChatStatusRail", () => {
       { content: "下午四点开会" }
     ));
 
-    // 操作回调是异步的，测试先结束编辑态再验证取消按钮仍在同一张卡片上。
+    // 操作回调是异步的，测试先结束编辑态再验证取消按钮仍在同一张卡片上且需二次确认。
     fireEvent.click(screen.getByRole("button", { name: "放弃" }));
     const reminderCard = screen.getByText("下午三点开会").closest("article")!;
     fireEvent.click(within(reminderCard).getByRole("button", { name: "取消" }));
+    expect(cancel).not.toHaveBeenCalled();
+    fireEvent.click(within(reminderCard).getByRole("button", { name: "确认取消？" }));
     expect(cancel).toHaveBeenCalledWith(scheduledReminderId);
   });
 
@@ -298,5 +379,82 @@ describe("ChatStatusRail", () => {
     expect(screen.getByText("当前没有活动任务")).toBeTruthy();
     expect(screen.getByText("当前没有待处理提醒")).toBeTruthy();
     expect(screen.getByText("暂无已启用 Skill")).toBeTruthy();
+  });
+
+  it("手动折叠分组后，若任务转为 waiting_user、提醒到点转响铃或出现组内错误会自动展开，且非法提醒时间不崩溃不输出 NaN", () => {
+    const initialActivity = activitySnapshot();
+    const onlyScheduledReminder: TimedReminderSnapshot = {
+      revision: 1,
+      runtime_id: runtimeId,
+      active: [{
+        ...reminderSnapshot().active[0],
+        trigger_at: "not-a-valid-date"
+      }],
+      recent: []
+    };
+    const { rerender } = render(<ChatStatusRail
+      companionName="火花"
+      voiceState="ready"
+      workspace={workspace({
+        activitySnapshot: initialActivity,
+        reminderSnapshot: onlyScheduledReminder
+      })}
+    />);
+
+    expect(screen.getByText("时间待定")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("NaN");
+
+    const taskGroupButton = screen.getByRole("button", { name: /进行中的任务/ });
+    const reminderGroupButton = screen.getByRole("button", { name: /提醒/ });
+    fireEvent.click(taskGroupButton);
+    fireEvent.click(reminderGroupButton);
+    expect(taskGroupButton.getAttribute("aria-expanded")).toBe("false");
+    expect(reminderGroupButton.getAttribute("aria-expanded")).toBe("false");
+
+    // 条目总数仍为 1，但任务变为 waiting_user、提醒到点变为 ringing 时都必须自动展开。
+    rerender(<ChatStatusRail
+      companionName="火花"
+      voiceState="ready"
+      workspace={workspace({
+        activitySnapshot: {
+          ...initialActivity,
+          revision: 2,
+          active: [{ ...initialActivity.active[0], status: "waiting_user" }]
+        },
+        reminderSnapshot: {
+          ...onlyScheduledReminder,
+          revision: 2,
+          active: [{
+            ...reminderSnapshot().active[0],
+            state: "ringing",
+            can_modify: false,
+            can_cancel: false,
+            can_dismiss: true
+          }]
+        }
+      })}
+    />);
+
+    expect(taskGroupButton.getAttribute("aria-expanded")).toBe("true");
+    expect(reminderGroupButton.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "知道了" })).toBeTruthy();
+
+    // 再次折叠任务组后若出现组内取消失败错误，也自动展开展示错误横幅。
+    fireEvent.click(taskGroupButton);
+    expect(taskGroupButton.getAttribute("aria-expanded")).toBe("false");
+    rerender(<ChatStatusRail
+      companionName="火花"
+      voiceState="ready"
+      workspace={workspace({
+        activitySnapshot: {
+          ...initialActivity,
+          revision: 2,
+          active: [{ ...initialActivity.active[0], status: "waiting_user" }]
+        },
+        errors: { activity: "取消请求提交失败", reminder: null }
+      })}
+    />);
+    expect(taskGroupButton.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("取消请求提交失败")).toBeTruthy();
   });
 });

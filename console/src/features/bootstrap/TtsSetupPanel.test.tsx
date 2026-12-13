@@ -9,15 +9,16 @@ import { confirmTtsSetup } from "../../api/services/bootstrap";
 
 afterEach(() => vi.unstubAllGlobals());
 
-/**
- * 用真实 HTTP 服务函数驱动表单，只替换网络边界。
- * Args:
- *   configured: 是否已有明确执行配置。
- *   initialTask: 页面加载时已有的受管任务。
- *   statusSequence: 依次返回的任务状态，用于模拟真实阶段交接。
- * Returns:
- *   可核对请求体的 fetch 替身。
- */
+function stubObjectUrls() {
+  const revokeObjectUrl = vi.fn();
+  const NativeUrl = URL;
+  vi.stubGlobal("URL", class extends NativeUrl {
+    static createObjectURL = vi.fn(() => "blob:preview");
+    static revokeObjectURL = revokeObjectUrl;
+  });
+  return { revokeObjectUrl };
+}
+
 function mockService(configured = false, initialTask = createTtsTaskFixture(), statusSequence: TtsSetupTask[] = []) {
   let config = createTtsConfigurationFixture(configured);
   let task = initialTask;
@@ -48,18 +49,19 @@ function mockService(configured = false, initialTask = createTtsTaskFixture(), s
 }
 
 describe("统一语音准备面板", () => {
-  it("不自动准备首模型，检测后也必须明确确认执行方式和绝对目录", async () => {
+  it("不自动准备首模型，自动探测并预填草稿后仍须明确确认执行方式和绝对目录", async () => {
     const fetchMock = mockService();
     render(<TtsSetupPanel baseUrl="http://localhost" status={createBootstrapStatusPayload(false)} onStatusChange={vi.fn()} />);
-    await waitFor(() => expect((screen.getByRole("button", { name: "检测本机执行方式" }) as HTMLButtonElement).disabled).toBe(false));
-    expect((screen.getByRole("button", { name: "下载 MOSS TTS Nano" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "检测本机执行方式" }));
-    await screen.findByRole("button", { name: "采用检测建议" });
-    expect((screen.getByLabelText("ONNX 执行方式") as HTMLSelectElement).value).toBe("");
+    // 未确认配置时展开运行设置并自动发起只读探测与预填草稿，但绝不自动保存。
+    await waitFor(() => expect((screen.getByLabelText("ONNX 执行方式") as HTMLSelectElement).value).toBe("directml"));
     expect(screen.getByText(/缺少 CUDA Runtime/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "采用检测建议" }));
+    expect((screen.getByRole("button", { name: "下载 MOSS TTS Nano" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+
     fireEvent.change(screen.getByLabelText("模型保存目录"), { target: { value: "relative/models" } });
     expect((screen.getByRole("button", { name: "确认执行方式与目录" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/路径格式无效/)).toBeTruthy();
+
     fireEvent.change(screen.getByLabelText("模型保存目录"), { target: { value: "E:\\NearMate Models" } });
     fireEvent.click(screen.getByRole("button", { name: "确认执行方式与目录" }));
     await screen.findByRole("button", { name: "执行方式与目录已确认" });
@@ -87,29 +89,24 @@ describe("统一语音准备面板", () => {
     ["publish", "保存已验证的模型"],
     ["release", "正在结束当前任务"],
     ["awaiting_confirmation", "语音已准备好，可以试听了"],
-  ])("%s 阶段持续轮询直到临时资源释放后允许试听", async (phase, label) => {
+  ])("%s 阶段持续轮询直到临时资源释放后自动拉取试听", async (phase, label) => {
     const initial = createTtsTaskFixture({ task_id: "transition-task", phase, can_cancel: true });
     const completed = { ...initial, phase: "awaiting_confirmation", can_confirm: true };
+    stubObjectUrls();
     const fetchMock = mockService(true, initial, [initial, completed]);
     render(<TtsSetupPanel baseUrl="http://localhost" status={createBootstrapStatusPayload(false)} onStatusChange={vi.fn()} />);
     await screen.findByText(label);
     expect((screen.getByRole("button", { name: "下载 MOSS TTS Nano" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.queryByRole("button", { name: "加载并恢复试听" })).toBeNull();
-    await screen.findByRole("button", { name: "加载并恢复试听" }, { timeout: 2500 });
+    expect(screen.queryByLabelText("角色语音试听")).toBeNull();
+    await screen.findByLabelText("角色语音试听", {}, { timeout: 2500 });
     expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/status"))).toHaveLength(2);
   });
 
-  it("重新打开页面恢复现有试听，播放后才允许提交确认", async () => {
+  it("重新打开页面自动恢复现有试听音频，听完才允许提交确认", async () => {
     const fetchMock = mockService(true, createTtsTaskFixture({ task_id: "saved-task", model_id: ttsModelsFixture[0].model_id, phase: "awaiting_confirmation", can_confirm: true, can_cancel: true }));
     const onStatusChange = vi.fn();
-    const revokeObjectUrl = vi.fn();
-    const NativeUrl = URL;
-    vi.stubGlobal("URL", class extends NativeUrl {
-      static createObjectURL = vi.fn(() => "blob:preview");
-      static revokeObjectURL = revokeObjectUrl;
-    });
+    const { revokeObjectUrl } = stubObjectUrls();
     const view = render(<TtsSetupPanel baseUrl="http://localhost" status={createBootstrapStatusPayload(false)} onStatusChange={onStatusChange} />);
-    fireEvent.click(await screen.findByRole("button", { name: "加载并恢复试听" }));
     const audio = await screen.findByLabelText("角色语音试听");
     expect((screen.getByRole("button", { name: "确认并使用这套音色" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.ended(audio);

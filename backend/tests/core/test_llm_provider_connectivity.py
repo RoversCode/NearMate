@@ -159,12 +159,42 @@ async def test_failure_detail_contains_only_provider_and_safe_failure_type() -> 
         await check_configured_provider_connectivity(settings)
 
     error_text = str(captured.value)
-    assert "Qwen [qwen]" in error_text
-    assert "authentication_failed" in error_text
+    assert "Qwen" in error_text
+    assert "API Key" in error_text
+    assert "authentication_failed" not in error_text
+    assert "[qwen]" not in error_text
+    assert captured.value.retryable is False
+    payload = captured.value.to_error_payload()
+    assert payload["code"] == "llm_connectivity_failed"
+    assert payload["retryable"] is False
+    assert payload["failures"][0]["failure_type"] == "authentication_failed"
     assert secret_key not in error_text
     assert provider_body not in error_text
     assert "ping" not in error_text
     assert ("close", "qwen:qwen3.6-plus:chat") in RecordingFactory.events
+
+
+@pytest.mark.asyncio
+async def test_transient_connectivity_failure_is_marked_retryable_with_chinese_guidance() -> None:
+    """超时和断网等外部故障必须标记 retryable=True 并提供中文排查建议。"""
+
+    class APITimeoutError(RuntimeError):
+        """模拟 OpenAI SDK 的请求超时异常。"""
+
+    RecordingFactory.failures["deepseek:deepseek-flash:chat"] = APITimeoutError(
+        "timed out while connecting"
+    )
+
+    with pytest.raises(ProviderConnectivityError) as captured:
+        await check_configured_provider_connectivity(_settings())
+
+    assert captured.value.retryable is True
+    payload = captured.value.to_error_payload()
+    assert payload["code"] == "llm_connectivity_unavailable"
+    assert payload["retryable"] is True
+    assert "DeepSeek" in str(payload["message"])
+    assert "超时" in str(payload["message"])
+    assert "request_timeout" not in str(payload["message"])
 
 
 def _settings(*, qwen_api_key: str = "qwen-key") -> LlmSettings:

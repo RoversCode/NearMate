@@ -125,8 +125,7 @@ describe("console app character cards", () => {
       expect(screen.queryByRole("heading", { name: "火花" })).toBeNull();
     });
 
-  it("激活语音未匹配角色卡时会询问是否同步应用 StreamVox 语音", async () => {
-      const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
+  it("激活语音未匹配角色卡时弹出三选项确认框，支持取消、仅激活或激活并同步语音", async () => {
       const fetchMock = createConsoleFetchMock({
         streamVoxRuntime: {
           ...createStreamVoxRuntimePayload(),
@@ -142,12 +141,22 @@ describe("console app character cards", () => {
       fireEvent.click(await screen.findByRole("button", { name: /火花/ }));
       fireEvent.click(await screen.findByRole("button", { name: "激活卡" }));
 
+      expect(await screen.findByRole("dialog", { name: "同步切换角色语音？" })).toBeTruthy();
+
+      // 点“取消”绝不误触发激活。
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "同步切换角色语音？" })).toBeNull());
+      expect(fetchMock.mock.calls.some(([calledInput]) => calledInput.toString().endsWith("/api/character-cards/card-1/activate"))).toBe(false);
+
+      // 重新点击激活并选择“激活并同步语音”。
+      fireEvent.click(screen.getByRole("button", { name: "激活卡" }));
+      expect(await screen.findByRole("dialog", { name: "同步切换角色语音？" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "激活并同步语音" }));
+
       await waitFor(() => {
-        expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("是否同时切换 StreamVox"));
+        expect(fetchMock.mock.calls.some(([calledInput]) => calledInput.toString().endsWith("/api/character-cards/card-1/activate"))).toBe(true);
         expect(fetchMock.mock.calls.some(([calledInput]) => calledInput.toString().endsWith("/api/character-cards/card-1/voice/apply"))).toBe(true);
       });
-
-      confirmSpy.mockRestore();
     });
 
   it("StreamVox 语音状态暂时不可读时仍允许激活角色卡", async () => {

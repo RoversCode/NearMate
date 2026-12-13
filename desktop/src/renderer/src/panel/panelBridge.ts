@@ -8,11 +8,19 @@ import type { ConsoleTarget } from "../../../shared/shellNavigation";
  * panel bridge 只声明当前面板窗口真正会消费的 preload 契约。
  * 这样可以在不额外扩散全局类型文件的前提下，把窗口边界收在本任务内。
  */
+type PanelAvatarLayoutState = {
+  hasCustomLayout: boolean;
+  canUndoReset: boolean;
+};
+
 export type CompanionPanelBridge = {
   reportDiagnostic(level: "info" | "warn" | "error", message: string, details?: unknown): void;
   closePanel(): void;
   openConsole?(target: ConsoleTarget): void;
   resetAvatarLayout?(): void;
+  undoResetAvatarLayout?(): void;
+  getAvatarLayoutState?(): Promise<PanelAvatarLayoutState>;
+  onAvatarLayoutStateChanged?(listener: (state: PanelAvatarLayoutState) => void): () => void;
   /**
    * 提交人物切换意图，编号用于识别同一人物的重试。
    * @param modelId 目标人物的稳定目录名。

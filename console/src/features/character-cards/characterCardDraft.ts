@@ -185,16 +185,17 @@ export function updateTextField(card: CharacterCard, path: TextFieldPath, value:
       nextCard.meta.voice_binding.audio_sha256 = null;
       return nextCard;
     case "meta.voice_binding.seed": {
-      const trimmedValue = value.trim();
-      const parsedSeed = Number(trimmedValue);
-      nextCard.meta.voice_binding.seed = trimmedValue && Number.isInteger(parsedSeed) && parsedSeed >= 0 ? parsedSeed : null;
+      const parsedSeed = parseVoiceSeedText(value);
+      if (parsedSeed.error === null) {
+        nextCard.meta.voice_binding.seed = parsedSeed.value;
+      }
       return nextCard;
     }
   }
 }
 
 /**
- * 更新角色卡字符串列表字段。
+ * 更新角色卡字符串列表字段（编辑态保留原始分行与空格，避免吞掉回车）。
  *
  * Args:
  *   card: 当前草稿。
@@ -202,14 +203,11 @@ export function updateTextField(card: CharacterCard, path: TextFieldPath, value:
  *   value: 多行文本。
  *
  * Returns:
- *   更新后的角色卡草稿。
+ *   更新后的角色卡草稿；裁剪、去空行和去重在保存前统一执行。
  */
 export function updateListField(card: CharacterCard, path: ListFieldPath, value: string): CharacterCard {
   const nextCard = cloneCard(card);
-  const nextItems = value
-    .split(/\r?\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
+  const nextItems = value.length === 0 ? [] : value.split(/\r?\n/);
 
   switch (path) {
     case "inner_core.values":
@@ -267,22 +265,79 @@ export function prepareCharacterCardForSave(card: CharacterCard): CharacterCard 
   nextCard.inner_core.comfort_zones = normalizeUniqueTexts(nextCard.inner_core.comfort_zones);
   nextCard.inner_core.red_lines = normalizeUniqueTexts(nextCard.inner_core.red_lines);
   nextCard.inner_core.contrasts = normalizeUniqueTexts(nextCard.inner_core.contrasts);
+  nextCard.relationships.social_relationships = normalizeRelationships(nextCard.relationships.social_relationships);
   nextCard.relationships.stress_reactions = normalizeUniqueTexts(nextCard.relationships.stress_reactions);
   nextCard.voiceprint.catchphrases = normalizeUniqueTexts(nextCard.voiceprint.catchphrases);
   nextCard.voiceprint.sentence_habits = normalizeUniqueTexts(nextCard.voiceprint.sentence_habits);
+  nextCard.voiceprint.example_dialogues = {
+    items: normalizeExampleDialogues(nextCard.voiceprint.example_dialogues.items)
+  };
   nextCard.voiceprint.streamvox_examples = normalizeStreamVoxExampleLibrary(nextCard.voiceprint.streamvox_examples);
   return nextCard;
 }
 
+/**
+ * 校验并解析角色语音绑定的随机种子文本。
+ *
+ * Args:
+ *   rawValue: 输入框中的原始字符串。
+ *
+ * Returns:
+ *   合法时返回整数或 null（留空表示默认采样）；非法时返回可读中文错误。
+ */
+export function parseVoiceSeedText(rawValue: string): { value: number | null; error: string | null } {
+  const trimmedValue = rawValue.trim();
+  if (!trimmedValue) {
+    return { value: null, error: null };
+  }
+  if (!/^\d+$/.test(trimmedValue)) {
+    return { value: null, error: "随机种子请填写非负整数，留空则使用模型默认采样。" };
+  }
+  const parsedSeed = Number(trimmedValue);
+  if (!Number.isSafeInteger(parsedSeed)) {
+    return { value: null, error: "随机种子超出有效整数范围。" };
+  }
+  return { value: parsedSeed, error: null };
+}
+
+/**
+ * 校验并解析角色语音绑定的高级推理参数 JSON 文本。
+ *
+ * Args:
+ *   rawValue: 多行文本框中的原始 JSON 字符串。
+ *
+ * Returns:
+ *   合法时返回普通键值对象（空白视为空对象）；非法时返回可读中文错误。
+ */
+export function parseVoiceInferenceOptionsText(
+  rawValue: string
+): { value: Record<string, unknown> | null; error: string | null } {
+  const trimmedValue = rawValue.trim();
+  if (!trimmedValue) {
+    return { value: {}, error: null };
+  }
+  try {
+    const parsedValue: unknown = JSON.parse(trimmedValue);
+    if (parsedValue !== null && typeof parsedValue === "object" && !Array.isArray(parsedValue)) {
+      return { value: parsedValue as Record<string, unknown>, error: null };
+    }
+    return {
+      value: null,
+      error: '推理参数必须是 JSON 对象（以 { 开头、} 结尾），例如 {"language":"chinese","icl":false}。'
+    };
+  } catch {
+    return {
+      value: null,
+      error: "推理参数 JSON 格式有误，请检查引号、逗号和括号是否成对闭合。"
+    };
+  }
+}
+
 export function updateVoiceInferenceOptionsField(card: CharacterCard, rawValue: string): CharacterCard {
   const nextCard = cloneCard(card);
-  try {
-    const parsedValue: unknown = JSON.parse(rawValue);
-    if (parsedValue !== null && typeof parsedValue === "object" && !Array.isArray(parsedValue)) {
-      nextCard.meta.voice_binding.inference_options = parsedValue as Record<string, unknown>;
-    }
-  } catch {
-    return nextCard;
+  const parsed = parseVoiceInferenceOptionsText(rawValue);
+  if (parsed.value !== null) {
+    nextCard.meta.voice_binding.inference_options = parsed.value;
   }
   return nextCard;
 }
@@ -297,67 +352,124 @@ export function updateBackgroundContextTermsField(card: CharacterCard, terms: Ba
   return nextCard;
 }
 
+/** 编辑态完整保留关系行草稿（含新增空行），保存前再裁剪空白项。 */
 export function updateRelationshipsField(card: CharacterCard, relationships: RelationshipRow[]): CharacterCard {
   const nextCard = cloneCard(card);
-  nextCard.relationships.social_relationships = relationships
-    .map((relationship) => ({
-      type: relationship.type.trim(),
-      pattern: relationship.pattern.trim()
-    }))
-    .filter((relationship) => relationship.type || relationship.pattern);
+  nextCard.relationships.social_relationships = relationships.map((relationship) => ({
+    type: relationship.type,
+    pattern: relationship.pattern
+  }));
   return nextCard;
 }
 
+/** 编辑态完整保留示例对话行草稿（含新增空行与单侧输入），保存前再过滤半填项。 */
 export function updateExampleDialoguesField(card: CharacterCard, examples: ExampleDialogueRow[]): CharacterCard {
   const nextCard = cloneCard(card);
-  nextCard.voiceprint.example_dialogues.items = examples
-    .map((dialogue) => ({
-      user: dialogue.user.trim(),
-      char: dialogue.char.trim()
-    }))
-    .filter((dialogue) => dialogue.user && dialogue.char);
+  nextCard.voiceprint.example_dialogues.items = examples.map((dialogue) => ({
+    user: dialogue.user,
+    char: dialogue.char
+  }));
   return nextCard;
 }
 
+/** 编辑态完整保留模型示例行草稿（含新增空行与半填项），保存前再统一过滤。 */
 export function updateStreamVoxExamplesField(card: CharacterCard, targetModel: string, exampleSet: CharacterCardStreamVoxExampleSet): CharacterCard {
   const nextCard = cloneCard(card);
-  const normalizedSet = {
-    items: normalizeStreamVoxExampleRows(exampleSet.items)
+  const draftSet = {
+    items: exampleSet.items.map((row) => ({
+      title: row.title,
+      user: row.user,
+      char: row.char,
+      expected_tool: isCharacterCardExpectedTool(row.expected_tool) ? row.expected_tool : null
+    }))
   };
   if (targetModel === "generic") {
-    nextCard.voiceprint.streamvox_examples.generic = normalizedSet;
+    nextCard.voiceprint.streamvox_examples.generic = draftSet;
     return nextCard;
   }
 
-  nextCard.voiceprint.streamvox_examples.models[targetModel] = normalizedSet;
+  nextCard.voiceprint.streamvox_examples.models[targetModel] = draftSet;
   return nextCard;
 }
 
-export function updateEmotionGradingField(card: CharacterCard, rawValue: string): CharacterCard {
-  const nextCard = cloneCard(card);
+/**
+ * 校验并解析多行情绪分档文本，兼容中英文冒号，并拒绝无分隔符、空键值或重复档名行，防止保存静默丢数据。
+ *
+ * Args:
+ *   rawValue: 用户输入的“情绪档: 原话”多行文本。
+ *
+ * Returns:
+ *   已成功解析的有效键值对，以及首个格式问题的人类可读中文报错（无错误时为 null）。
+ */
+export function validateEmotionGradingText(
+  rawValue: string
+): { value: EmotionGradingValue; error: string | null } {
   const grading: Record<string, string> = {};
+  let firstError: string | null = null;
+  const lines = rawValue.split(/\r?\n/);
 
-  for (const line of rawValue.split(/\r?\n/)) {
-    const trimmedLine = line.trim();
+  for (let index = 0; index < lines.length; index += 1) {
+    const trimmedLine = lines[index].trim();
     if (!trimmedLine) {
       continue;
     }
 
-    const separatorIndex = trimmedLine.indexOf(":");
+    const separatorIndex = trimmedLine.search(/[:：]/);
     if (separatorIndex === -1) {
+      firstError ??= `情绪分档第 ${index + 1} 行缺少冒号分隔符，请按“情绪档: 原话”格式填写。`;
       continue;
     }
 
     const grade = trimmedLine.slice(0, separatorIndex).trim();
     const phrase = trimmedLine.slice(separatorIndex + 1).trim();
     if (!grade || !phrase) {
+      firstError ??= `情绪分档第 ${index + 1} 行需同时填写情绪档名称与原话内容。`;
       continue;
+    }
+
+    if (Object.prototype.hasOwnProperty.call(grading, grade)) {
+      firstError ??= `情绪分档「${grade}」重复出现，请合并为一行以免前一条被覆盖。`;
     }
 
     grading[grade] = phrase;
   }
 
-  nextCard.voiceprint.emotion_grading = grading;
+  return { value: grading, error: firstError };
+}
+
+/**
+ * 将多行情绪分档文本解析为字典，同时兼容英文冒号 `:` 与中文冒号 `：`。
+ *
+ * Args:
+ *   rawValue: 用户输入的“情绪档: 原话”多行文本。
+ *
+ * Returns:
+ *   提取出的有效情绪分档键值对。
+ */
+export function parseEmotionGradingText(rawValue: string): EmotionGradingValue {
+  return validateEmotionGradingText(rawValue).value;
+}
+
+/**
+ * 判断两份角色卡数据在忽略对象键顺序与可选空字段（undefined vs null）差异后是否语义等价。
+ *
+ * Args:
+ *   left: 待比较的角色卡（例如当前草稿）。
+ *   right: 待比较的另一份角色卡（例如已保存基线）。
+ *
+ * Returns:
+ *   结构化内容完全一致时返回 true；任一字段或编辑行存在差异时返回 false。
+ */
+export function areCharacterCardsEquivalent(left: CharacterCard, right: CharacterCard): boolean {
+  return (
+    JSON.stringify(canonicalizeJsonValue(normalizeCardOptionalNulls(left))) ===
+    JSON.stringify(canonicalizeJsonValue(normalizeCardOptionalNulls(right)))
+  );
+}
+
+export function updateEmotionGradingField(card: CharacterCard, rawValue: string): CharacterCard {
+  const nextCard = cloneCard(card);
+  nextCard.voiceprint.emotion_grading = parseEmotionGradingText(rawValue);
   return nextCard;
 }
 
@@ -465,6 +577,24 @@ function normalizeBackgroundContextTerms(terms: BackgroundContextRow[]): Backgro
     .filter((term) => term.name && term.explanation);
 }
 
+function normalizeRelationships(relationships: RelationshipRow[]): RelationshipRow[] {
+  return relationships
+    .map((relationship) => ({
+      type: relationship.type.trim(),
+      pattern: relationship.pattern.trim()
+    }))
+    .filter((relationship) => relationship.type || relationship.pattern);
+}
+
+function normalizeExampleDialogues(examples: ExampleDialogueRow[]): ExampleDialogueRow[] {
+  return examples
+    .map((dialogue) => ({
+      user: dialogue.user.trim(),
+      char: dialogue.char.trim()
+    }))
+    .filter((dialogue) => dialogue.user && dialogue.char);
+}
+
 function normalizeStreamVoxExampleLibrary(
   library: CharacterCard["voiceprint"]["streamvox_examples"]
 ): CharacterCard["voiceprint"]["streamvox_examples"] {
@@ -495,4 +625,27 @@ function normalizeStreamVoxExampleRows(rows: StreamVoxExampleRow[]): StreamVoxEx
       expected_tool: isCharacterCardExpectedTool(row.expected_tool) ? row.expected_tool : null
     }))
     .filter((row) => row.title && row.user && row.char);
+}
+
+function normalizeCardOptionalNulls(card: CharacterCard): CharacterCard {
+  const cloned = cloneCard(card);
+  cloned.meta.voice_binding.caption_timing = card.meta.voice_binding.caption_timing ?? null;
+  return cloned;
+}
+
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeJsonValue);
+  }
+  if (value !== null && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const sortedEntries: Array<[string, unknown]> = [];
+    for (const key of Object.keys(record).sort()) {
+      if (record[key] !== undefined) {
+        sortedEntries.push([key, canonicalizeJsonValue(record[key])]);
+      }
+    }
+    return Object.fromEntries(sortedEntries);
+  }
+  return value;
 }

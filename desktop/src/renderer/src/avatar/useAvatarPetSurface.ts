@@ -33,7 +33,9 @@ type UseAvatarPetSurfaceInput = {
   >;
   bubbleText?: string;
   controlsVisible: boolean;
+  hasActionRail?: boolean;
   hasReactionButton?: boolean;
+  hasExpressionButton?: boolean;
   measureBubbleHeight?(bubbleWidth: number): number;
   presentationProfile: AvatarPresentationProfile;
   resizeFrameInteractiveWhenHidden?: boolean;
@@ -45,7 +47,7 @@ type UseAvatarPetSurfaceInput = {
  * useAvatarPetSurface 管理桌宠窗口共用的身体边界、可见区、拖拽缩放和气泡定位输入。
  *
  * Args:
- *   input: avatar bridge、人物展示档案、气泡文本、本地控制可见性和模型动作按钮能力。
+ *   input: avatar bridge、人物展示档案、气泡文本、本地控制可见性和模型动作/表情按钮能力。
  *
  * Returns:
  *   Avatar ready/bootstrap 壳都可直接消费的桌宠交互 surface。
@@ -54,12 +56,17 @@ export function useAvatarPetSurface(input: UseAvatarPetSurfaceInput) {
   const [petBounds, setPetBounds] = useState<AvatarDragRegion | null>(null);
   const bridgeInteractionHeldRef = useRef(false);
   const visibleArea = useAvatarVisibleArea(input.avatarBridge);
-  const panelButtonRect = resolveAvatarActionRailRect({
-    petBounds,
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight,
-    hasReactionButton: input.hasReactionButton
-  });
+  const hasActionRail = input.hasActionRail !== false;
+  const panelButtonRect = hasActionRail
+    ? resolveAvatarActionRailRect({
+        petBounds,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        visibleArea,
+        hasReactionButton: input.hasReactionButton,
+        hasExpressionButton: input.hasExpressionButton
+      })
+    : null;
   const resizeFrameRect = resolveAvatarResizeFrameRect(petBounds);
   const avatarInteractionHotspotBounds = resolveAvatarInteractionHotspotRect(
     petBounds,

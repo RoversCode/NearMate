@@ -1,3 +1,4 @@
+import defaultSettings from "../../../../shared/default-settings.json";
 import type { ConsoleSettings } from "../../api/contracts/settings";
 import type { ShortcutId, ShortcutStatusItem, ShortcutStatusPayload } from "../../api/contracts/shortcutStatus";
 import { KeyboardShortcutSettingsForm } from "./KeyboardShortcutSettingsForm";
@@ -12,13 +13,37 @@ type ShortcutSettingsPanelProps = {
 };
 
 const shortcutDefinitions = [
-  { id: "followup_toggle", enabledKey: "followup_toggle_shortcut_enabled", acceleratorKey: "followup_toggle_shortcut", title: "追问快捷键", description: "切换免唤醒跟进，同时立即停止当前讲话。", recordLabel: "录入快捷键" },
-  { id: "avatar_visibility", enabledKey: "avatar_visibility_shortcut_enabled", acceleratorKey: "avatar_visibility_shortcut", title: "桌宠召回快捷键", description: "召回并置顶虚拟形象，再按一次收起。", recordLabel: "录入桌宠召回快捷键" },
-  { id: "selection_capture", enabledKey: "selection_capture_shortcut_enabled", acceleratorKey: "selection_capture_shortcut", title: "收集选中内容快捷键", description: "将选中的文字、图片或网页片段加入待提交材料。", recordLabel: "录入收集快捷键" }
+  {
+    id: "followup_toggle",
+    enabledKey: "followup_toggle_shortcut_enabled",
+    acceleratorKey: "followup_toggle_shortcut",
+    defaultAccelerator: defaultSettings.followup_toggle_shortcut,
+    title: "追问快捷键",
+    description: "切换免唤醒跟进，同时立即停止当前讲话。",
+    recordLabel: "录入快捷键"
+  },
+  {
+    id: "avatar_visibility",
+    enabledKey: "avatar_visibility_shortcut_enabled",
+    acceleratorKey: "avatar_visibility_shortcut",
+    defaultAccelerator: defaultSettings.avatar_visibility_shortcut,
+    title: "虚拟形象召回快捷键",
+    description: "召回并置顶虚拟形象，再按一次收起。",
+    recordLabel: "录入虚拟形象召回快捷键"
+  },
+  {
+    id: "selection_capture",
+    enabledKey: "selection_capture_shortcut_enabled",
+    acceleratorKey: "selection_capture_shortcut",
+    defaultAccelerator: defaultSettings.selection_capture_shortcut,
+    title: "收集选中内容快捷键",
+    description: "将选中的文字、图片或网页片段加入待提交材料。",
+    recordLabel: "录入收集快捷键"
+  }
 ] as const;
 
 /**
- * 将全局快捷键放在同一列表中，统一展示注册状态和修改入口。
+ * 将全局快捷键放在同一列表中，统一展示注册状态、默认快捷键与冲突校验。
  *
  * Args:
  *   props: 当前设置、桌面端注册结果、保存状态和保存回调。
@@ -26,8 +51,15 @@ const shortcutDefinitions = [
  * Returns:
  *   三行快捷键；修改仅更新目标字段，保持设置版本校验与后端权威状态。
  */
-export function ShortcutSettingsPanel({ settings, shortcutStatus, isSaving, onSave, saveErrorMessage }: ShortcutSettingsPanelProps): JSX.Element {
+export function ShortcutSettingsPanel({
+  settings,
+  shortcutStatus,
+  isSaving,
+  onSave,
+  saveErrorMessage
+}: ShortcutSettingsPanelProps): JSX.Element {
   const shortcutStatusById = resolveShortcutStatusById(settings, shortcutStatus);
+
   return (
     <Card>
       <CardHeader>
@@ -35,30 +67,43 @@ export function ShortcutSettingsPanel({ settings, shortcutStatus, isSaving, onSa
         <CardDescription>在其他应用中也可使用。点击组合键修改，开关即时保存。</CardDescription>
       </CardHeader>
       <CardContent className="divide-y">
-        {shortcutDefinitions.map(shortcut => (
-          <KeyboardShortcutSettingsForm
-            key={shortcut.id}
-            title={shortcut.title}
-            description={shortcut.description}
-            shortcut={settings[shortcut.acceleratorKey]}
-            enabled={settings[shortcut.enabledKey]}
-            isSaving={isSaving}
-            saveErrorMessage={saveErrorMessage}
-            statusLabel={shortcutStatusById[shortcut.id].label}
-            statusMessage={shortcutStatusById[shortcut.id].message}
-            recordButtonLabel={shortcut.recordLabel}
-            toggleAriaLabel={`${settings[shortcut.enabledKey] ? "关闭" : "开启"}${shortcut.title}`}
-            onToggle={async () => {
-              if (isSaving) return;
-              await onSave({ ...settings, [shortcut.enabledKey]: !settings[shortcut.enabledKey] });
-            }}
-            onShortcutRecorded={accelerator => onSave({
-              ...settings,
-              [shortcut.acceleratorKey]: accelerator,
-              [shortcut.enabledKey]: true
-            })}
-          />
-        ))}
+        {shortcutDefinitions.map((shortcut) => {
+          const otherEnabledShortcuts = shortcutDefinitions
+            .filter((peer) => peer.id !== shortcut.id && settings[peer.enabledKey])
+            .map((peer) => ({
+              title: peer.title,
+              accelerator: settings[peer.acceleratorKey]
+            }));
+
+          return (
+            <KeyboardShortcutSettingsForm
+              defaultShortcut={shortcut.defaultAccelerator}
+              description={shortcut.description}
+              enabled={settings[shortcut.enabledKey]}
+              isSaving={isSaving}
+              key={shortcut.id}
+              onShortcutRecorded={(accelerator) =>
+                onSave({
+                  ...settings,
+                  [shortcut.acceleratorKey]: accelerator,
+                  [shortcut.enabledKey]: true
+                })
+              }
+              onToggle={async () => {
+                if (isSaving) return;
+                await onSave({ ...settings, [shortcut.enabledKey]: !settings[shortcut.enabledKey] });
+              }}
+              otherEnabledShortcuts={otherEnabledShortcuts}
+              recordButtonLabel={shortcut.recordLabel}
+              saveErrorMessage={saveErrorMessage}
+              shortcut={settings[shortcut.acceleratorKey]}
+              statusLabel={shortcutStatusById[shortcut.id].label}
+              statusMessage={shortcutStatusById[shortcut.id].message}
+              title={shortcut.title}
+              toggleAriaLabel={`${settings[shortcut.enabledKey] ? "关闭" : "开启"}${shortcut.title}`}
+            />
+          );
+        })}
       </CardContent>
     </Card>
   );
@@ -73,13 +118,6 @@ type ShortcutStatusViewById = Record<ShortcutId, ShortcutStatusView>;
 
 /**
  * 合成设置页展示用的快捷键状态。
- *
- * Args:
- *   settings: 当前控制台设置快照。
- *   shortcutStatus: desktop main 上报的运行期注册状态。
- *
- * Returns:
- *   三类快捷键对应的状态徽标和说明。
  */
 function resolveShortcutStatusById(
   settings: ConsoleSettings,
@@ -102,8 +140,6 @@ function resolveShortcutStatusById(
 
     const reported = reportedStatusById.get(shortcut.id);
     // 修改组合键后，旧组合键的“可用”不能冒充新组合键的注册结果。
-    // 状态上报和设置快照走不同的传输链；即使组合键文字没变，旧 revision
-    // 的“可用”也不能代表当前 revision 已经重新完成注册检查。
     const matchingStatus = reported
       && reported.settings_revision === settings.settings_revision
       && normalizeAcceleratorKey(reported.accelerator) === normalizeAcceleratorKey(shortcut.accelerator)

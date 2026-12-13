@@ -104,6 +104,7 @@ export function MaterialShelf({ pool, removeMaterialItem, getMaterialThumbnail, 
             <button
               type="button"
               aria-label={`删除 ${item.displayName}`}
+              title={deletingMaterialIds.has(item.materialId) ? "正在删除…" : `删除 ${item.fullDisplayName}`}
               disabled={deletingMaterialIds.has(item.materialId)}
               onClick={async () => {
                 if (deletingMaterialIdsRef.current.has(item.materialId)) {
@@ -126,7 +127,7 @@ export function MaterialShelf({ pool, removeMaterialItem, getMaterialThumbnail, 
                 }
               }}
             >
-              ×
+              {deletingMaterialIds.has(item.materialId) ? "…" : "×"}
             </button>
           </li>
         ))}
@@ -177,5 +178,5 @@ function buildThumbnailCacheKey(materialId: string, path: string | null): string
 }
 
 function materialItemTitle(item: MaterialShelfItemView): string {
-  return item.displayName;
+  return item.fullDisplayName;
 }

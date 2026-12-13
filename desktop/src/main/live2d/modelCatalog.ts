@@ -59,6 +59,19 @@ function resolveLive2dResourcesRoot(): string | null {
   return null;
 }
 
+/** 内置 Live2D 虚拟形象的中文友好展示名；未收录的自定义模型沿用目录名。 */
+const BUILTIN_MODEL_LABELS: Readonly<Record<string, string>> = {
+  DeepSeekChibi: "大肥鱼（Q版）",
+  Haru: "小春（Haru）",
+  Hiyori: "日和（Hiyori）",
+  Mao: "真央（Mao）",
+  Mark: "马克（Mark）",
+  Natori: "名取（Natori）",
+  Ren: "莲（Ren）",
+  Rice: "莱斯（Rice）",
+  Wanko: "旺仔（Wanko）"
+};
+
 /**
  * buildCatalogEntry 只负责处理单个模型目录。
  * 业务意图是把“主 model3.json 的选择规则”限制在这一处，避免后续 panel/avatar 两侧各自猜路径。
@@ -86,7 +99,7 @@ function buildCatalogEntry(
 
   return {
     id: modelId,
-    label: modelId === "DeepSeekChibi" ? "大肥鱼（Q版）" : modelId,
+    label: BUILTIN_MODEL_LABELS[modelId] ?? modelId,
     modelPath: `./${posix.join(LIVE2D_RENDERER_PUBLIC_ROOT, modelId, primaryModelFileName)}`
   };
 }

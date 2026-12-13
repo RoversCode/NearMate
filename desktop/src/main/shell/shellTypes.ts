@@ -64,6 +64,8 @@ export type ShellEvent =
   | { type: "avatar.material_drop_enter" }
   | { type: "avatar.material_drop_leave" }
   | { type: "avatar.visibility_toggle_requested" }
+  | { type: "avatar.summon_requested" }
+  | { type: "avatar.passive_requested" }
   | {
       type: "avatar.open_panel_clicked";
       payload: { preferredSide: PanelSide; view: PanelView };

@@ -316,3 +316,178 @@ async def test_initialize_bootstrap_rejects_stale_weather_validation_after_updat
     assert settings.qweather_api_host == "https://settings-newer.example.com"
     assert store.get_bootstrap_secret("qweather_api_key") == "settings-newer-key"
     assert store.get_bootstrap_secret("qweather_api_host") == "https://settings-newer.example.com"
+
+
+@pytest.mark.asyncio
+async def test_update_and_delete_qweather_do_not_restart_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """更新或清除和风天气密钥采用热更新，不重建助手进程也不中断活跃任务。"""
+
+    coordinator, settings, store = _build_coordinator(tmp_path)
+    monkeypatch.setattr(
+        runtime_reconfiguration_module,
+        "validate_qweather_api_key",
+        lambda **_kwargs: None,
+    )
+
+    saved = await coordinator.update_qweather_api_key(
+        api_key="live-key",
+        api_host="live.example.com",
+    )
+    assert saved["has_qweather_api_key"] is True
+    assert settings.qweather_api_key == "live-key"
+    assert store.get_bootstrap_secret("qweather_api_key") == "live-key"
+
+    cleared = await coordinator.delete_qweather_api_key()
+    assert cleared["has_qweather_api_key"] is False
+    assert settings.qweather_api_key == ""
+    assert settings.qweather_api_host == ""
+    assert store.get_bootstrap_secret("qweather_api_key") is None
+    assert store.get_bootstrap_secret("qweather_api_host") is None
+    coordinator._prepare_runtime_replacement.assert_not_called()  # type: ignore[attr-defined]
+
+
+def test_weather_foreground_tool_hot_reloads_when_credentials_change() -> None:
+    """天气工具在运行期凭据变更或清除时必须无损刷新客户端。"""
+
+    from companion.capabilities.weather.config import QWeatherConfig
+    from companion.foreground_tools.external.weather_tool import WeatherForegroundTool
+
+    current = [QWeatherConfig(api_host="", api_key="")]
+    tool = WeatherForegroundTool.from_config(
+        current[0],
+        config_provider=lambda: current[0],
+    )
+    try:
+        missing_result = tool.execute("weather_overview", {"location": "北京"})
+        assert missing_result["ok"] is False
+        assert missing_result["reason"] == "weather_config_missing"
+
+        current[0] = QWeatherConfig(api_host="https://live.example.com", api_key="live-key")
+        refreshed_service = tool._current_service()
+        assert refreshed_service._config.api_key == "live-key"
+        assert refreshed_service._config.normalized_api_host == "https://live.example.com"
+
+        current[0] = QWeatherConfig(api_host="", api_key="")
+        cleared_result = tool.execute("weather_overview", {"location": "北京"})
+        assert cleared_result["ok"] is False
+        assert cleared_result["reason"] == "weather_config_missing"
+    finally:
+        tool.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_qweather_tombstone_overrides_initial_env_key_and_bootstrap_status_query_succeeds(
+    tmp_path: Path,
+) -> None:
+    """显式删除天气密钥后必须写入清空墓碑覆盖 env.yaml 初始值，且重启水合后不会复活。"""
+
+    from companion.bootstrap.service import BootstrapService
+    from companion.core.settings import Settings
+    from companion.records.bootstrap_secret_store import BootstrapSecretStore
+
+    coordinator, settings, store = _build_coordinator(tmp_path)
+    # 模拟启动时从 env.yaml 或环境变量注入了初始和风天气密钥，而 SQLite 尚未落盘。
+    settings.qweather_api_key = "env-injected-key"
+    settings.qweather_api_host = "https://env.example.com"
+    assert coordinator.hub.bootstrap.status_payload()["has_qweather_api_key"] is True
+
+    cleared = await coordinator.delete_qweather_api_key()
+    assert cleared["has_qweather_api_key"] is False
+    snapshot = store.get_qweather_credentials()
+    assert snapshot.is_explicitly_cleared is True
+    assert snapshot.api_key is None
+    assert snapshot.api_host is None
+
+    # 模拟 Backend 重启：新的 Settings 实例再次从 env.yaml 读入初始值，水合后必须被清空墓碑覆盖。
+    restarted_settings = Settings(
+        bootstrap_db_path=settings.bootstrap_db_path,
+        user_settings_path=settings.user_settings_path,
+        qweather_api_key="env-injected-key",
+        qweather_api_host="https://env.example.com",
+    )
+    restarted_store = BootstrapSecretStore(settings.bootstrap_db_path)
+    restarted_bootstrap = BootstrapService(secret_store=restarted_store, settings=restarted_settings)
+    restarted_bootstrap.hydrate_runtime_settings()
+    assert restarted_settings.qweather_api_key == ""
+    assert restarted_settings.qweather_api_host == ""
+    assert restarted_bootstrap.status_payload()["has_qweather_api_key"] is False
+
+    # 验证 get_bootstrap_status 动态占位符查询正常执行，不抛 sqlite3.ProgrammingError。
+    bootstrap_status = restarted_store.get_bootstrap_status()
+    assert bootstrap_status == {"initialized": True, "missing": []}
+
+
+def test_weather_foreground_tool_keeps_inflight_client_alive_during_concurrent_rotation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """并发热更新或清除密钥时，不得在在途天气请求尚未返回前提前关闭其 httpx 客户端。"""
+
+    import threading
+    from companion.capabilities.weather.config import QWeatherConfig
+    from companion.foreground_tools.external import weather_tool as weather_tool_module
+    from companion.foreground_tools.external.weather_tool import WeatherForegroundTool
+
+    entered_call = threading.Event()
+    release_call = threading.Event()
+    closed_keys: list[str] = []
+
+    class FakeClient:
+        def __init__(self, *, config: QWeatherConfig, **_kwargs: object) -> None:
+            self.api_key = config.api_key
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+            closed_keys.append(self.api_key)
+
+    class FakeService:
+        def __init__(self, *, config: QWeatherConfig, client: FakeClient, **_kwargs: object) -> None:
+            self._config = config
+            self._client = client
+
+        def overview(self, **_kwargs: object) -> object:
+            from types import SimpleNamespace
+
+            entered_call.set()
+            assert release_call.wait(timeout=3.0)
+            # 在途执行期间，自己持有的客户端绝对不能已经被热更新线程 close。
+            assert self._client.closed is False
+            return SimpleNamespace(
+                to_tool_payload=lambda: {"ok": True, "used_key": self._client.api_key}
+            )
+
+    monkeypatch.setattr(weather_tool_module, "QWeatherClient", FakeClient)
+    monkeypatch.setattr(weather_tool_module, "WeatherService", FakeService)
+
+    current = [QWeatherConfig(api_host="https://v1.example.com", api_key="key-v1")]
+    tool = WeatherForegroundTool.from_config(
+        current[0],
+        config_provider=lambda: current[0],
+    )
+    results: list[dict[str, object]] = []
+
+    def run_inflight_query() -> None:
+        results.append(tool.execute("weather_overview", {"location": "上海"}))
+
+    worker = threading.Thread(target=run_inflight_query)
+    worker.start()
+    try:
+        assert entered_call.wait(timeout=3.0)
+        # 在途请求阻塞期间热切换凭据：旧客户端引用计数未归零，此时不能被关闭。
+        current[0] = QWeatherConfig(api_host="https://v2.example.com", api_key="key-v2")
+        tool._current_service()
+        assert closed_keys == []
+
+        release_call.set()
+        worker.join(timeout=3.0)
+        assert results == [{"ok": True, "used_key": "key-v1"}]
+        # 在途请求退出后，被替换的 key-v1 客户端立即自动释放。
+        assert closed_keys == ["key-v1"]
+    finally:
+        release_call.set()
+        worker.join(timeout=1.0)
+        tool.close()
+    assert closed_keys == ["key-v1", "key-v2"]

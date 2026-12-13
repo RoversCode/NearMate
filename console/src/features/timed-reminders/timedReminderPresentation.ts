@@ -51,3 +51,31 @@ export function toDateTimeLocal(value: string): string {
   return `${date.getFullYear()}-${part(date.getMonth() + 1)}-${part(date.getDate())}`
     + `T${part(date.getHours())}:${part(date.getMinutes())}:${part(date.getSeconds())}`;
 }
+
+/**
+ * 格式化正在响铃提醒的重响进度与下一次重响倒计时（最多三次）。
+ *
+ * Args:
+ *   ringCount: 已经发起的响铃次数（0..3）。
+ *   nextRingAt: 下一次重响的绝对 ISO 时刻；无后续重响时为 null。
+ *   now: 页面共享时钟当前时刻。
+ *
+ * Returns:
+ *   面向用户直观展示当前第几次以及何时重响的中文进度文案。
+ */
+export function formatTimedReminderRingingProgress(
+  ringCount: number,
+  nextRingAt: string | null,
+  now: Date
+): string {
+  if (ringCount <= 0) {
+    return "即将播报";
+  }
+  if (ringCount >= 3) {
+    return "第 3 / 3 次（最后一次）";
+  }
+  if (nextRingAt !== null) {
+    return `第 ${ringCount} / 3 次 · ${formatTimedReminderCountdown(nextRingAt, now)} 后重响`;
+  }
+  return `第 ${ringCount} / 3 次`;
+}

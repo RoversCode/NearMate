@@ -17,7 +17,13 @@ export function readBackgroundAgentInteractionRequestId(payload: unknown): strin
   }
 
   const candidate = payload as Record<string, unknown>;
-  if (Object.keys(candidate).length !== 1 || typeof candidate.requestId !== "string") {
+  const keys = Object.keys(candidate);
+  const hasOnlyAllowedKeys = keys.every(key => key === "requestId" || key === "autoTriggered");
+  if (
+    !hasOnlyAllowedKeys ||
+    typeof candidate.requestId !== "string" ||
+    (candidate.autoTriggered !== undefined && typeof candidate.autoTriggered !== "boolean")
+  ) {
     return null;
   }
 

@@ -3,10 +3,28 @@ export type StreamVoxModelOption = {
   label: string;
 };
 
+/** 固定五个本地语音模型的友好展示名，与 Backend 发行目录保持一致。 */
 export const streamVoxModelOptions: StreamVoxModelOption[] = [
-  { value: "qwen3-tts-clone-0.6b-gguf", label: "qwen3-tts-clone-0.6b-gguf" },
-  { value: "qwen3-tts-clone-1.7b-gguf", label: "qwen3-tts-clone-1.7b-gguf" },
-  { value: "s2-pro-4b-gguf", label: "s2-pro-4b-gguf" },
-  { value: "voxcpm2-gguf", label: "voxcpm2-gguf" },
-  { value: "moss-tts-nano-onnx", label: "moss-tts-nano-onnx" }
+  { value: "qwen3-tts-clone-0.6b-gguf", label: "Qwen3-TTS 0.6B" },
+  { value: "qwen3-tts-clone-1.7b-gguf", label: "Qwen3-TTS 1.7B" },
+  { value: "s2-pro-4b-gguf", label: "S2-Pro" },
+  { value: "voxcpm2-gguf", label: "VoxCPM2" },
+  { value: "moss-tts-nano-onnx", label: "MOSS" }
 ];
+
+const MODEL_LABEL_BY_ID = new Map(
+  streamVoxModelOptions.map((option) => [option.value, option.label])
+);
+
+/**
+ * 把内部模型编号映射为用户易懂的展示名称。
+ *
+ * Args:
+ *   modelId: StreamVox 内部模型编号。
+ *
+ * Returns:
+ *   对应的模型友好名；未知型号时安全回退原值。
+ */
+export function getStreamVoxModelDisplayName(modelId: string): string {
+  return MODEL_LABEL_BY_ID.get(modelId) ?? modelId;
+}

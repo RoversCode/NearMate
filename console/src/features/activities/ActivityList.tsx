@@ -1,8 +1,11 @@
+import { useEffect, useState } from "react";
+
 import type { ActivityCompact, ActivitySnapshot } from "../../api/contracts/activities";
 import { EmptyState } from "../../components/layout/EmptyState";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import {
   Table,
   TableBody,
@@ -33,7 +36,7 @@ type ActivityListProps = {
  *   props: Activity 快照、取消请求集合、页面共享时钟与用户动作。
  *
  * Returns:
- *   目标、阶段、耗时与状态清晰的两个任务分区。
+ *   目标、阶段、耗时与状态清晰的任务分区；无进行中任务时不冗余占顶。
  */
 export function ActivityList({
   snapshot,
@@ -42,37 +45,80 @@ export function ActivityList({
   onCancel,
   onOpenDetail
 }: ActivityListProps): JSX.Element {
+  const [pendingCancel, setPendingCancel] = useState<ActivityCompact | null>(null);
+
+  useEffect(() => {
+    // 确认弹窗打开期间，如果目标任务已自然结束、进入收口阶段或已在取消中，立即自动收起弹窗，防止误发 409。
+    if (pendingCancel === null) {
+      return;
+    }
+    const liveTarget = snapshot.active.find(item => item.activity_id === pendingCancel.activity_id);
+    if (liveTarget === undefined || !liveTarget.can_cancel || liveTarget.status === "cancelling") {
+      setPendingCancel(null);
+    }
+  }, [pendingCancel, snapshot.active]);
+
   if (snapshot.active.length === 0 && snapshot.recent.length === 0) {
     return <EmptyState>本次运行还没有任务记录。</EmptyState>;
   }
 
   return (
     <div className="space-y-5">
-      <ActivityTable
-        activities={snapshot.active}
-        cancellingIds={cancellingIds}
-        emptyCopy="当前没有活动任务。"
-        now={now}
-        onCancel={onCancel}
-        onOpenDetail={onOpenDetail}
-        title="进行中"
-      />
+      {snapshot.active.length > 0 ? (
+        <ActivityTable
+          activities={snapshot.active}
+          cancellingIds={cancellingIds}
+          emptyCopy="当前没有活动任务。"
+          now={now}
+          onRequestCancel={setPendingCancel}
+          onOpenDetail={onOpenDetail}
+          title="进行中"
+        />
+      ) : null}
       <ActivityTable
         activities={snapshot.recent}
         cancellingIds={cancellingIds}
         emptyCopy="本次运行还没有终态任务。"
         now={now}
-        onCancel={onCancel}
+        onRequestCancel={setPendingCancel}
         onOpenDetail={onOpenDetail}
         title="最近任务"
+      />
+      <ConfirmDialog
+        cancelLabel="继续运行"
+        confirmLabel="确认取消任务"
+        description={
+          pendingCancel !== null
+            ? `确定要停止「${pendingCancel.goal_summary || pendingCancel.type_label}」吗？停止后该任务无法自动恢复或续跑，但已经创建或修改的文件不会自动回滚。`
+            : ""
+        }
+        onConfirm={() => {
+          if (pendingCancel !== null) {
+            onCancel(pendingCancel.activity_id);
+          }
+          setPendingCancel(null);
+        }}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingCancel(null);
+          }
+        }}
+        open={pendingCancel !== null}
+        pending={pendingCancel !== null && cancellingIds.has(pendingCancel.activity_id)}
+        title="停止正在运行的任务"
+        variant="destructive"
       />
     </div>
   );
 }
 
-type ActivityTableProps = Omit<ActivityListProps, "snapshot"> & {
+type ActivityTableProps = {
   activities: ActivityCompact[];
+  cancellingIds: ReadonlySet<string>;
   emptyCopy: string;
+  now: Date;
+  onRequestCancel(activity: ActivityCompact): void;
+  onOpenDetail(activityId: string): void;
   title: string;
 };
 
@@ -90,7 +136,7 @@ function ActivityTable({
   cancellingIds,
   emptyCopy,
   now,
-  onCancel,
+  onRequestCancel,
   onOpenDetail,
   title
 }: ActivityTableProps): JSX.Element {
@@ -148,20 +194,24 @@ function ActivityTable({
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <div className="flex justify-end gap-2">
+                      <div className="flex justify-end gap-3">
                         <Button
                           onClick={() => onOpenDetail(activity.activity_id)}
                           size="sm"
+                          type="button"
                           variant="outline"
                         >
                           详情
                         </Button>
                         {activity.finished_at === null ? (
                           <Button
+                            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                             disabled={!activity.can_cancel || cancelling}
-                            onClick={() => onCancel(activity.activity_id)}
+                            onClick={() => onRequestCancel(activity)}
                             size="sm"
-                            variant="destructive"
+                            title={!activity.can_cancel ? "当前阶段正在收口，暂不支持取消" : undefined}
+                            type="button"
+                            variant="ghost"
                           >
                             {cancelling ? "取消中" : "取消"}
                           </Button>

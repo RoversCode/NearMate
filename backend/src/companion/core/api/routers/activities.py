@@ -31,7 +31,10 @@ async def get_activity(
         canonical_id = _require_activity_uuid(activity_id)
         return container.activity_service.detail(canonical_id).to_payload()
     except ActivityNotFound as exception:
-        raise HTTPException(status_code=404, detail="activity not found") from exception
+        raise HTTPException(
+            status_code=404,
+            detail="找不到这项任务，它可能已经在本次运行中结束。",
+        ) from exception
 
 
 @router.post("/api/activities/{activity_id}/cancel", status_code=202)
@@ -44,11 +47,20 @@ async def cancel_activity(
     try:
         await container.activity_service.cancel(_require_activity_uuid(activity_id))
     except ActivityNotFound as exception:
-        raise HTTPException(status_code=404, detail="activity not found") from exception
+        raise HTTPException(
+            status_code=404,
+            detail="找不到这项任务，它可能已经在本次运行中结束。",
+        ) from exception
     except ActivityStateConflict as exception:
-        raise HTTPException(status_code=409, detail="activity cannot be cancelled") from exception
+        raise HTTPException(
+            status_code=409,
+            detail="这项任务已经结束或正在停止，无法再次取消。",
+        ) from exception
     except ActivityRuntimeUnavailable as exception:
-        raise HTTPException(status_code=503, detail="assistant runtime unavailable") from exception
+        raise HTTPException(
+            status_code=503,
+            detail="助手当前还没准备好，请稍后再试。",
+        ) from exception
     return Response(status_code=202)
 
 
@@ -67,5 +79,5 @@ def _require_activity_uuid(activity_id: str) -> str:
 
     canonical_id = canonical_activity_uuid(activity_id)
     if canonical_id is None:
-        raise HTTPException(status_code=422, detail="invalid activity id")
+        raise HTTPException(status_code=422, detail="任务编号无效，请从任务中心重新打开。")
     return canonical_id

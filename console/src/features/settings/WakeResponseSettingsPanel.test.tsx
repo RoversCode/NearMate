@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { WakeResponseSettingsPanel } from "./WakeResponseSettingsPanel";
@@ -69,6 +69,9 @@ describe("WakeResponseSettingsPanel", () => {
         )
       );
       expect(audioPlay).toHaveBeenCalledOnce();
+      // 播放中按钮切换为“停止”，再按可立即收回。
+      fireEvent.click(screen.getByRole("button", { name: "停止" }));
+      expect(screen.getAllByText("试听")[0]).toBeTruthy();
 
       fireEvent.click(screen.getByText("生成唤醒回复"));
       await waitFor(() => expect(onGenerate).toHaveBeenCalledOnce());
@@ -346,6 +349,8 @@ describe("WakeResponseSettingsPanel", () => {
     );
 
     fireEvent.click(screen.getAllByText("删除")[0]);
+    expect(onDeleteSavedItem).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => expect(onDeleteSavedItem).toHaveBeenCalledWith(CARD_ID, "morning-1"));
     expect(onSave).not.toHaveBeenCalled();
@@ -367,6 +372,7 @@ describe("WakeResponseSettingsPanel", () => {
     const { rerender } = render(<WakeResponseSettingsPanel {...props} />);
 
     fireEvent.click(screen.getAllByText("删除")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(screen.queryByDisplayValue("早呀，我在")).toBeNull());
 
     rerender(<WakeResponseSettingsPanel {...props} config={createConfig()} />);
@@ -437,5 +443,39 @@ describe("WakeResponseSettingsPanel", () => {
 
     expect(onDeleteSavedItem).not.toHaveBeenCalled();
     expect(screen.queryByDisplayValue("醒啦，我听着")).toBeNull();
+  });
+
+  it("未编辑时不误报脏状态，支持放弃唤醒修改，且删除已保存条目失败时在确认弹窗内显示错误", async () => {
+    const onDirtyChange = vi.fn();
+    const onDeleteSavedItem = vi.fn().mockRejectedValueOnce(new Error("唤醒回复操作失败：音频文件占用中"));
+
+    render(
+      <WakeResponseSettingsPanel
+        cardId={CARD_ID}
+        config={createConfig()}
+        isBusy={false}
+        onDeleteSavedItem={onDeleteSavedItem}
+        onDirtyChange={onDirtyChange}
+        onGenerate={vi.fn()}
+        onSave={vi.fn()}
+        onSynthesize={vi.fn()}
+      />
+    );
+
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+    fireEvent.change(screen.getByLabelText("早晨回复 1"), { target: { value: "修改后的早晨回复" } });
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃唤醒修改" }));
+    expect(screen.getByDisplayValue("早呀，我在")).toBeTruthy();
+    expect(onDirtyChange).toHaveBeenLastCalledWith(false);
+
+    fireEvent.click(screen.getAllByText("删除")[0]);
+    const dialog = screen.getByRole("dialog", { name: "删除已保存的唤醒回复？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toBe("唤醒回复操作失败：音频文件占用中");
+    expect(screen.getByRole("dialog", { name: "删除已保存的唤醒回复？" })).toBeTruthy();
   });
 });

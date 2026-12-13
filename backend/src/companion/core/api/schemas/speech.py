@@ -21,7 +21,7 @@ class StreamVoxConfigRequest(BaseModel):
         # 模型和角色名是 StreamVox 管理协议的关键键，空白值会导致 SDK 报错难以定位，因此在 API 层提前拒绝。
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("streamvox model and role_name must not be blank")
+            raise ValueError("语音模型和音色名称不能为空")
         return normalized_value
 
     @field_validator("device")
@@ -32,22 +32,22 @@ class StreamVoxConfigRequest(BaseModel):
         # 控制台不处理多卡编号，gpu 始终表达 StreamVox 默认 0 卡。
         normalized_value = value.strip().lower() or "auto"
         if normalized_value not in {"auto", "cpu", "gpu"}:
-            raise ValueError("streamvox device must be one of auto, cpu or gpu")
+            raise ValueError("语音推理设备仅支持 auto、cpu 或 gpu")
         return normalized_value
 
     @field_validator("llama_backend")
     @classmethod
     def trim_llama_backend_or_default(cls, value: str | None) -> str | None:
-        """裁剪 llama.cpp 后端字段并限制为控制台支持的窄集合。"""
+        """裁剪 llama.cpp 后端字段并允许 cuda、vulkan、cpu 或留空。"""
 
-        # None 表示不显式传参，只有用户明确选择时才把 cuda/vulkan 送入 SDK。
+        # None 表示不显式传参，用户或纯 CPU 执行配置明确选择时允许传入 cuda、vulkan 或 cpu。
         if value is None:
             return None
         normalized_value = value.strip().lower()
         if not normalized_value:
             return None
-        if normalized_value not in {"cuda", "vulkan"}:
-            raise ValueError("streamvox llama_backend must be cuda, vulkan or null")
+        if normalized_value not in {"cuda", "vulkan", "cpu"}:
+            raise ValueError("语音计算后端仅支持 cuda、vulkan、cpu 或留空")
         return normalized_value
 
     @field_validator("streamvox_seed")
@@ -58,7 +58,7 @@ class StreamVoxConfigRequest(BaseModel):
         if value is None:
             return None
         if value < 0:
-            raise ValueError("streamvox_seed must be greater than or equal to 0")
+            raise ValueError("语音推理随机种子必须大于或等于 0")
         return value
 
 
@@ -75,7 +75,7 @@ class StreamVoxRolePreviewRequest(BaseModel):
         # 试听文本会直接进入 TTS 推理，空白内容只会浪费运行时资源，因此在 API 边界先拒绝。
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("preview text must not be blank")
+            raise ValueError("试听文本不能为空")
         return normalized_value
 
 

@@ -4,7 +4,7 @@ import {
   type ActivityDetail,
   type ActivitySnapshot
 } from "../contracts/activities";
-import { readHttpErrorDetail } from "../httpClient";
+import { normalizeFetchError, readHttpErrorDetail } from "../httpClient";
 
 /** 表示保留 HTTP 状态码的 Activity 接口错误。 */
 export class ActivityApiError extends Error {
@@ -31,7 +31,12 @@ export async function fetchActivities(
   baseUrl: string,
   signal?: AbortSignal
 ): Promise<ActivitySnapshot> {
-  const response = await fetch(buildUrl(baseUrl, "/api/console/activities"), { signal });
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(baseUrl, "/api/console/activities"), { signal });
+  } catch (error) {
+    throw normalizeFetchError(error, "读取任务列表失败");
+  }
   await assertOk(response, "读取任务列表失败");
   return parseActivitySnapshot(await response.json());
 }
@@ -52,10 +57,15 @@ export async function fetchActivityDetail(
   activityId: string,
   signal?: AbortSignal
 ): Promise<ActivityDetail> {
-  const response = await fetch(
-    buildUrl(baseUrl, `/api/console/activities/${encodeURIComponent(activityId)}`),
-    { signal }
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      buildUrl(baseUrl, `/api/console/activities/${encodeURIComponent(activityId)}`),
+      { signal }
+    );
+  } catch (error) {
+    throw normalizeFetchError(error, "读取任务详情失败");
+  }
   await assertOk(response, "读取任务详情失败");
   return parseActivityDetail(await response.json());
 }
@@ -71,10 +81,15 @@ export async function fetchActivityDetail(
  *   后端接受命令入队后完成；已取消必须等待后续 Activity 终态。
  */
 export async function cancelActivity(baseUrl: string, activityId: string): Promise<void> {
-  const response = await fetch(
-    buildUrl(baseUrl, `/api/activities/${encodeURIComponent(activityId)}/cancel`),
-    { method: "POST" }
-  );
+  let response: Response;
+  try {
+    response = await fetch(
+      buildUrl(baseUrl, `/api/activities/${encodeURIComponent(activityId)}/cancel`),
+      { method: "POST" }
+    );
+  } catch (error) {
+    throw normalizeFetchError(error, "取消任务失败");
+  }
   if (response.ok) {
     return;
   }

@@ -38,7 +38,7 @@ describe("console timed reminders", () => {
       target: { value: "检查摄像头" }
     });
     fireEvent.change(screen.getByLabelText("提醒时间"), {
-      target: { value: "2026-09-04T15:30" }
+      target: { value: "2099-09-04T15:30" }
     });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
@@ -50,6 +50,7 @@ describe("console timed reminders", () => {
 
     const updatedRow = screen.getByText("检查摄像头").closest("tr") as HTMLTableRowElement;
     fireEvent.click(within(updatedRow).getByRole("button", { name: "取消" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认取消提醒" }));
     expect(await screen.findByText("已取消")).toBeTruthy();
     expect(context.deleteCalls).toBe(1);
     expect(window.location.search).toBe("?section=tasks&taskView=reminders");
@@ -75,7 +76,7 @@ describe("console timed reminders", () => {
       }
     }));
 
-    expect(await screen.findByText("Backend 已重启，上一运行期的提醒已清空。")).toBeTruthy();
+    expect(await screen.findByText("NearMate 本地服务已重启，上一运行期的提醒已清空。")).toBeTruthy();
     expect(await screen.findByText("本次运行还没有定时提醒。")).toBeTruthy();
     expect(screen.queryByText("准备面试")).toBeNull();
   });
@@ -133,6 +134,7 @@ describe("console timed reminders", () => {
     const reminderRow = (await screen.findByText("准备面试")).closest("tr") as HTMLTableRowElement;
     await waitFor(() => expect(sockets).toHaveLength(2));
     fireEvent.click(within(reminderRow).getByRole("button", { name: "取消" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认取消提醒" }));
 
     context.snapshot = emptySnapshot(0, RESTARTED_RUNTIME_ID);
     act(() => sockets[1].emitMessage({
@@ -167,7 +169,7 @@ describe("console timed reminders", () => {
       runtime_id: RUNTIME_ID,
       reminder_ids: [REMINDER_ID]
     });
-    expect(screen.getByText("当前没有正在提醒的事项。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "全部知道了" })).toBeNull();
   });
 });
 

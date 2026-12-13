@@ -514,7 +514,9 @@ describe("useChatRuntime material contexts", () => {
 
     act(() => mocks.latestHandlers?.onEvent({ type: "reminders.snapshot_changed", payload: restarted }));
     expect(latestRuntime?.workspace.reminderSnapshot).toBe(restarted);
-    expect(latestRuntime?.workspace.runtimeRestartMessage).toContain("Backend 已重启");
+    expect(latestRuntime?.workspace.runtimeRestartMessage).toContain("NearMate 本地服务已重启");
+    act(() => latestRuntime?.workspace.dismissRuntimeRestartMessage?.());
+    expect(latestRuntime?.workspace.runtimeRestartMessage).toBeNull();
   });
 
   it("取消活动任务期间防重复，并等待权威快照移除请求占位", async () => {

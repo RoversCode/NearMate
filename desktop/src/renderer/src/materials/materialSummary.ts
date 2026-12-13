@@ -79,11 +79,13 @@ function trimDisplayName(value: string): string {
 }
 
 function toShelfItemView(item: MaterialAttachment & { thumbnailDataUrl?: string | null }): MaterialShelfItemView {
+  const rawName = (item.display_name || "未命名材料").trim() || "未命名材料";
   return {
     materialId: item.material_id,
     kind: item.kind,
     mediaClass: item.media_class,
-    displayName: trimDisplayName(item.display_name || "未命名材料"),
+    displayName: trimDisplayName(rawName),
+    fullDisplayName: rawName,
     path: item.path,
     thumbnailDataUrl: item.thumbnailDataUrl ?? null
   };

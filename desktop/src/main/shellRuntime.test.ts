@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BrowserWindow } from "electron";
 import type { AvatarSummonMode } from "./shell/shellTypes";
 import { createShellRuntime, teardownShellRuntime } from "./shellRuntime";
@@ -40,7 +40,8 @@ describe("shellRuntime", () => {
       companionSummonController: {
         toggleCompanionEntryVisibility: (): AvatarSummonMode => "summoned_topmost"
       },
-      stopPanelBlurCloseGuard() {}
+      stopPanelWindowMotion: vi.fn(),
+      stopPanelBlurCloseGuard: vi.fn()
     };
 
     teardownShellRuntime(runtime, {
@@ -50,6 +51,8 @@ describe("shellRuntime", () => {
       resetAvatarInteraction() {}
     });
 
+    expect(runtime.stopPanelWindowMotion).toHaveBeenCalledOnce();
+    expect(runtime.stopPanelBlurCloseGuard).toHaveBeenCalledOnce();
     expect(destroyed).toEqual(["avatar", "chat"]);
   });
 });
@@ -62,14 +65,26 @@ function createControllerStub() {
     getAvatarSummonMode(): AvatarSummonMode {
       return "summoned_topmost";
     },
+    isPanelOpen() {
+      return false;
+    },
     toggleAvatarSummonedVisibility(): AvatarSummonMode {
       return "summoned_topmost";
+    },
+    summonAvatar(): AvatarSummonMode {
+      return "summoned_topmost";
+    },
+    unpinAvatar(): AvatarSummonMode {
+      return "passive_visible";
     },
     startDrag() {},
     endDrag() {},
     startMaterialDrop() {},
     endMaterialDrop() {},
     openPanel() {},
+    togglePanel() {
+      return true;
+    },
     closePanelFromUserRequest() {},
     closePanelFromExternalBlur() {},
     refreshPanelPlacement() {}

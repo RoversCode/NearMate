@@ -318,12 +318,15 @@ def _require_assistant_output(container: RealtimeDependency) -> None:
     if not container.assistant_process_supervisor.output_enabled:
         raise HTTPException(
             status_code=409,
-            detail="assistant output is disabled in realtime input-only mode",
+            detail="当前处于仅语音输入模式，助手回复功能未开启。",
         )
     if container.assistant_process_supervisor.owns_process:
         bootstrap_status = container.hub.bootstrap.status_payload()
         if not bootstrap_status["is_initialized"]:
-            raise HTTPException(status_code=409, detail="bootstrap is not initialized")
+            raise HTTPException(
+                status_code=409,
+                detail="请先在控制台完成首次初始化配置，再启动语音对话。",
+            )
 
     output_available = container.livekit_media_session_controller.assistant_output_available()
     assistant_runtime_ready = getattr(
@@ -347,7 +350,7 @@ def _require_assistant_output(container: RealtimeDependency) -> None:
         )
         raise HTTPException(
             status_code=409,
-            detail="assistant output is currently unavailable",
+            detail="助手语音输出暂不可用，请稍候重试。",
         )
     container.assistant_output_health_ledger.mark_available()
 
@@ -383,7 +386,10 @@ async def create_livekit_session(container: RealtimeDependency) -> dict[str, obj
     """
 
     if not container.hub.bootstrap.status_payload()["is_initialized"]:
-        raise HTTPException(status_code=409, detail="bootstrap is not initialized")
+        raise HTTPException(
+            status_code=409,
+            detail="请先在控制台完成首次初始化配置，再连接语音服务。",
+        )
     if container.livekit_session_service is None:
         return JSONResponse(status_code=503, content={
             "detail": "语音通信服务未配置，请重新安装完整的 NearMate 安装包；使用外部服务时请检查通信配置。",
@@ -438,9 +444,15 @@ async def toggle_followup_state(container: RealtimeDependency) -> dict[str, obje
         realtime_input_runtime.apply_followup_toggle(now=issued_at)
     )
     if not accepted:
+        rejection_messages = {
+            "user_input_active": "正在收听你的语音输入，请说完后再切换跟进模式。",
+        }
         raise HTTPException(
             status_code=409,
-            detail=rejected_reason or "followup toggle rejected",
+            detail=rejection_messages.get(
+                rejected_reason or "",
+                "当前暂时无法切换跟进模式，请稍后重试。",
+            ),
         )
     try:
         # 本地静音只覆盖网络往返窗口；Backend 必须收口生成和待播语音，

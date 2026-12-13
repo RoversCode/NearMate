@@ -31,7 +31,7 @@ describe("console app bootstrap", () => {
       expect(await screen.findByRole("region", { name: "首次初始化" })).toBeTruthy();
       expect(await screen.findByRole("heading", { name: "第 2 步，共 5 步" })).toBeTruthy();
       expect(screen.queryByLabelText("和风天气 API Key")).toBeNull();
-      expect(screen.queryByText("StreamVox")).toBeNull();
+      expect(screen.queryByText("语音与音色")).toBeNull();
       expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/bootstrap\/status$/));
       expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/llm\/config$/));
       expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/llm\/supported-models$/));
@@ -110,15 +110,15 @@ describe("console app bootstrap", () => {
         body: expect.stringContaining('"base_url":"workspace_next","api_key":"qwen-key"')
       }));
       expect(fetchMock.mock.calls.some(([input]) => input.toString().endsWith("/api/bootstrap/initialize"))).toBe(false);
-      expect(screen.queryByText("StreamVox")).toBeNull();
+      expect(screen.queryByText("语音与音色")).toBeNull();
 
       // 语音确认的权威事件到达后仍停留在交接页，避免最后一步突然切成设置面板。
       initialized = true;
       act(() => sockets[0].emitMessage({ type: "bootstrap.status_changed", payload: createBootstrapStatusPayload(true) }));
       expect(await screen.findByRole("heading", { name: "准备好了，开始认识你的伙伴吧" })).toBeTruthy();
-      expect(screen.queryByText("StreamVox")).toBeNull();
+      expect(screen.queryByRole("button", { name: "语音与音色" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "进入控制台" }));
-      expect(await screen.findByText("StreamVox")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "语音与音色" })).toBeTruthy();
       expect(screen.queryByRole("region", { name: "初始化完成" })).toBeNull();
     });
 
@@ -176,7 +176,7 @@ describe("console app bootstrap", () => {
 
       render(<StrictMode><App /></StrictMode>);
 
-      expect(await screen.findByText("StreamVox")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "语音与音色" })).toBeTruthy();
       expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/settings$/));
     });
 
@@ -188,7 +188,7 @@ describe("console app bootstrap", () => {
 
       render(<App />);
       expect(await screen.findByText("音色管理")).toBeTruthy();
-      await screen.findByLabelText("StreamVox 当前模型音色列表");
+      await screen.findByLabelText("当前模型音色列表");
       const settingsCallCount = (): number => baseFetch.mock.calls.filter(
         ([input]) => input.toString().endsWith("/api/settings")
       ).length;
@@ -205,9 +205,9 @@ describe("console app bootstrap", () => {
       act(() => sockets[0].emitMessage({ type: "bootstrap.status_changed", payload: preparingStatus }));
 
       expect(screen.queryByRole("region", { name: "首次初始化" })).toBeNull();
-      expect(screen.getByRole("heading", { name: "StreamVox" })).toBeTruthy();
-      expect(screen.getByRole("status").textContent).toContain("语音正在准备");
-      expect(screen.queryByLabelText("StreamVox 当前模型音色列表")).toBeNull();
+      expect(screen.getByRole("heading", { name: "语音与音色" })).toBeTruthy();
+      expect(screen.getByText(/语音正在准备/)).toBeTruthy();
+      expect(screen.queryByLabelText("当前模型音色列表")).toBeNull();
       expect(settingsCallCount()).toBe(1);
       expect((screen.getByRole("button", { name: "任务" }) as HTMLButtonElement).disabled).toBe(true);
       expect((screen.getByRole("button", { name: "设置" }) as HTMLButtonElement).disabled).toBe(true);
@@ -219,7 +219,7 @@ describe("console app bootstrap", () => {
       }));
       act(() => sockets[0].emitMessage({ type: "bootstrap.status_changed", payload: createBootstrapStatusPayload(true) }));
 
-      expect(await screen.findByLabelText("StreamVox 当前模型音色列表")).toBeTruthy();
+      expect(await screen.findByLabelText("当前模型音色列表")).toBeTruthy();
       expect(screen.queryByRole("region", { name: "初始化完成" })).toBeNull();
       expect(settingsCallCount()).toBe(1);
       fireEvent.click(screen.getByRole("button", { name: "设置" }));
@@ -244,7 +244,7 @@ describe("console app bootstrap", () => {
       render(<App />);
 
       expect(await screen.findByRole("region", { name: "首次初始化" })).toBeTruthy();
-      expect(screen.queryByRole("heading", { name: "StreamVox" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "语音与音色" })).toBeNull();
       expect(fetchMock.mock.calls.some(([input]) => input.toString().endsWith("/api/settings"))).toBe(false);
     });
 
@@ -280,13 +280,13 @@ describe("console app bootstrap", () => {
       });
       vi.stubGlobal("fetch", fetchMock);
       const firstRender = render(<App />);
-      expect(await screen.findByText("StreamVox")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "语音与音色" })).toBeTruthy();
 
       firstRender.unmount();
       preparing = true;
       render(<App />);
 
-      expect(await screen.findByRole("heading", { name: "StreamVox" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { name: "语音与音色" })).toBeTruthy();
       expect(screen.queryByRole("region", { name: "首次初始化" })).toBeNull();
       expect(await screen.findByRole("region", { name: "语音任务" })).toBeTruthy();
       expect(screen.getByText("首次加载模型")).toBeTruthy();
@@ -306,7 +306,7 @@ describe("console app bootstrap", () => {
 
       render(<App />);
 
-      expect(await screen.findByText("StreamVox")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "语音与音色" })).toBeTruthy();
       expect(sockets).toHaveLength(1);
       const settingsCallCount = (): number => fetchMock.mock.calls.filter(
         ([input]) => input.toString().endsWith("/api/settings")
@@ -341,9 +341,9 @@ describe("console app bootstrap", () => {
         expect(settingsCallCount()).toBe(2);
       });
       expect(await screen.findByRole("region", { name: "初始化完成" })).toBeTruthy();
-      expect(screen.queryByText("StreamVox")).toBeNull();
+      expect(screen.queryByRole("button", { name: "语音与音色" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "进入控制台" }));
-      expect(await screen.findByText("StreamVox")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "语音与音色" })).toBeTruthy();
     });
 
   it("Bootstrap 失效前的普通数据迟到时不能恢复旧控制台快照", async () => {
@@ -388,7 +388,7 @@ describe("console app bootstrap", () => {
       });
 
       expect(screen.getByRole("region", { name: "首次初始化" })).toBeTruthy();
-      expect(screen.queryByText("StreamVox")).toBeNull();
+      expect(screen.queryByText("语音与音色")).toBeNull();
       expect(settingsRequestCount).toBe(1);
     });
 
@@ -488,7 +488,7 @@ describe("console app bootstrap", () => {
       shouldFailBootstrapStatus = false;
       fireEvent.click(retryButton);
 
-      expect(await screen.findByText("StreamVox")).toBeTruthy();
+      expect(await screen.findByRole("button", { name: "语音与音色" })).toBeTruthy();
     });
 
   it("已初始化后可以在设置页验证并保存和风天气密钥", async () => {

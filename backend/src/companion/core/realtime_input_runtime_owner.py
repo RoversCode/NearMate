@@ -320,7 +320,7 @@ class RealtimeInputRuntimeOwner:
         """
 
         if self.runtime is None:
-            raise StateConflict("realtime input runtime is not initialized")
+            raise StateConflict("实时语音输入服务尚未就绪，请完成初始化后重试。")
         return self.runtime
 
     def build_candidate(self) -> RealtimeInputRuntime | None:

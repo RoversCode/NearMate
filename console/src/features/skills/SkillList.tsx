@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, LoaderCircle } from "lucide-react";
 
 import type { Skill } from "@/api/contracts/skills";
 import { Badge } from "@/components/ui/badge";
@@ -157,10 +157,17 @@ function SkillListRow({
         ) : null}
       </div>
 
-      <div className="flex items-center justify-between gap-3 lg:justify-end">
-        <span className="text-xs text-muted-foreground lg:hidden">
-          {isThisSkillUpdating ? "正在保存" : skill.enabled ? "已开启" : "已关闭"}
-        </span>
+      <div className="flex items-center justify-between gap-2.5 lg:justify-end">
+        {isThisSkillUpdating ? (
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin" />
+            保存中
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground lg:hidden">
+            {skill.enabled ? "已开启" : "已关闭"}
+          </span>
+        )}
         <Switch
           aria-describedby={statusDescriptionId}
           aria-label={isThisSkillUpdating

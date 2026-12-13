@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SpeakerVerificationProfile } from "../../api/contracts/speakerVerification";
@@ -95,17 +95,34 @@ describe("SpeakerVerificationSettingsForm", () => {
     await waitFor(() => expect(refreshSettingsSnapshot).toHaveBeenCalledOnce());
   });
 
-  it("删除未完成时禁止再次删除同一录音", async () => {
+  it("删除未完成时禁止再次删除同一录音，且需先通过确认弹窗", async () => {
     let finishDelete!: (value: SpeakerVerificationProfile) => void;
     vi.mocked(deleteSpeakerVerificationSample).mockReturnValueOnce(new Promise((resolve) => { finishDelete = resolve; }));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "管理说话人样本" }));
-    const deleteButton = screen.getByRole("button", { name: "删除 sample-1" });
-    fireEvent.click(deleteButton);
-    fireEvent.click(deleteButton);
+    fireEvent.click(screen.getByRole("button", { name: "删除 sample-1" }));
+    expect(vi.mocked(deleteSpeakerVerificationSample)).not.toHaveBeenCalled();
+
+    const confirmButton = screen.getByRole("button", { name: "确认删除" });
+    fireEvent.click(confirmButton);
+    fireEvent.click(confirmButton);
     expect(vi.mocked(deleteSpeakerVerificationSample)).toHaveBeenCalledTimes(1);
     await act(async () => finishDelete({ ...profile, samples: [], can_enable: false }));
     expect(screen.queryByRole("button", { name: "删除 sample-1" })).toBeNull();
+    // 删除完最后一条后，0 样本不显示无效的“管理说话人样本”按钮。
+    expect(screen.queryByRole("button", { name: "管理说话人样本" })).toBeNull();
+  });
+
+  it("等待麦克风许可与连接期间提示准备中，连接就绪后才提示请自然说话", async () => {
+    const { sockets } = installRecordingDevices();
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "开始录制" }));
+    expect(screen.getByText(/正在请求麦克风权限并连接录音服务/)).toBeTruthy();
+    expect(screen.queryByText(/请自然说话/)).toBeNull();
+
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    act(() => sockets[0].onopen?.());
+    expect(screen.getByText(/请自然说话/)).toBeTruthy();
   });
 
   it("等待麦克风许可期间可取消，迟到的媒体流会立即停止", async () => {
@@ -163,5 +180,19 @@ describe("SpeakerVerificationSettingsForm", () => {
     expect(screen.queryByText("正在读取说话人确认状态。")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "开始录制" })).toBeTruthy());
+  });
+
+  it("删除说话人样本失败时保持确认弹窗打开并在弹窗内显示错误且不叠加双前缀", async () => {
+    vi.mocked(deleteSpeakerVerificationSample).mockRejectedValueOnce(new Error("说话人确认异常：样本文件被锁定"));
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "管理说话人样本" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除 sample-1" }));
+    const dialog = screen.getByRole("dialog", { name: "删除声纹样本？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toBe("说话人确认异常：样本文件被锁定");
+    expect(screen.getByRole("dialog", { name: "删除声纹样本？" })).toBeTruthy();
   });
 });

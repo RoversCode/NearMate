@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,63 @@ ENV_YAML_PATH = Path(os.environ.get("NEARMATE_ENV_PATH", str(BACKEND_ROOT / "con
 DEV_PORTS = load_dev_ports()
 
 
+_FALLBACK_SHARED_DEFAULT_SETTINGS: dict[str, Any] = {
+    "show_speech_bubbles": True,
+    "followup_toggle_shortcut_enabled": True,
+    "followup_toggle_shortcut": "CommandOrControl+Alt+Space",
+    "avatar_visibility_shortcut_enabled": True,
+    "avatar_visibility_shortcut": "CommandOrControl+Alt+P",
+    "selection_capture_shortcut_enabled": True,
+    "selection_capture_shortcut": "CommandOrControl+Alt+C",
+    "selected_live2d_model_id": "DeepSeekChibi",
+}
+
+
+def load_shared_default_settings() -> dict[str, Any]:
+    """从 ``shared/default-settings.json`` 读取跨端共享的唯一默认设置事实源。
+
+    Returns:
+        包含默认快捷键、虚拟形象编号和气泡显示开关的字典。
+    """
+
+    payload = json.loads((SHARED_ROOT / "default-settings.json").read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("shared/default-settings.json 根节点必须是 JSON 对象")
+    return payload
+
+
+@lru_cache(maxsize=1)
+def get_shared_default_settings() -> dict[str, Any]:
+    """单次缓存读取共享默认设置，并对缺省字段或仓外导入提供类型安全的默认值兜底。"""
+
+    default_path = SHARED_ROOT / "default-settings.json"
+    if not default_path.is_file() and os.environ.get("NEARMATE_PACKAGED") != "1":
+        return dict(_FALLBACK_SHARED_DEFAULT_SETTINGS)
+    loaded = load_shared_default_settings()
+    merged = dict(_FALLBACK_SHARED_DEFAULT_SETTINGS)
+    for key, fallback in _FALLBACK_SHARED_DEFAULT_SETTINGS.items():
+        candidate = loaded.get(key, fallback)
+        if isinstance(fallback, bool):
+            merged[key] = candidate if isinstance(candidate, bool) else fallback
+        elif isinstance(fallback, str):
+            merged[key] = candidate if isinstance(candidate, str) and candidate.strip() else fallback
+        else:
+            merged[key] = candidate
+    return merged
+
+
+def _shared_bool_default(key: str) -> bool:
+    """读取布尔类型的共享默认设置字段。"""
+
+    return bool(get_shared_default_settings()[key])
+
+
+def _shared_str_default(key: str) -> str:
+    """读取字符串类型的共享默认设置字段。"""
+
+    return str(get_shared_default_settings()[key])
+
+
 class Settings(BaseSettings):
     """控制层配置。
 
@@ -41,15 +99,15 @@ class Settings(BaseSettings):
     control_port: int = DEV_PORTS["backend"].port
 
     followup_timeout_s: float = 300.0  # 追问等待超时秒数，用于限制连续追问场景的等待窗口。
-    show_speech_bubbles: bool = True  # 是否展示气泡文案，用于控制桌面端对话气泡显示开关。
-    followup_toggle_shortcut_enabled: bool = True  # 是否启用桌面全局追问热区切换快捷键。
-    followup_toggle_shortcut: str = "CommandOrControl+Alt+Space"  # 桌面端用于切换追问热区的 Electron accelerator。
-    avatar_visibility_shortcut_enabled: bool = True  # 是否启用桌宠召回/收起全局快捷键。
-    avatar_visibility_shortcut: str = "CommandOrControl+Q"  # 桌面端用于召回或收起桌宠的 Electron accelerator。
-    selection_capture_shortcut_enabled: bool = True  # 是否启用捕获当前选中内容为材料的全局快捷键。
-    selection_capture_shortcut: str = "CommandOrControl+Alt+C"  # 桌面端用于捕获选中文本或图片的 Electron accelerator。
+    show_speech_bubbles: bool = _shared_bool_default("show_speech_bubbles")  # 是否展示气泡文案，用于控制桌面端对话气泡显示开关。
+    followup_toggle_shortcut_enabled: bool = _shared_bool_default("followup_toggle_shortcut_enabled")  # 是否启用桌面全局追问热区切换快捷键。
+    followup_toggle_shortcut: str = _shared_str_default("followup_toggle_shortcut")  # 桌面端用于切换追问热区的 Electron accelerator。
+    avatar_visibility_shortcut_enabled: bool = _shared_bool_default("avatar_visibility_shortcut_enabled")  # 是否启用虚拟形象召回/收起全局快捷键。
+    avatar_visibility_shortcut: str = _shared_str_default("avatar_visibility_shortcut")  # 桌面端用于召回或收起虚拟形象的 Electron accelerator。
+    selection_capture_shortcut_enabled: bool = _shared_bool_default("selection_capture_shortcut_enabled")  # 是否启用捕获当前选中内容为材料的全局快捷键。
+    selection_capture_shortcut: str = _shared_str_default("selection_capture_shortcut")  # 桌面端用于捕获选中文本或图片的 Electron accelerator。
 
-    selected_live2d_model_id: str = "DeepSeekChibi"  # 默认虚拟形象为 Q 版大肥鱼；已有用户选择仍由本地设置恢复。
+    selected_live2d_model_id: str = _shared_str_default("selected_live2d_model_id")  # 默认虚拟形象来自共享契约；已有用户选择仍由本地设置恢复。
     user_call_name: str = "用户"  # 旧版用户设置兜底字段；新版对用户的称呼由角色卡 meta 管理。
     user_self_intro: str = ""  # 用户在控制台主动填写的自我简介，只作为显式配置进入提示词，不由聊天自动生成。
     user_extra_notes: str = ""  # 用户在控制台主动填写的自由补充，用于补充少量稳定背景信息。
@@ -107,7 +165,7 @@ class Settings(BaseSettings):
     def load_shared_defaults(cls) -> dict:
         """从 shared 目录读取默认设置。"""
 
-        return json.loads((SHARED_ROOT / "default-settings.json").read_text(encoding="utf-8"))
+        return load_shared_default_settings()
 
     @classmethod
     def settings_customise_sources(

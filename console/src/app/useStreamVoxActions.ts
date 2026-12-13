@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { StreamVoxConfigPayload, StreamVoxCreateRolePayload, StreamVoxPreviewRolePayload, StreamVoxRuntimeState } from "../api/contracts/streamvox";
 import {
@@ -20,21 +20,23 @@ export type StreamVoxActionsState = {
   isSavingStreamVox: boolean;
   streamVoxSaveErrorMessage: string | null;
   streamVoxSaveWarningMessage: string | null;
+  streamVoxSaveSuccessMessage: string | null;
+  clearStreamVoxFeedback: () => void;
   handleSaveStreamVoxConfig: (payload: StreamVoxConfigPayload) => Promise<void>;
   handleCreateStreamVoxRole: (payload: StreamVoxCreateRolePayload) => Promise<boolean>;
   handlePreviewStreamVoxRole: (payload: StreamVoxPreviewRolePayload) => Promise<Blob | null>;
-  handleDeleteStreamVoxRole: (roleName: string) => Promise<void>;
+  handleDeleteStreamVoxRole: (roleName: string) => Promise<boolean>;
   handleCaptureStreamVoxVoiceToCharacterCard: () => Promise<void>;
 };
 
 /**
- * 管理 StreamVox 运行配置和音色操作。
+ * 管理本地语音运行配置和音色操作，并在写入成功后提供明确反馈。
  *
  * Args:
  *   context: 控制台公共上下文。
  *
  * Returns:
- *   StreamVox 保存状态及其提交动作。
+ *   语音保存状态、反馈提示及其提交动作。
  */
 export function useStreamVoxActions({
   baseUrl,
@@ -45,9 +47,12 @@ export function useStreamVoxActions({
   const [isSavingStreamVox, setIsSavingStreamVox] = useState(false);
   const [streamVoxSaveErrorMessage, setStreamVoxSaveErrorMessage] = useState<string | null>(null);
   const [streamVoxSaveWarningMessage, setStreamVoxSaveWarningMessage] = useState<string | null>(null);
+  const [streamVoxSaveSuccessMessage, setStreamVoxSaveSuccessMessage] = useState<string | null>(null);
+  // 使用同步互斥引用阻断同帧并发点击，避免异步 setState 尚未重绘前发出重复写请求。
+  const streamVoxSaveInFlightRef = useRef(false);
 
   async function handleSaveStreamVoxConfig(payload: StreamVoxConfigPayload): Promise<void> {
-    if (isSavingStreamVox) {
+    if (streamVoxSaveInFlightRef.current || isSavingStreamVox) {
       return;
     }
 
@@ -66,9 +71,11 @@ export function useStreamVoxActions({
       return;
     }
 
+    streamVoxSaveInFlightRef.current = true;
     setIsSavingStreamVox(true);
     setStreamVoxSaveErrorMessage(null);
     setStreamVoxSaveWarningMessage(null);
+    setStreamVoxSaveSuccessMessage(null);
 
     try {
       const nextRuntime = await updateStreamVoxConfig(baseUrl, payload);
@@ -77,9 +84,7 @@ export function useStreamVoxActions({
         ...currentData,
         streamVoxRuntime: nextRuntime
       }));
-      // StreamVox 配置由 Backend 通过统一用户设置事务提交，会推进全局版本。
-      // 必须读取提交点的完整快照；只把设备字段写回旧页面快照会让下一次普通设置
-      // 携带旧 revision，刷新失败时还会把“新字段 + 旧版本”的假状态留在页面里。
+      // 语音配置由统一用户设置事务提交，会推进全局版本；必须同步完整快照防止后续提交 409。
       const refreshWarnings: string[] = [];
       try {
         const refreshedSettings = await refreshSettingsSnapshot(nextRuntime.settings);
@@ -92,14 +97,17 @@ export function useStreamVoxActions({
       try {
         await refreshStreamVoxRuntime();
       } catch (refreshError) {
-        refreshWarnings.push(formatSavedRefreshWarning(refreshError, "StreamVox 状态暂时不可用"));
+        refreshWarnings.push(formatSavedRefreshWarning(refreshError, "语音服务状态暂时不可用"));
       }
       if (refreshWarnings.length > 0) {
         setStreamVoxSaveWarningMessage(refreshWarnings.join("；"));
+      } else {
+        setStreamVoxSaveSuccessMessage(`已将「${payload.role_name}」设为当前默认音色。`);
       }
     } catch (error) {
-      setStreamVoxSaveErrorMessage(error instanceof Error ? error.message : "未知 StreamVox 保存错误");
+      setStreamVoxSaveErrorMessage(error instanceof Error ? error.message : "未知语音配置保存错误");
     } finally {
+      streamVoxSaveInFlightRef.current = false;
       setIsSavingStreamVox(false);
     }
   }
@@ -111,48 +119,52 @@ export function useStreamVoxActions({
    *   payload: 音色名称、参考文本与参考音频。
    *
    * Returns:
-   *   创建提交成功返回 true；提交失败或重复提交返回 false。附属状态刷新失败
-   *   只显示提醒，不改变创建成功结果。
+   *   创建提交成功返回 true；提交失败或重复提交返回 false。
    */
   async function handleCreateStreamVoxRole(payload: StreamVoxCreateRolePayload): Promise<boolean> {
-    if (isSavingStreamVox) {
+    if (streamVoxSaveInFlightRef.current || isSavingStreamVox) {
       return false;
     }
 
+    streamVoxSaveInFlightRef.current = true;
     setIsSavingStreamVox(true);
     setStreamVoxSaveErrorMessage(null);
     setStreamVoxSaveWarningMessage(null);
+    setStreamVoxSaveSuccessMessage(null);
 
     try {
       const nextRuntime = await createStreamVoxRole(baseUrl, payload);
-      // 创建接口返回的 runtime 已经包含新音色；先写入本地，后续列表刷新失败
-      // 不能把已成功创建的音色误报成失败。
+      // 创建接口返回的 runtime 已经包含新音色；先写入本地，后续列表刷新失败不能误报创建失败。
       setConsoleData((currentData) => ({
         ...currentData,
         streamVoxRuntime: nextRuntime
       }));
       try {
         await refreshStreamVoxRuntime();
+        setStreamVoxSaveSuccessMessage(`已创建音色「${payload.role_name}」。`);
       } catch (refreshError) {
-        setStreamVoxSaveWarningMessage(formatSavedRefreshWarning(refreshError, "StreamVox 状态暂时不可用"));
+        setStreamVoxSaveWarningMessage(formatSavedRefreshWarning(refreshError, "语音服务状态暂时不可用"));
       }
       return true;
     } catch (error) {
       setStreamVoxSaveErrorMessage(error instanceof Error ? error.message : "未知音色创建错误");
       return false;
     } finally {
+      streamVoxSaveInFlightRef.current = false;
       setIsSavingStreamVox(false);
     }
   }
 
   async function handlePreviewStreamVoxRole(payload: StreamVoxPreviewRolePayload): Promise<Blob | null> {
-    if (isSavingStreamVox) {
+    if (streamVoxSaveInFlightRef.current || isSavingStreamVox) {
       return null;
     }
 
+    streamVoxSaveInFlightRef.current = true;
     setIsSavingStreamVox(true);
     setStreamVoxSaveErrorMessage(null);
     setStreamVoxSaveWarningMessage(null);
+    setStreamVoxSaveSuccessMessage(null);
 
     try {
       return await previewStreamVoxRole(baseUrl, payload);
@@ -160,18 +172,30 @@ export function useStreamVoxActions({
       setStreamVoxSaveErrorMessage(error instanceof Error ? error.message : "未知音色试听错误");
       return null;
     } finally {
+      streamVoxSaveInFlightRef.current = false;
       setIsSavingStreamVox(false);
     }
   }
 
-  async function handleDeleteStreamVoxRole(roleName: string): Promise<void> {
-    if (isSavingStreamVox) {
-      return;
+  /**
+   * 删除指定自定义音色并返回删除结果，供确认弹窗在失败时保持打开并展示错误。
+   *
+   * Args:
+   *   roleName: 待删除的音色名称。
+   *
+   * Returns:
+   *   删除成功返回 true；删除失败或并发占用时返回 false。
+   */
+  async function handleDeleteStreamVoxRole(roleName: string): Promise<boolean> {
+    if (streamVoxSaveInFlightRef.current || isSavingStreamVox) {
+      return false;
     }
 
+    streamVoxSaveInFlightRef.current = true;
     setIsSavingStreamVox(true);
     setStreamVoxSaveErrorMessage(null);
     setStreamVoxSaveWarningMessage(null);
+    setStreamVoxSaveSuccessMessage(null);
 
     try {
       const nextRuntime = await deleteStreamVoxRole(baseUrl, roleName);
@@ -182,24 +206,30 @@ export function useStreamVoxActions({
       }));
       try {
         await refreshStreamVoxRuntime();
+        setStreamVoxSaveSuccessMessage(`已删除音色「${roleName}」。`);
       } catch (refreshError) {
-        setStreamVoxSaveWarningMessage(formatSavedRefreshWarning(refreshError, "StreamVox 状态暂时不可用"));
+        setStreamVoxSaveWarningMessage(formatSavedRefreshWarning(refreshError, "语音服务状态暂时不可用"));
       }
+      return true;
     } catch (error) {
       setStreamVoxSaveErrorMessage(error instanceof Error ? error.message : "未知音色删除错误");
+      return false;
     } finally {
+      streamVoxSaveInFlightRef.current = false;
       setIsSavingStreamVox(false);
     }
   }
 
   async function handleCaptureStreamVoxVoiceToCharacterCard(): Promise<void> {
-    if (isSavingStreamVox) {
+    if (streamVoxSaveInFlightRef.current || isSavingStreamVox) {
       return;
     }
 
+    streamVoxSaveInFlightRef.current = true;
     setIsSavingStreamVox(true);
     setStreamVoxSaveErrorMessage(null);
     setStreamVoxSaveWarningMessage(null);
+    setStreamVoxSaveSuccessMessage(null);
 
     try {
       const activeCard =
@@ -213,14 +243,12 @@ export function useStreamVoxActions({
 
       const cardId = activeCard.card.meta.card_id;
       const nextActiveCard = await captureCharacterCardVoiceFromRuntime(baseUrl, cardId);
-      // 捕获接口已经返回更新后的角色卡；先写入当前卡，后续列表读取只负责补齐
-      // 附属视图，不能决定这次写入是否成功。
+      // 捕获接口已经返回更新后的角色卡；先写入当前卡，后续列表读取只负责补齐附属视图。
       setConsoleData((currentData) => ({
         ...currentData,
         activeCharacterCard: nextActiveCard
       }));
-      // 角色卡语音捕获已经提交设置事务；先同步 revision，再读取附属列表和
-      // runtime，避免这些只读请求失败后留下旧版本。
+      // 角色卡语音捕获已经提交设置事务；先同步 revision，再读取附属列表和 runtime。
       let settingsRefreshWarning: string | null = null;
       try {
         const refreshedSettings = await refreshSettingsSnapshot(nextActiveCard.settings);
@@ -239,7 +267,7 @@ export function useStreamVoxActions({
         refreshWarnings.push(formatSavedRefreshWarning(cardsResult.reason, "角色卡列表暂时不可用"));
       }
       if (runtimeResult.status === "rejected") {
-        refreshWarnings.push(formatSavedRefreshWarning(runtimeResult.reason, "StreamVox 状态暂时不可用"));
+        refreshWarnings.push(formatSavedRefreshWarning(runtimeResult.reason, "语音服务状态暂时不可用"));
       }
 
       setConsoleData((currentData) => ({
@@ -250,10 +278,13 @@ export function useStreamVoxActions({
       }));
       if (refreshWarnings.length > 0) {
         setStreamVoxSaveWarningMessage(refreshWarnings.join("；"));
+      } else {
+        setStreamVoxSaveSuccessMessage("已将当前语音绑定更新到激活角色卡。");
       }
     } catch (error) {
       setStreamVoxSaveErrorMessage(error instanceof Error ? error.message : "未知角色卡语音更新错误");
     } finally {
+      streamVoxSaveInFlightRef.current = false;
       setIsSavingStreamVox(false);
     }
   }
@@ -267,10 +298,18 @@ export function useStreamVoxActions({
     return nextRuntime;
   }
 
+  function clearStreamVoxFeedback(): void {
+    setStreamVoxSaveErrorMessage(null);
+    setStreamVoxSaveWarningMessage(null);
+    setStreamVoxSaveSuccessMessage(null);
+  }
+
   return {
     isSavingStreamVox,
     streamVoxSaveErrorMessage,
     streamVoxSaveWarningMessage,
+    streamVoxSaveSuccessMessage,
+    clearStreamVoxFeedback,
     handleSaveStreamVoxConfig,
     handleCreateStreamVoxRole,
     handlePreviewStreamVoxRole,

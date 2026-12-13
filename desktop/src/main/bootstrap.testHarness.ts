@@ -90,6 +90,8 @@ export class FakeElectronWindow {
   });
   readonly setIgnoreMouseEvents = vi.fn();
   readonly setAlwaysOnTop = vi.fn();
+  readonly setSkipTaskbar = vi.fn();
+  readonly flashFrame = vi.fn();
   readonly getBounds = vi.fn(() => ({ ...this.bounds }));
 
   readonly destroy = vi.fn(() => {
@@ -258,6 +260,7 @@ export function createAppMock() {
     },
     quit: vi.fn(),
     exit: vi.fn(),
+    relaunch: vi.fn(),
     requestSingleInstanceLock: vi.fn(() => true),
     getPath: vi.fn((name: string) => {
       if (name === "userData") {
@@ -595,6 +598,7 @@ export async function setupBootstrapHarness(input?: {
   appMock.isPackaged = input?.isPackaged ?? false;
   const ipcMainMock = createIpcMainMock();
   const openExternal = vi.fn(async () => undefined);
+  const openPath = vi.fn(async () => "");
   const showItemInFolder = vi.fn();
   const showMessageBox = vi.fn(async (_options: unknown) => ({ response: 0 }));
   const tray = { destroy: vi.fn() };
@@ -604,12 +608,16 @@ export async function setupBootstrapHarness(input?: {
   let trayRuntimeInput: { toggleAvatarVisibility(): void } | null = null;
   let controllerMock: {
     start: ReturnType<typeof vi.fn>;
+    getAvatarSummonMode: ReturnType<typeof vi.fn>;
+    isPanelOpen: ReturnType<typeof vi.fn>;
     hoverEnter: ReturnType<typeof vi.fn>;
     hoverLeave: ReturnType<typeof vi.fn>;
     toggleAvatarSummonedVisibility: ReturnType<typeof vi.fn>;
+    summonAvatar: ReturnType<typeof vi.fn>;
     startDrag: ReturnType<typeof vi.fn>;
     endDrag: ReturnType<typeof vi.fn>;
     openPanel: ReturnType<typeof vi.fn>;
+    togglePanel: ReturnType<typeof vi.fn>;
     closePanelFromUserRequest: ReturnType<typeof vi.fn>;
     closePanelFromExternalBlur: ReturnType<typeof vi.fn>;
     refreshPanelPlacement: ReturnType<typeof vi.fn>;
@@ -649,14 +657,18 @@ export async function setupBootstrapHarness(input?: {
     screen: {
       getDisplayMatching: vi.fn(() => FAKE_PRIMARY_DISPLAY),
       getPrimaryDisplay: vi.fn(() => FAKE_PRIMARY_DISPLAY),
-      getCursorScreenPoint: vi.fn(() => input?.cursorPoint ?? { x: 0, y: 0 })
+      getCursorScreenPoint: vi.fn(() => input?.cursorPoint ?? { x: 0, y: 0 }),
+      on: vi.fn(),
+      removeListener: vi.fn()
     },
     shell: {
       openExternal,
+      openPath,
       showItemInFolder
     },
     BrowserWindow: {
-      getAllWindows: () => FakeBrowserWindowRegistry.getAllWindows()
+      getAllWindows: () => FakeBrowserWindowRegistry.getAllWindows(),
+      getFocusedWindow: vi.fn(() => null)
     }
   }));
 
@@ -695,14 +707,18 @@ export async function setupBootstrapHarness(input?: {
             controllerInput.avatarWindow.show();
           }
         }),
+        getAvatarSummonMode: vi.fn((): AvatarSummonMode => "passive_visible"),
+        isPanelOpen: vi.fn(() => false),
         hoverEnter: vi.fn(),
         hoverLeave: vi.fn(),
         toggleAvatarSummonedVisibility: vi.fn(
           () => input?.toggleAvatarSummonedVisibilityResult ?? "summoned_topmost"
         ),
+        summonAvatar: vi.fn((): AvatarSummonMode => "summoned_topmost"),
         startDrag: vi.fn(),
         endDrag: vi.fn(),
         openPanel: vi.fn(),
+        togglePanel: vi.fn(() => true),
         closePanelFromUserRequest: vi.fn(),
         closePanelFromExternalBlur: vi.fn(),
         refreshPanelPlacement: vi.fn()
@@ -732,6 +748,7 @@ export async function setupBootstrapHarness(input?: {
       appMock,
       ipcMainMock,
       openExternal,
+      openPath,
       showItemInFolder,
       showMessageBox,
       tray,
@@ -751,6 +768,7 @@ export async function setupBootstrapHarness(input?: {
     appMock,
     ipcMainMock,
     openExternal,
+    openPath,
     showItemInFolder,
     showMessageBox,
     tray,

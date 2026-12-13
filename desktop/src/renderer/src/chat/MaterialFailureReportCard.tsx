@@ -1,13 +1,21 @@
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import type { MaterialFailureReport } from "../../../shared/materialFeedback";
 
 /**
  * 展示单项直达或多项可展开的材料失败详情。
  *
  * @param props.report 当前运行期需要用户知晓的失败报告。
+ * @param props.onDismiss 可选的手动关闭回调。
  * @returns 不展示路径和技术原因码的处理结果卡片。
  */
-export function MaterialFailureReportCard({ report }: { report: MaterialFailureReport }) {
+export function MaterialFailureReportCard({
+  report,
+  onDismiss
+}: {
+  report: MaterialFailureReport;
+  onDismiss?(): void;
+}) {
   const [expanded, setExpanded] = useState(report.items.length === 1);
 
   useEffect(() => {
@@ -23,15 +31,28 @@ export function MaterialFailureReportCard({ report }: { report: MaterialFailureR
     <section className="material-failure-report" role="status" aria-label="材料处理结果">
       <div className="material-failure-report-header">
         <strong>{title}</strong>
-        {report.items.length > 1 ? (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(current => !current)}
-          >
-            {expanded ? "收起" : "查看原因"}
-          </button>
-        ) : null}
+        <div className="material-failure-report-actions">
+          {report.items.length > 1 ? (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(current => !current)}
+            >
+              {expanded ? "收起" : "查看原因"}
+            </button>
+          ) : null}
+          {onDismiss ? (
+            <button
+              type="button"
+              className="material-failure-report-dismiss"
+              aria-label="关闭材料失败提示"
+              title="关闭"
+              onClick={onDismiss}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       </div>
       {showItems ? (
         <ul className="material-failure-report-list">

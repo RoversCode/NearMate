@@ -7,10 +7,16 @@ import {
   updateTimedReminder,
   type TimedReminderUpdate
 } from "../../api/services/timedReminders";
-import { connectControlSocket, type ControlSocketConnection } from "../../lib/controlSocket";
+import {
+  connectControlSocket,
+  type ControlSocketConnection,
+  type ControlSocketHandlers
+} from "../../lib/controlSocket";
 import { isStandardUuid } from "../../lib/uuid";
 
-const RESTART_NOTICE = "Backend 已重启，上一运行期的提醒已清空。";
+type SubscribeControlSocket = (handlers: ControlSocketHandlers) => () => void;
+
+const RESTART_NOTICE = "NearMate 本地服务已重启，上一运行期的提醒已清空。";
 
 /**
  * 管理定时提醒页的 HTTP 权威快照、WebSocket 失效和写请求状态。
@@ -21,7 +27,10 @@ const RESTART_NOTICE = "Backend 已重启，上一运行期的提醒已清空。
  * Returns:
  *   当前快照、加载/连接提示、写请求集合以及修改和取消命令。
  */
-export function useTimedRemindersRuntime(baseUrl: string) {
+export function useTimedRemindersRuntime(
+  baseUrl: string,
+  subscribeSocket?: SubscribeControlSocket
+) {
   const [snapshot, setSnapshot] = useState<TimedReminderSnapshot | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null);
@@ -104,8 +113,7 @@ export function useTimedRemindersRuntime(baseUrl: string) {
 
   useEffect(() => {
     let disposed = false;
-    let connection: ControlSocketConnection | null = null;
-    connection = connectControlSocket(baseUrl, {
+    const handlers: ControlSocketHandlers = {
       onMessage(message) {
         if (message.type !== "reminders.snapshot_changed") {
           return;
@@ -131,12 +139,22 @@ export function useTimedRemindersRuntime(baseUrl: string) {
           setConnectionMessage("提醒状态连接已断开，正在重连。");
         }
       }
-    });
+    };
+
+    if (subscribeSocket !== undefined) {
+      const unsubscribe = subscribeSocket(handlers);
+      return () => {
+        disposed = true;
+        unsubscribe();
+      };
+    }
+
+    const connection: ControlSocketConnection = connectControlSocket(baseUrl, handlers);
     return () => {
       disposed = true;
-      connection?.close();
+      connection.close();
     };
-  }, [baseUrl, loadSnapshot, resetAfterRuntimeRestart]);
+  }, [baseUrl, loadSnapshot, resetAfterRuntimeRestart, subscribeSocket]);
 
   /** 提交提醒修改，并在成功后立即重读 HTTP 权威快照。 */
   const requestUpdate = useCallback(async (
@@ -213,6 +231,14 @@ export function useTimedRemindersRuntime(baseUrl: string) {
     }
   }, [baseUrl, loadSnapshot]);
 
+  const dismissRestartMessage = useCallback((): void => {
+    setRestartMessage(null);
+  }, []);
+
+  const dismissMutationError = useCallback((): void => {
+    setMutationErrorMessage(null);
+  }, []);
+
   return {
     snapshot,
     isLoading,
@@ -221,6 +247,8 @@ export function useTimedRemindersRuntime(baseUrl: string) {
     restartMessage,
     mutationErrorMessage,
     requestingIds,
+    dismissRestartMessage,
+    dismissMutationError,
     requestUpdate,
     requestCancel,
     requestDismiss,

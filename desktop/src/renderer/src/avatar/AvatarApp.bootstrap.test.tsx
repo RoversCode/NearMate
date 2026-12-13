@@ -56,7 +56,7 @@ describe("AvatarApp bootstrap gate", () => {
       message: "正在准备语音模型（12/18），70%", retry: vi.fn() });
     act(() => root.render(<AvatarApp />));
     expect(container.textContent).toContain("正在准备语音模型（12/18），70%");
-    expect(container.textContent).toContain("运行时初始化");
+    expect(container.textContent).toContain("正在准备运行环境");
     expect(useAvatarRuntimeMock).not.toHaveBeenCalled();
   });
 
@@ -155,8 +155,9 @@ describe("AvatarApp bootstrap gate", () => {
     expect(container.querySelector('[data-window="avatar"]')).toBeTruthy();
     expect(container.querySelector(".avatar-stage-stub")).toBeTruthy();
     expect(latestAvatarStageProps.modelPath).toBe("/live2d/resources/Haru/Haru.model3.json");
-    expect(container.textContent).toContain("本地服务当前不可用");
+    expect(container.textContent).toContain("NearMate 本地服务暂不可用");
     expect(container.textContent).not.toContain("打开 console");
+    expect(container.textContent).not.toContain("打开控制台");
     expect(container.textContent).not.toContain("Bootstrap blocked");
     expect(retryButton).toBeTruthy();
     act(() => {
@@ -184,7 +185,7 @@ describe("AvatarApp bootstrap gate", () => {
     });
 
     const openConsoleButton = Array.from(container.querySelectorAll("button"))
-      .find(button => button.textContent === "打开 console");
+      .find(button => button.textContent === "打开控制台");
     const latestAvatarStageProps = avatarStageRenderSpy.mock.calls.at(-1)?.[0] as {
       modelPath: string | null;
     };
@@ -192,7 +193,7 @@ describe("AvatarApp bootstrap gate", () => {
     expect(container.querySelector('[data-window="avatar"]')).toBeTruthy();
     expect(container.querySelector(".avatar-stage-stub")).toBeTruthy();
     expect(latestAvatarStageProps.modelPath).toBe("/live2d/resources/Haru/Haru.model3.json");
-    expect(container.textContent).toContain("请先打开 console 配置必需的 LLM 职责，并完成当前角色语音的试听确认");
+    expect(container.textContent).toContain("请先打开控制台配置对话模型，并完成当前角色语音试听确认");
     expect(container.textContent).not.toContain("Bootstrap blocked");
     expect(openConsoleButton).toBeTruthy();
     expect(hoverEnter).not.toHaveBeenCalled();
@@ -225,7 +226,7 @@ describe("AvatarApp bootstrap gate", () => {
     hoverEnter.mockClear();
 
     const openConsoleButton = Array.from(container.querySelectorAll("button"))
-      .find(button => button.textContent === "打开 console");
+      .find(button => button.textContent === "打开控制台");
 
     act(() => {
       openConsoleButton?.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
@@ -258,7 +259,7 @@ describe("AvatarApp bootstrap gate", () => {
     act(() => { stage.onPetBoundsChange({ x: 90, y: 32, width: 270, height: 488 }); });
     const bubble = container.querySelector<HTMLElement>(".avatar-bootstrap-bubble")!;
     expect(Number.parseFloat(bubble.style.top) + bubbleHeight).toBeLessThanOrEqual(502);
-    expect(bubble.querySelector("button")?.textContent).toBe("打开 console");
+    expect(bubble.querySelector("button")?.textContent).toBe("打开控制台");
     const firstTop = Number.parseFloat(bubble.style.top);
     bubbleHeight = 230;
     act(() => { notifyResize(); });
@@ -316,7 +317,7 @@ describe("AvatarApp bootstrap gate", () => {
     });
 
     const openConsoleButton = Array.from(container.querySelectorAll("button"))
-      .find(button => button.textContent === "打开 console");
+      .find(button => button.textContent === "打开控制台");
     const avatarShell = container.querySelector(".avatar-shell");
 
     act(() => {
@@ -436,7 +437,7 @@ describe("AvatarApp bootstrap gate", () => {
     expect(useAvatarRuntimeMock).not.toHaveBeenCalled();
   });
 
-  it("bootstrap 阶段缩放提示框只围绕人物边界显示", () => {
+  it("bootstrap 阶段缩放提示框平时隐藏，悬停人物或边缘时围绕人物边界浮现", () => {
     useBootstrapStatusMock.mockReturnValue({
       status: "blocked",
       reason: "uninitialized",
@@ -468,8 +469,45 @@ describe("AvatarApp bootstrap gate", () => {
           width: 200,
           height: 400
         },
+        visible: false
+      })
+    );
+
+    const avatarShell = container.querySelector(".avatar-shell");
+    act(() => {
+      avatarShell?.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: 180,
+          clientY: 220
+        })
+      );
+    });
+
+    expect(avatarResizeFrameRenderSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        bounds: {
+          x: 100,
+          y: 120,
+          width: 200,
+          height: 400
+        },
         visible: true
       })
     );
+
+    // Bootstrap 壳不渲染右侧动作栏：激活缩放框后鼠标移到原本右侧动作栏走廊位置（x=318, y=150）应立即恢复穿透，不拦截桌面点击。
+    const hoverLeave = vi.fn();
+    (window as Window & { companionAvatar?: { hoverLeave(): void } }).companionAvatar!.hoverLeave = hoverLeave;
+    act(() => {
+      avatarShell?.dispatchEvent(
+        new MouseEvent("mousemove", {
+          bubbles: true,
+          clientX: 318,
+          clientY: 150
+        })
+      );
+    });
+    expect(hoverLeave).toHaveBeenCalledOnce();
   });
 });

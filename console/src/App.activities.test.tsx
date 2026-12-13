@@ -85,6 +85,7 @@ describe("console activity center", () => {
     const goalCell = await screen.findByText("整理用户材料");
     const activeRow = goalCell.closest("tr") as HTMLTableRowElement;
     fireEvent.click(within(activeRow).getByRole("button", { name: "取消" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认取消任务" }));
 
     const cancellingButton = within(activeRow).getByRole("button", { name: "取消中" });
     expect(cancellingButton.hasAttribute("disabled")).toBe(true);
@@ -257,7 +258,7 @@ describe("console activity center", () => {
       payload: { revision: 0, runtime_id: RESTARTED_RUNTIME_ID, active: [], recent: [] }
     }));
 
-    expect(await screen.findByText("应用服务已重新启动，未完成的任务已结束。")).toBeTruthy();
+    expect(await screen.findByText("NearMate 本地服务已重启，未完成的任务已结束。")).toBeTruthy();
     expect(await screen.findByText("已完成")).toBeTruthy();
     expect(screen.queryByText("运行中")).toBeNull();
   });
@@ -291,7 +292,7 @@ describe("console activity center", () => {
     await waitFor(() => expect(activityListCalls).toBe(2));
     refreshedList.resolve(jsonResponse(completedSnapshot(0, RESTARTED_RUNTIME_ID)));
 
-    expect(await screen.findByText("应用服务已重新启动，未完成的任务已结束。")).toBeTruthy();
+    expect(await screen.findByText("NearMate 本地服务已重启，未完成的任务已结束。")).toBeTruthy();
     expect(await screen.findByText("已完成")).toBeTruthy();
     expect(screen.queryByText("运行中")).toBeNull();
   });
@@ -391,6 +392,7 @@ describe("console activity center", () => {
     const goalCell = await screen.findByText("整理用户材料");
     const activeRow = goalCell.closest("tr") as HTMLTableRowElement;
     fireEvent.click(within(activeRow).getByRole("button", { name: "取消" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认取消任务" }));
     expect(
       within(activeRow).getByRole("button", { name: "取消中" }).hasAttribute("disabled")
     ).toBe(true);

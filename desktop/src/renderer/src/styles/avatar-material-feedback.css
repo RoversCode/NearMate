@@ -37,3 +37,28 @@
   transform: none;
   max-width: none;
 }
+
+.avatar-material-feedback-toast-stacked {
+  transform: translateX(-50%) translateY(-56px);
+}
+
+.avatar-material-feedback-toast-positioned.avatar-material-feedback-toast-stacked {
+  transform: translateY(-56px);
+}
+
+.avatar-material-feedback-toast-actionable {
+  appearance: none;
+  border: 1px solid rgba(154, 84, 47, 0.24);
+  font-family: inherit;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.avatar-material-feedback-toast-actionable:hover {
+  background: #ffffff;
+}
+
+.avatar-material-feedback-toast-actionable:focus-visible {
+  outline: 2px solid rgba(223, 125, 87, 0.8);
+  outline-offset: 2px;
+}

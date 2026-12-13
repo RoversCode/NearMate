@@ -29,13 +29,72 @@ _SAFE_FAILURE_TYPE_BY_EXCEPTION_CLASS = {
 }
 
 
+_FAILURE_PRESENTATION_BY_TYPE: dict[str, tuple[str, bool]] = {
+    "authentication_failed": (
+        "API Key 无效、已过期或权限不足，请核对密钥并检查账户余额",
+        False,
+    ),
+    "request_timeout": (
+        "连接超时，请检查网络连接或稍后重试",
+        True,
+    ),
+    "connection_failed": (
+        "无法连接到接口地址，请检查网络、代理设置或接口地址是否正确",
+        True,
+    ),
+    "endpoint_or_model_unavailable": (
+        "接口地址或对应模型不可用，请核对接口地址并确认已开通模型权限",
+        False,
+    ),
+    "chat_request_rejected": (
+        "模型服务拒绝了连通测试，请核对接口地址与账户权限",
+        False,
+    ),
+    "rate_limited": (
+        "触发模型服务限流，请稍后重试或检查账户配额",
+        True,
+    ),
+    "provider_error": (
+        "模型服务暂时异常，请稍后重试",
+        True,
+    ),
+    "client_configuration_invalid": (
+        "接口地址或凭据格式有误，请检查后重新填写",
+        False,
+    ),
+    "unexpected_client_error": (
+        "连通性检查未通过，请核对配置与网络后重试",
+        False,
+    ),
+}
+
+
+def describe_connectivity_failure(failure_type: str) -> tuple[str, bool]:
+    """把安全失败类别翻译成面向用户的中文说明及可重试标志。
+
+    严守 ADR-0055：只基于受控白名单类别生成静态中文指引，绝不引入任何
+    供应商响应正文、API Key 或 Prompt。
+
+    Args:
+        failure_type: 脱敏后的稳定失败类别。
+
+    Returns:
+        ``(中文原因与排查建议, 是否属于可重试的暂时性外部故障)``。
+    """
+
+    return _FAILURE_PRESENTATION_BY_TYPE.get(
+        failure_type,
+        _FAILURE_PRESENTATION_BY_TYPE["unexpected_client_error"],
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderConnectivityTarget:
     """保存一次厂商连通性检查所需的内部目标。
 
     Args:
         provider_id: 厂商稳定标识。
-        display_name: 面向 Console 的厂商名称。
+        display_name: 面向控制台的厂商名称。
         integration_id: 本厂商用于最小 Chat 请求的模型接入规格。
     """
 
@@ -46,17 +105,46 @@ class ProviderConnectivityTarget:
 
 @dataclass(frozen=True, slots=True)
 class ProviderConnectivityFailure:
-    """保存可以安全返回给 Console 的单个厂商失败信息。
+    """保存可以安全返回给控制台的单个厂商失败信息。
 
     Args:
         provider_id: 失败的厂商稳定标识。
-        display_name: 面向 Console 的厂商名称。
+        display_name: 面向控制台的厂商名称。
         failure_type: 不包含供应商响应正文的稳定失败类别。
     """
 
     provider_id: str
     display_name: str
     failure_type: str
+
+    @property
+    def message(self) -> str:
+        """返回面向用户的中文失败原因与下一步建议。"""
+
+        summary, _retryable = describe_connectivity_failure(self.failure_type)
+        return summary
+
+    @property
+    def retryable(self) -> bool:
+        """返回该失败是否属于外部网络/服务暂时故障。"""
+
+        _summary, is_retryable = describe_connectivity_failure(self.failure_type)
+        return is_retryable
+
+    def to_payload(self) -> dict[str, object]:
+        """转换为不含敏感信息的单厂商失败详情。
+
+        Returns:
+            包含稳定失败类别与中文说明的公开字典。
+        """
+
+        return {
+            "provider_id": self.provider_id,
+            "display_name": self.display_name,
+            "failure_type": self.failure_type,
+            "message": self.message,
+            "retryable": self.retryable,
+        }
 
 
 class ProviderConnectivityError(ValueError):
@@ -69,10 +157,37 @@ class ProviderConnectivityError(ValueError):
     def __init__(self, failures: tuple[ProviderConnectivityFailure, ...]) -> None:
         self.failures = failures
         failure_text = "；".join(
-            f"{failure.display_name} [{failure.provider_id}]：{failure.failure_type}"
+            f"{failure.display_name}：{failure.message}"
             for failure in failures
         )
-        super().__init__(f"LLM Provider 连通性检查失败：{failure_text}")
+        super().__init__(f"模型服务连通性检查未通过：{failure_text}。")
+
+    @property
+    def retryable(self) -> bool:
+        """仅当全部失败均为暂时性外部网络/限流/服务端故障时返回真。"""
+
+        return bool(self.failures) and all(failure.retryable for failure in self.failures)
+
+    def to_error_payload(self) -> dict[str, object]:
+        """构造统一的结构化连通性失败响应载荷。
+
+        Returns:
+            带有稳定 ``code``、中文 ``message``、``retryable`` 和安全
+            ``failures`` 列表的字典，不含任何密钥或上游正文。
+        """
+
+        is_retryable = self.retryable
+        code = (
+            "llm_connectivity_unavailable"
+            if is_retryable
+            else "llm_connectivity_failed"
+        )
+        return {
+            "code": code,
+            "message": str(self),
+            "retryable": is_retryable,
+            "failures": [failure.to_payload() for failure in self.failures],
+        }
 
 
 async def check_configured_provider_connectivity(settings: LlmSettings) -> None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -318,6 +318,52 @@ class LlmRoleValidationStatus:
         }
 
 
+_LLM_ROLE_LABELS: dict[LlmRoleName, str] = {
+    "foreground": "前台对话",
+    "summary": "对话摘要",
+    "cognitive": "联网与深度分析",
+    "character_authoring": "角色文案生成",
+}
+_PROVIDER_LABELS: dict[str, str] = {
+    "deepseek": "DeepSeek",
+    "qwen": "Qwen",
+}
+
+
+def _format_missing_credential_label(missing_field: str) -> str:
+    """把内部缺失字段键翻译成面向用户的中文提示。
+
+    Args:
+        missing_field: 形如 ``deepseek.api_key`` 的内部缺失字段键。
+
+    Returns:
+        可读的中文缺失项说明。
+    """
+
+    provider_id, _, field_name = missing_field.partition(".")
+    provider_label = _PROVIDER_LABELS.get(provider_id, provider_id)
+    if field_name == "api_key":
+        return f"{provider_label} 的 API Key"
+    if field_name == "base_url":
+        if provider_id == "qwen":
+            return f"{provider_label} 的 WorkspaceId 或接口地址"
+        return f"{provider_label} 的接口地址"
+    return missing_field
+
+
+def _format_role_label(role_id: str) -> str:
+    """返回 LLM 职责的中文展示名称。
+
+    Args:
+        role_id: LLM 职责内部标识。
+
+    Returns:
+        中文职责名称；未知职责原样返回。
+    """
+
+    return _LLM_ROLE_LABELS.get(role_id, role_id)  # type: ignore[arg-type]
+
+
 @dataclass(frozen=True, slots=True)
 class LlmValidationResult:
     """描述整套 LLM 配置及逐职责静态就绪状态。
@@ -349,6 +395,48 @@ class LlmValidationResult:
                 role_id: status.to_payload()
                 for role_id, status in self.role_statuses.items()
             },
+        }
+
+    def build_error_message(self) -> str:
+        """汇总缺失凭据与静态错误，生成面向用户的中文说明。
+
+        Returns:
+            可直接展示给用户的中文原因与补填指引。
+        """
+
+        parts: list[str] = []
+        if self.missing:
+            missing_labels = "、".join(
+                _format_missing_credential_label(item) for item in self.missing
+            )
+            parts.append(f"请先填写 {missing_labels}")
+        if self.errors:
+            formatted_errors = []
+            for error in self.errors:
+                # 兼容既有错误文案中的英文职责标识，对外展示时统一转成中文职责名。
+                readable_error = error
+                for role_id, label in _LLM_ROLE_LABELS.items():
+                    readable_error = readable_error.replace(f"：{role_id}", f"：{label}")
+                formatted_errors.append(readable_error)
+            parts.append("；".join(formatted_errors))
+        if not parts:
+            return "LLM 配置尚未完成，请检查模型绑定与厂商凭据后重试。"
+        return f"LLM 配置尚未完成：{'；'.join(parts)}。"
+
+    def to_error_payload(self) -> dict[str, object]:
+        """构造保存失败返回给前端的结构化错误载荷。
+
+        保留既有 ``is_ready/missing/errors/roles`` 字段，同时补齐顶层
+        ``code`` 与可读中文 ``message``，避免前端退化为裸 ``HTTP 400``。
+
+        Returns:
+            带统一错误码与中文提示的 400 详情字典。
+        """
+
+        return {
+            **self.to_payload(),
+            "code": "llm_config_invalid",
+            "message": self.build_error_message(),
         }
 
     def to_bootstrap_payload(self) -> dict[str, object]:
@@ -536,31 +624,113 @@ def normalize_provider_credentials(
     return normalized
 
 
+def _is_valid_schemeless_host_authority(candidate_host: str) -> bool:
+    """校验省略协议头的主机段（如 ``api.deepseek.com`` 或 ``localhost:8000``）。
+
+    明确拒绝 ``http:/...``、``https:/...``、``mailto:a@b.com`` 等残缺或非 HTTP 协议前缀，
+    避免把协议名误当成主机名补上 ``https://``。
+    """
+
+    if not candidate_host or "@" in candidate_host:
+        return False
+    host_only = candidate_host
+    if candidate_host.startswith("["):
+        closing = candidate_host.find("]")
+        if closing <= 1:
+            return False
+        remainder = candidate_host[closing + 1 :]
+        if remainder:
+            if not remainder.startswith(":"):
+                return False
+            port_text = remainder[1:]
+            if not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
+                return False
+        return True
+    if ":" in candidate_host:
+        host_only, port_text = candidate_host.rsplit(":", 1)
+        if ":" in host_only or not port_text.isdigit() or not (1 <= int(port_text) <= 65535):
+            return False
+    if not host_only:
+        return False
+    return "." in host_only or host_only.lower() == "localhost"
+
+
 def normalize_standard_base_url(value: str) -> str:
     """规范化普通 OpenAI 兼容端点。
 
+    支持用户直接粘贴不带协议的域名（如 ``api.deepseek.com/v1``）以及带
+    ``/chat/completions`` 尾路径的完整文档地址，自动补全 ``https://``
+    并剥离多余路径后缀，减少手工修剪成本。
+
     Args:
-        value: 用户输入的完整 HTTP 或 HTTPS 地址。
+        value: 用户输入的端点地址。
 
     Returns:
-        去掉尾部斜杠的完整地址。
+        规范化后不含尾部斜杠和 ``/chat/completions`` 后缀的完整地址。
 
     Raises:
-        LlmSettingsValidationError: 地址缺少合法协议或主机。
+        LlmSettingsValidationError: 地址缺少合法协议、主机、端口，或携带查询参数/片段。
     """
 
     normalized_value = value.strip().rstrip("/")
+    if not normalized_value or any(character.isspace() for character in normalized_value):
+        raise LlmSettingsValidationError(
+            "接口地址格式无效，请输入完整地址（例如 https://api.deepseek.com/v1）。"
+        )
+    # 常见粘贴场景会漏掉协议头；严格区分合法 host[:port] 与 http:/ 等残缺协议头。
+    if "://" not in normalized_value:
+        candidate_host = normalized_value.split("/", 1)[0]
+        if not _is_valid_schemeless_host_authority(candidate_host):
+            raise LlmSettingsValidationError(
+                "接口地址格式无效，请输入以 http:// 或 https:// 开头的完整地址（例如 https://api.deepseek.com/v1）。"
+            )
+        normalized_value = f"https://{normalized_value}"
+
     parsed_url = urlparse(normalized_value)
-    if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
-        raise LlmSettingsValidationError("LLM base_url 必须是完整 HTTP 或 HTTPS 地址")
-    return normalized_value
+    scheme = parsed_url.scheme.lower()
+    try:
+        port = parsed_url.port
+    except ValueError as exception:
+        raise LlmSettingsValidationError(
+            "接口地址中的端口号格式无效，请填写 1 到 65535 之间的端口。"
+        ) from exception
+    if scheme not in {"http", "https"} or not parsed_url.netloc or not parsed_url.hostname or (
+        port is not None and not (1 <= port <= 65535)
+    ):
+        raise LlmSettingsValidationError(
+            "接口地址格式无效，请输入以 http:// 或 https:// 开头的完整地址（例如 https://api.deepseek.com/v1）。"
+        )
+    if parsed_url.params or parsed_url.query or parsed_url.fragment:
+        raise LlmSettingsValidationError(
+            "接口地址不能包含查询参数（?...）或锚点（#...），请只填写基础接口地址。"
+        )
+
+    cleaned_path = parsed_url.path.rstrip("/")
+    # 用户常直接复制接口文档中的 /chat/completions 完整路径，SDK 会自行追加该后缀，这里自动剥离。
+    if cleaned_path.lower().endswith("/chat/completions"):
+        cleaned_path = cleaned_path[: -len("/chat/completions")].rstrip("/")
+
+    rebuilt = urlunparse(
+        (
+            scheme,
+            parsed_url.netloc,
+            cleaned_path,
+            "",
+            "",
+            "",
+        )
+    ).rstrip("/")
+    return rebuilt
 
 
 def normalize_qwen_base_url_or_workspace_id(value: str) -> str:
-    """把 Qwen WorkspaceId 或完整地址规范化为固定兼容端点。
+    """把 Qwen WorkspaceId、裸域名或完整地址规范化为固定兼容端点。
+
+    支持纯 WorkspaceId、不带协议的百炼域名、完整 ``/compatible-mode/v1``
+    地址以及末尾误粘 ``/chat/completions`` 的地址。
 
     Args:
-        value: Console 输入的 WorkspaceId 或完整地址。
+        value: 控制台输入的 WorkspaceId 或完整地址。
 
     Returns:
         完整 Qwen OpenAI 兼容 base_url；空输入保持为空。
@@ -572,38 +742,71 @@ def normalize_qwen_base_url_or_workspace_id(value: str) -> str:
     normalized_value = value.strip()
     if not normalized_value:
         return ""
-    if normalized_value.startswith(("http://", "https://")):
-        workspace_id = extract_qwen_workspace_id_from_base_url(normalized_value)
+    lowered = normalized_value.lower()
+    if lowered.startswith("http://") or lowered.startswith("http:/"):
+        raise LlmSettingsValidationError(
+            "Qwen 接口地址必须使用 https://，例如 https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1。"
+        )
+    if (
+        lowered.startswith("https://")
+        or "://" in normalized_value
+        or ":" in normalized_value
+        or ".cn-beijing.maas.aliyuncs.com" in lowered
+        or "/" in normalized_value
+        or "." in normalized_value
+    ):
+        if lowered.startswith("https://"):
+            candidate_url = f"https://{normalized_value[len('https://'):]}"
+        elif "://" in normalized_value or ":" in normalized_value.split("/", 1)[0]:
+            candidate_url = ""
+        else:
+            candidate_url = f"https://{normalized_value}"
+        workspace_id = extract_qwen_workspace_id_from_base_url(candidate_url) if candidate_url else None
         if workspace_id is None:
             raise LlmSettingsValidationError(
-                "Qwen base_url 必须匹配 "
-                "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/"
-                "compatible-mode/v1"
+                "Qwen 地址格式不正确，请填写 WorkspaceId 或 "
+                "https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1。"
             )
         return QWEN_WORKSPACE_BASE_URL_TEMPLATE.format(workspace_id=workspace_id)
     if not QWEN_WORKSPACE_ID_PATTERN.fullmatch(normalized_value):
         raise LlmSettingsValidationError(
-            "Qwen WorkspaceId 只能包含字母、数字、下划线或连字符"
+            "Qwen WorkspaceId 只能包含字母、数字、下划线或连字符。"
         )
     return QWEN_WORKSPACE_BASE_URL_TEMPLATE.format(workspace_id=normalized_value)
 
 
 def extract_qwen_workspace_id_from_base_url(value: str) -> str | None:
-    """从 Qwen 完整端点提取 WorkspaceId。
+    """从 Qwen 端点或裸域名中提取 WorkspaceId。
 
     Args:
-        value: 完整 Qwen OpenAI 兼容地址。
+        value: 完整 Qwen OpenAI 兼容地址、带 ``/chat/completions`` 的地址或纯域名。
 
     Returns:
         匹配成功时返回 WorkspaceId，否则返回空。
     """
 
-    parsed_url = urlparse(value.strip())
+    raw_value = value.strip()
+    if not raw_value or any(character.isspace() for character in raw_value):
+        return None
+    if "://" not in raw_value:
+        if ":" in raw_value.split("/", 1)[0]:
+            return None
+        raw_value = f"https://{raw_value}"
+    parsed_url = urlparse(raw_value)
     suffix = ".cn-beijing.maas.aliyuncs.com"
-    if parsed_url.scheme != "https" or not parsed_url.netloc.endswith(suffix):
+    if (
+        parsed_url.scheme.lower() != "https"
+        or parsed_url.params
+        or parsed_url.query
+        or parsed_url.fragment
+        or not parsed_url.netloc.endswith(suffix)
+    ):
         return None
     workspace_id = parsed_url.netloc[: -len(suffix)]
-    if parsed_url.path.rstrip("/") != "/compatible-mode/v1":
+    normalized_path = parsed_url.path.rstrip("/")
+    if normalized_path.lower().endswith("/chat/completions"):
+        normalized_path = normalized_path[: -len("/chat/completions")].rstrip("/")
+    if normalized_path not in {"", "/compatible-mode/v1"}:
         return None
     if not QWEN_WORKSPACE_ID_PATTERN.fullmatch(workspace_id):
         return None

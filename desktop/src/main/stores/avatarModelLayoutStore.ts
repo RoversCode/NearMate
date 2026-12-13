@@ -26,6 +26,8 @@ type AvatarModelLayoutWorkArea = {
  */
 export type AvatarModelLayoutStore = {
   read(modelId: string, workArea: AvatarModelLayoutWorkArea): AvatarModelWindowBounds | null;
+  readRaw?(modelId: string): AvatarModelWindowBounds | null;
+  has?(modelId: string): boolean;
   save(modelId: string, bounds: AvatarModelWindowBounds): void;
   reset(modelId: string): void;
 };
@@ -81,6 +83,21 @@ export function createAvatarModelLayoutStore(filePath: string): AvatarModelLayou
       }
 
       return clampBoundsToWorkArea(bounds, workArea);
+    },
+    readRaw(modelId) {
+      const normalizedModelId = normalizeModelId(modelId);
+      if (!normalizedModelId) {
+        return null;
+      }
+      const bounds = loadFile().layouts[normalizedModelId];
+      return bounds ? { ...bounds } : null;
+    },
+    has(modelId) {
+      const normalizedModelId = normalizeModelId(modelId);
+      if (!normalizedModelId) {
+        return false;
+      }
+      return Boolean(loadFile().layouts[normalizedModelId]);
     },
     save(modelId, bounds) {
       const normalizedModelId = normalizeModelId(modelId);
@@ -193,7 +210,7 @@ function normalizeBounds(payload: unknown): AvatarModelWindowBounds | null {
  * @param workArea 当前显示器工作区。
  * @returns 尺寸不变、位置可见的窗口几何。
  */
-function clampBoundsToWorkArea(
+export function clampBoundsToWorkArea(
   bounds: AvatarModelWindowBounds,
   workArea: AvatarModelLayoutWorkArea
 ): AvatarModelWindowBounds {

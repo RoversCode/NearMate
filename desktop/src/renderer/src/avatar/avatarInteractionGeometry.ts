@@ -1,4 +1,5 @@
 import type { AvatarDragRegion } from "./avatarDragRegion";
+import type { AvatarVisibleArea } from "../../../shared/live2dModelTypes";
 import {
   DEFAULT_AVATAR_INTERACTION_HOTSPOT,
   type AvatarInteractionHotspot
@@ -20,6 +21,8 @@ const ACTION_RAIL_WIDTH = 44;
 const ACTION_RAIL_HEIGHT = 164;
 // 四个 38px 按钮、三段 10px 间距和上下各 6px 内边距。
 const ACTION_RAIL_REACTION_HEIGHT = 194;
+// 五个 38px 按钮、四段 10px 间距和上下各 6px 内边距。
+const ACTION_RAIL_EXPRESSION_HEIGHT = 242;
 const PANEL_BUTTON_EDGE_MARGIN = 16;
 const PANEL_BUTTON_GAP = 12;
 const PANEL_BUTTON_TOP_INSET = 8;
@@ -32,7 +35,9 @@ type AvatarActionRailRectInput = {
   petBounds: AvatarDragRegion | null;
   viewportWidth: number;
   viewportHeight: number;
+  visibleArea?: AvatarVisibleArea | null;
   hasReactionButton?: boolean;
+  hasExpressionButton?: boolean;
 };
 
 type AvatarInteractionPointInput = {
@@ -53,39 +58,78 @@ type AvatarActivationPointInput = {
  * resolveAvatarActionRailRect 计算右侧动作栏在头像窗口内的真实矩形。
  *
  * Args:
- *   input: 当前人物边界、窗口尺寸，以及实际绑定的模型是否提供动作按钮。
+ *   input: 当前人物边界、窗口尺寸，以及实际绑定的模型是否提供动作或表情按钮。
  *
  * Returns:
- *   动作栏矩形；人物边界缺失时回退到窗口右上角安全位置。
+ *   动作栏矩形；人物边界缺失时回退到窗口右上角安全位置，表情入口存在时按五按钮预留高度。
  */
 export function resolveAvatarActionRailRect(
   input: AvatarActionRailRectInput
 ): AvatarInteractionRect {
-  const height = input.hasReactionButton ? ACTION_RAIL_REACTION_HEIGHT : ACTION_RAIL_HEIGHT;
+  const height = input.hasExpressionButton && input.hasReactionButton
+    ? ACTION_RAIL_EXPRESSION_HEIGHT
+    : input.hasReactionButton || input.hasExpressionButton
+      ? ACTION_RAIL_REACTION_HEIGHT
+      : ACTION_RAIL_HEIGHT;
+  const visibleLeft = Math.max(0, input.visibleArea?.visibleLeft ?? 0);
+  const visibleRight = Math.min(input.viewportWidth, input.visibleArea?.visibleRight ?? input.viewportWidth);
+  const visibleTop = Math.max(0, input.visibleArea?.visibleTop ?? 0);
+  const visibleBottom = Math.min(input.viewportHeight, input.visibleArea?.visibleBottom ?? input.viewportHeight);
+
+  const minLeft = Math.min(
+    Math.max(PANEL_BUTTON_EDGE_MARGIN, visibleLeft + PANEL_BUTTON_EDGE_MARGIN),
+    Math.max(PANEL_BUTTON_EDGE_MARGIN, input.viewportWidth - PANEL_BUTTON_EDGE_MARGIN - ACTION_RAIL_WIDTH)
+  );
   const maxLeft = Math.max(
-    PANEL_BUTTON_EDGE_MARGIN,
-    input.viewportWidth - PANEL_BUTTON_EDGE_MARGIN - ACTION_RAIL_WIDTH
+    minLeft,
+    Math.min(
+      input.viewportWidth - PANEL_BUTTON_EDGE_MARGIN - ACTION_RAIL_WIDTH,
+      visibleRight - PANEL_BUTTON_EDGE_MARGIN - ACTION_RAIL_WIDTH
+    )
+  );
+  const minTop = Math.min(
+    Math.max(PANEL_BUTTON_EDGE_MARGIN, visibleTop + PANEL_BUTTON_EDGE_MARGIN),
+    Math.max(PANEL_BUTTON_EDGE_MARGIN, input.viewportHeight - PANEL_BUTTON_EDGE_MARGIN - height)
   );
   const maxTop = Math.max(
-    PANEL_BUTTON_EDGE_MARGIN,
-    input.viewportHeight - PANEL_BUTTON_EDGE_MARGIN - height
+    minTop,
+    Math.min(
+      input.viewportHeight - PANEL_BUTTON_EDGE_MARGIN - height,
+      visibleBottom - PANEL_BUTTON_EDGE_MARGIN - height
+    )
   );
 
   if (!input.petBounds) {
     return {
       x: maxLeft,
-      y: PANEL_BUTTON_EDGE_MARGIN,
+      y: minTop,
       width: ACTION_RAIL_WIDTH,
       height
     };
   }
 
-  const preferredLeft = input.petBounds.x + input.petBounds.width + PANEL_BUTTON_GAP;
+  const preferredRight = input.petBounds.x + input.petBounds.width + PANEL_BUTTON_GAP;
+  const preferredLeftSide = input.petBounds.x - PANEL_BUTTON_GAP - ACTION_RAIL_WIDTH;
+  const clampedLeftSide = clamp(preferredLeftSide, minLeft, maxLeft);
+  const statusIndicatorRightEdge = input.petBounds.x + input.petBounds.width * 0.8 + 20;
+  // 只有窗口右缘确实被屏幕工作区裁切，或右侧空间窄到会压住状态指示器，且左侧净余量优于右侧时才翻转到左侧；
+  // 避免窗口居中时因 visibleArea 非空而把动作栏误翻到左侧。
+  const isRightClippedByScreen = input.visibleArea != null && visibleRight < input.viewportWidth;
+  const leftClearance = input.petBounds.x - visibleLeft;
+  const rightClearance = visibleRight - (input.petBounds.x + input.petBounds.width);
+  const shouldFlipLeft =
+    preferredRight > maxLeft && (
+      (isRightClippedByScreen && (preferredLeftSide >= minLeft || leftClearance > rightClearance)) ||
+      (maxLeft < statusIndicatorRightEdge && preferredLeftSide >= minLeft)
+    );
+  const chosenX = shouldFlipLeft
+    ? clampedLeftSide
+    : clamp(preferredRight, minLeft, maxLeft);
   const preferredTop = input.petBounds.y + PANEL_BUTTON_TOP_INSET;
 
   return {
-    x: clamp(preferredLeft, PANEL_BUTTON_EDGE_MARGIN, maxLeft),
-    y: clamp(preferredTop, PANEL_BUTTON_EDGE_MARGIN, maxTop),
+    x: chosenX,
+    y: clamp(preferredTop, minTop, maxTop),
     width: ACTION_RAIL_WIDTH,
     height
   };
@@ -188,7 +232,13 @@ export function isAvatarInteractionPoint(input: AvatarInteractionPointInput): bo
     return false;
   }
 
-  return containsPoint(resolvePanelButtonIntentCorridor(input.petBounds, input.buttonRect), input.point);
+  // 通行走廊水平方向直接连通核心激活热区（hotspot）与动作栏，纵向紧贴动作栏高度范围，消除肩部穿透死区且不在短动作栏下方产生透明占区。
+  const anchorRect =
+    resolveAvatarActivationRect(input.petBounds, input.interactionHotspot) ?? input.petBounds;
+  return containsPoint(
+    resolvePanelButtonIntentCorridor(input.petBounds, anchorRect, input.buttonRect),
+    input.point
+  );
 }
 
 /**
@@ -230,17 +280,24 @@ function containsResizeHandlePoint(
 }
 
 /**
- * resolvePanelButtonIntentCorridor 连接人物与面板入口之间的鼠标通行走廊。
- * @param petBounds 当前人物边界。
- * @param buttonRect 面板入口矩形。
- * @returns 包住两者之间缝隙的矩形，避免用户移动到按钮途中入口突然消失。
+ * resolvePanelButtonIntentCorridor 连接人物激活热区与动作栏之间的鼠标通行走廊。
+ * @param petBounds 当前人物外接边界。
+ * @param anchorRect 当前人物激活热区（缺失时退回人物外接边界）。
+ * @param buttonRect 动作栏矩形。
+ * @returns 包住两者之间缝隙的矩形，保证从身体滑向左侧或右侧动作栏途中不会中途恢复穿透。
  */
 function resolvePanelButtonIntentCorridor(
   petBounds: AvatarDragRegion,
+  anchorRect: AvatarInteractionRect,
   buttonRect: AvatarInteractionRect
 ): AvatarInteractionRect {
-  const left = Math.min(petBounds.x + petBounds.width, buttonRect.x);
-  const right = Math.max(petBounds.x + petBounds.width, buttonRect.x + buttonRect.width);
+  const isButtonOnLeft = buttonRect.x + buttonRect.width <= anchorRect.x + anchorRect.width / 2;
+  const left = isButtonOnLeft
+    ? Math.min(buttonRect.x, anchorRect.x)
+    : Math.min(anchorRect.x + anchorRect.width, buttonRect.x);
+  const right = isButtonOnLeft
+    ? Math.max(buttonRect.x + buttonRect.width, anchorRect.x)
+    : Math.max(anchorRect.x + anchorRect.width, buttonRect.x + buttonRect.width);
   const top = Math.min(petBounds.y, buttonRect.y) - INTENT_CORRIDOR_PADDING;
   const bottom = Math.max(
     petBounds.y + Math.min(petBounds.height, buttonRect.height + PANEL_BUTTON_TOP_INSET),

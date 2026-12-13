@@ -1008,7 +1008,7 @@ describe("AvatarApp interaction surface", () => {
       vi.advanceTimersByTime(500);
     });
 
-    expect(openPanel).toHaveBeenCalledWith("models");
+    expect(openPanel).toHaveBeenCalledWith("models", { toggle: true });
     expect(
       (avatarPanelButtonRenderSpy.mock.calls.at(-1)?.[0] as { visible: boolean }).visible
     ).toBe(false);

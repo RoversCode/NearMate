@@ -82,6 +82,7 @@ export type ChatState = {
   draftAssistantRequestId?: string;
   draftAssistantEpisodeId?: string;
   companionName: string;
+  userName?: string;
   turnSubmissionsRevision: number;
   finalizedSubmissionIds: ReadonlySet<string>;
   committedUnattendedEpisodeRevisions?: ReadonlyMap<string, number>;
@@ -118,7 +119,7 @@ export type ChatAction =
       characterName: string;
     };
 
-const USER_NAME = "master";
+const DEFAULT_USER_DISPLAY_NAME = "我";
 const DEFAULT_COMPANION_DISPLAY_NAME = ACTIVE_CHARACTER_NAME_FALLBACK;
 
 /**
@@ -161,11 +162,13 @@ export function createInitialChatState(_settings: ReminderSettings): ChatState {
  * @returns 应用事件后的新状态；无关事件返回原状态引用。
  */
 export function reduceChatState(state: ChatState, action: ChatAction): ChatState {
+  const userName = state.userName?.trim() || DEFAULT_USER_DISPLAY_NAME;
+
   if (action.type === "turn_submission_optimistically_added") {
     return addOptimisticTurnSubmission(state, {
       submissionId: action.submissionId,
       messageText: action.messageText,
-      senderName: USER_NAME
+      senderName: userName
     });
   }
 
@@ -174,7 +177,7 @@ export function reduceChatState(state: ChatState, action: ChatAction): ChatState
   }
 
   if (action.type === "turn_submissions_snapshot_received") {
-    return reconcileTurnSubmissions(state, action.snapshot, USER_NAME);
+    return reconcileTurnSubmissions(state, action.snapshot, userName);
   }
 
   if (action.type === "turn_submissions_connection_reset") {
@@ -219,7 +222,7 @@ export function reduceChatState(state: ChatState, action: ChatAction): ChatState
   }
 
   if (event.type === "turn_submissions.snapshot_changed") {
-    return reconcileTurnSubmissions(state, event.payload, USER_NAME);
+    return reconcileTurnSubmissions(state, event.payload, userName);
   }
 
   if (event.type === "user.final_transcript") {
@@ -259,7 +262,7 @@ export function reduceChatState(state: ChatState, action: ChatAction): ChatState
           ...state.messages,
           createChatMessage({
             role: "user",
-            senderName: USER_NAME,
+            senderName: userName,
             text,
             requestId: event.payload.request_id,
             references
@@ -280,7 +283,7 @@ export function reduceChatState(state: ChatState, action: ChatAction): ChatState
         ? state.messages[existingMessageIndex].id
         : undefined,
       role: "user",
-      senderName: USER_NAME,
+      senderName: userName,
       text,
       requestId: event.payload.request_id,
       references,
@@ -407,7 +410,7 @@ export function reduceChatState(state: ChatState, action: ChatAction): ChatState
       createChatMessage({
         id: `${episodeMessageIdPrefix}${index}`,
         role: item.role,
-        senderName: item.role === "user" ? USER_NAME : state.companionName,
+        senderName: item.role === "user" ? userName : state.companionName,
         text: item.content,
         requestId: item.source_identity ?? undefined,
         createdAt: Date.parse(item.occurred_at)

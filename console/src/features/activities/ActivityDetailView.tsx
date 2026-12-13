@@ -1,7 +1,11 @@
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+
 import type { ActivityDetail } from "../../api/contracts/activities";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { LinkifiedText } from "../../components/LinkifiedText";
 import { ActivityFailureDetails } from "./ActivityFailureDetails";
 import { ActivityStageTimeline } from "./ActivityStageTimeline";
@@ -39,6 +43,37 @@ export function ActivityDetailView({
   onBack,
   onCancel
 }: ActivityDetailViewProps): JSX.Element {
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [idCopyState, setIdCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const [resultCopyState, setResultCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const turnOutputContainerRef = useRef<HTMLDivElement | null>(null);
+  const shouldStickToBottomRef = useRef(true);
+
+  const isCancelling = cancelling || activity.status === "cancelling";
+  const lastTurnOutput = activity.turn_outputs[activity.turn_outputs.length - 1];
+  const lastTurnIndex = lastTurnOutput?.turn_index ?? -1;
+  const lastTurnContentLength = lastTurnOutput?.content_text.length ?? 0;
+
+  useEffect(() => {
+    if (activity.finished_at !== null || !activity.can_cancel || isCancelling) {
+      setConfirmCancelOpen(false);
+    }
+  }, [activity.can_cancel, activity.finished_at, isCancelling]);
+
+  useEffect(() => {
+    // 切换到另一项任务详情时恢复默认贴底跟随。
+    shouldStickToBottomRef.current = true;
+  }, [activity.activity_id]);
+
+  useEffect(() => {
+    // 只有用户停留在输出底部附近时才跟随最新轮次或同轮增量正文，避免上翻阅读历史时被强拉回底。
+    const container = turnOutputContainerRef.current;
+    if (container === null || !shouldStickToBottomRef.current) {
+      return;
+    }
+    container.scrollTop = container.scrollHeight;
+  }, [activity.activity_id, activity.turn_outputs.length, lastTurnIndex, lastTurnContentLength]);
+
   const copyFailureDetails = async (): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(formatActivityFailureClipboard(activity));
@@ -48,17 +83,51 @@ export function ActivityDetailView({
     }
   };
 
+  async function handleCopyId(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(activity.activity_id);
+      setIdCopyState("copied");
+      window.setTimeout(() => setIdCopyState("idle"), 2000);
+    } catch {
+      setIdCopyState("failed");
+    }
+  }
+
+  async function handleCopyResult(): Promise<void> {
+    if (!activity.result_text) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(activity.result_text);
+      setResultCopyState("copied");
+      window.setTimeout(() => setResultCopyState("idle"), 2000);
+    } catch {
+      setResultCopyState("failed");
+    }
+  }
+
+  function handleTurnOutputsScroll(): void {
+    const container = turnOutputContainerRef.current;
+    if (container === null) {
+      return;
+    }
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    shouldStickToBottomRef.current = distanceFromBottom <= 40;
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button onClick={onBack} variant="outline">返回任务列表</Button>
+        <Button onClick={onBack} type="button" variant="outline">返回任务列表</Button>
         {activity.finished_at === null ? (
           <Button
-            disabled={!activity.can_cancel || cancelling || activity.status === "cancelling"}
-            onClick={() => onCancel(activity.activity_id)}
+            disabled={!activity.can_cancel || isCancelling}
+            onClick={() => setConfirmCancelOpen(true)}
+            title={!activity.can_cancel ? "当前阶段正在收口，暂不支持取消" : undefined}
+            type="button"
             variant="destructive"
           >
-            {cancelling || activity.status === "cancelling" ? "取消中" : "取消任务"}
+            {isCancelling ? "取消中" : "取消任务"}
           </Button>
         ) : null}
       </div>
@@ -75,7 +144,23 @@ export function ActivityDetailView({
         <CardContent className="space-y-6">
           <DetailText title="目标" value={activity.goal} emptyCopy="没有公开目标。" linkify />
           <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <DetailField label="任务 ID" value={activity.activity_id} mono />
+            <div className="space-y-1">
+              <dt className="text-muted-foreground">任务 ID</dt>
+              <dd className="flex flex-wrap items-center gap-1.5 break-all font-mono text-xs">
+                <span>{activity.activity_id}</span>
+                <Button
+                  aria-label="复制任务编号"
+                  className="h-6 px-2 text-xs"
+                  onClick={() => void handleCopyId()}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {idCopyState === "copied" ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+                  {idCopyState === "copied" ? "已复制" : idCopyState === "failed" ? "复制失败" : "复制"}
+                </Button>
+              </dd>
+            </div>
             <DetailField
               label="当前阶段"
               value={formatActivityStage(activity.stage_label, activity.stage_code)}
@@ -107,13 +192,15 @@ export function ActivityDetailView({
               <div
                 aria-label="智能体运行详情列表"
                 className="max-h-[min(32rem,60vh)] overflow-y-auto overscroll-contain rounded-md border bg-muted/20"
+                onScroll={handleTurnOutputsScroll}
+                ref={turnOutputContainerRef}
                 tabIndex={0}
               >
                 <div className="divide-y">
                   {activity.turn_outputs.map(output => (
                     <article className="space-y-2 p-4" key={output.turn_index}>
                       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                        <span>Turn {output.turn_index}</span>
+                        <span>第 {output.turn_index} 轮</span>
                         <time dateTime={output.created_at}>{formatActivityTime(output.created_at)}</time>
                       </div>
                       <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">
@@ -126,7 +213,25 @@ export function ActivityDetailView({
             </section>
           ) : null}
           {activity.status === "completed" ? (
-            <DetailText title="结果" value={activity.result_text} emptyCopy="当前没有公开结果。" linkify />
+            <DetailText
+              action={
+                activity.result_text ? (
+                  <Button
+                    onClick={() => void handleCopyResult()}
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    {resultCopyState === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                    {resultCopyState === "copied" ? "已复制结果" : resultCopyState === "failed" ? "复制失败" : "复制结果"}
+                  </Button>
+                ) : null
+              }
+              title="结果"
+              value={activity.result_text}
+              emptyCopy="当前没有公开结果。"
+              linkify
+            />
           ) : null}
           {activity.status === "failed" || activity.status === "interrupted" ? (
             activity.failure !== null ? (
@@ -149,6 +254,20 @@ export function ActivityDetailView({
           ) : null}
         </CardContent>
       </Card>
+      <ConfirmDialog
+        cancelLabel="继续运行"
+        confirmLabel="确认取消任务"
+        description={`确定要停止「${activity.goal_summary || activity.type_label}」吗？停止后该任务无法自动恢复或续跑，但已经创建或修改的文件不会自动回滚。`}
+        onConfirm={() => {
+          setConfirmCancelOpen(false);
+          onCancel(activity.activity_id);
+        }}
+        onOpenChange={setConfirmCancelOpen}
+        open={confirmCancelOpen}
+        pending={isCancelling}
+        title="停止正在运行的任务"
+        variant="destructive"
+      />
     </div>
   );
 }
@@ -183,25 +302,30 @@ function DetailField({
  * 渲染公开目标或结果正文。
  *
  * Args:
- *   props: 分区标题、正文和空态文案。
+ *   props: 分区标题、可选右侧操作、正文和空态文案。
  *
  * Returns:
  *   保留换行且不会暴露其他字段的正文分区。
  */
 function DetailText({
   title,
+  action,
   value,
   emptyCopy,
   linkify = false
 }: {
   title: string;
+  action?: JSX.Element | null;
   value: string;
   emptyCopy: string;
   linkify?: boolean;
 }): JSX.Element {
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        {action}
+      </div>
       <p className="whitespace-pre-wrap break-words rounded-lg bg-muted/60 p-4 text-sm leading-relaxed text-muted-foreground">
         {value ? (linkify ? <LinkifiedText text={value} /> : value) : emptyCopy}
       </p>

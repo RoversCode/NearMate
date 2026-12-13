@@ -28,7 +28,10 @@ def test_load_realtime_audio_config_accepts_execution_config_path(tmp_path: Path
         execution_config_path=execution_path,
     )
 
-    assert config.vad.provider == "DmlExecutionProvider"
+    assert config.vad.provider == "CPUExecutionProvider"
+    assert config.smart_turn.provider == "CPUExecutionProvider"
+    assert config.text_eou.provider == "CPUExecutionProvider"
+    assert config.asr.engine.onnx_provider == "dml"
     assert config.asr.engine.llm_backend == "vulkan"
     assert config.speaker_verification.high_similarity == 0.28
     assert config.speaker_verification.low_similarity == 0.20
@@ -60,7 +63,8 @@ def test_packaged_universal_migrates_stale_cuda_execution_config(
         execution_config_path=execution_path,
     )
 
-    assert config.vad.provider == "DmlExecutionProvider"
+    assert config.vad.provider == "CPUExecutionProvider"
     assert config.asr.engine.onnx_provider == "dml"
     assert config.asr.engine.llm_backend == "vulkan"
-    assert config.smart_turn.provider == "DmlExecutionProvider"
+    assert config.smart_turn.provider == "CPUExecutionProvider"
+    assert config.text_eou.provider == "CPUExecutionProvider"

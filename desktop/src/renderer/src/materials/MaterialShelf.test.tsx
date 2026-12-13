@@ -134,6 +134,22 @@ describe("MaterialShelf", () => {
     expect(deleteButton.disabled).toBe(false);
   });
 
+  it("长文件名缩略图悬浮提示保留完整原名", () => {
+    const longName = "this-is-a-very-long-material-name-that-should-keep-full-tooltip.md";
+    renderShelf({
+      revision: 1,
+      turn_material_context: {
+        staged_materials: [makeItem({ display_name: longName })],
+        active: null
+      },
+      recent_materials: []
+    }, vi.fn());
+
+    const label = container.querySelector(".material-shelf-thumb span") as HTMLSpanElement;
+    expect(label.textContent).toContain("...");
+    expect(label.title).toBe(longName);
+  });
+
   function renderShelf(
     pool: MaterialContextSnapshot,
     removeMaterialItem: (materialId: string) => Promise<void>

@@ -6,7 +6,7 @@ import {
   isStreamVoxRuntimeState
 } from "../contracts/streamvox";
 import { normalizeConsoleSettings } from "../contracts/settings";
-import { fetchJson, fetchJsonWithInit, postJson, readHttpErrorDetail } from "../httpClient";
+import { fetchJson, fetchJsonWithInit, normalizeFetchError, postJson, readHttpErrorDetail } from "../httpClient";
 
 /**
  * 读取 StreamVox 当前运行状态。
@@ -135,15 +135,20 @@ export async function previewStreamVoxRole(
 ): Promise<Blob> {
   const normalizedBaseUrl = baseUrl.replace(/\/$/, "");
   const encodedRoleName = encodeURIComponent(payload.role_name);
-  const response = await fetch(`${normalizedBaseUrl}/api/streamvox/roles/${encodedRoleName}/preview`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      text: payload.text
-    })
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${normalizedBaseUrl}/api/streamvox/roles/${encodedRoleName}/preview`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        text: payload.text
+      })
+    });
+  } catch (error) {
+    throw normalizeFetchError(error, "试听 StreamVox 音色失败");
+  }
 
   if (!response.ok) {
     throw new Error(`试听 StreamVox 音色失败：${await readHttpErrorDetail(response)}`);

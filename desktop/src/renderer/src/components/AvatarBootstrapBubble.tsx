@@ -17,15 +17,15 @@ const AVATAR_BOOTSTRAP_COPY: Record<
 > = {
   loading: {
     title: "正在检查初始化状态",
-    description: "桌宠资源会先显示出来，但唤醒、聊天和工具能力会等配置确认后再启动。"
+    description: "虚拟形象会先显示出来，唤醒、聊天和后台能力将在配置确认后启动。"
   },
   uninitialized: {
     title: "需要先完成初始化",
-    description: "请先打开 console 配置必需的 LLM 职责，并完成当前角色语音的试听确认。初始化完成前，桌宠不会响应唤醒、聊天或工具调用。"
+    description: "请先打开控制台配置对话模型，并完成当前角色语音试听确认。完成前暂不响应唤醒或聊天。"
   },
   backend_unavailable: {
-    title: "本地服务当前不可用",
-    description: "请确认 backend core 已经启动。服务恢复前，桌宠只保留展示和引导，不启动任何能力。"
+    title: "NearMate 本地服务暂不可用",
+    description: "请确认 NearMate 本地服务已启动。恢复连接后即可正常互动。"
   }
 };
 
@@ -79,18 +79,18 @@ export function AvatarBootstrapBubble({
       className="avatar-bootstrap-bubble"
       data-avatar-interactive="true"
       role="dialog"
-      aria-label="桌宠初始化提示"
+      aria-label="虚拟形象初始化提示"
       style={style}
     >
       <div>
-        <strong>{message ? "运行时初始化" : copy.title}</strong>
+        <strong>{message ? "正在准备运行环境" : copy.title}</strong>
         <p>{message || copy.description}</p>
       </div>
       {shouldShowOpenConsole || shouldShowRetry ? (
         <div className="avatar-bootstrap-actions">
           {shouldShowOpenConsole ? (
             <button className="avatar-bootstrap-action" type="button" onClick={onOpenConsole}>
-              打开 console
+              打开控制台
             </button>
           ) : null}
           {shouldShowRetry ? (

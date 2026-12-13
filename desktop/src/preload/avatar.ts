@@ -102,16 +102,48 @@ contextBridge.exposeInMainWorld("companionAvatar", {
     return () => ipcRenderer.removeListener(SHORTCUT_FEEDBACK_CHANNEL, wrapped);
   },
   /**
-   * 用户点击待答气泡时只提交请求编号，展开和聚焦动作由主进程完成。
+   * 查询人物面板当前是否打开，供动作栏高亮激活态。
    */
-  openBackgroundAgentInteraction(requestId: string): void {
-    ipcRenderer.send("avatar:open-background-agent-interaction", { requestId });
+  getPanelOpen(): Promise<boolean> {
+    return ipcRenderer.invoke("avatar:get-panel-open");
+  },
+  /**
+   * 订阅人物面板打开/关闭状态变化。
+   */
+  onPanelModeChanged(listener: (open: boolean) => void): () => void {
+    const channel = "avatar:panel-mode-changed";
+    const wrappedListener = (_event: unknown, payload: unknown): void => {
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return;
+      }
+      const open = (payload as { open?: unknown }).open;
+      if (typeof open === "boolean") {
+        listener(open);
+      }
+    };
+    ipcRenderer.on(channel, wrappedListener);
+    return () => ipcRenderer.removeListener(channel, wrappedListener);
+  },
+  /**
+   * 用户点击待答气泡或后台自动提醒时提交请求编号；autoTriggered 为 true 时主进程不强抢其他应用焦点。
+   */
+  openBackgroundAgentInteraction(requestId: string, options?: { autoTriggered?: boolean }): void {
+    ipcRenderer.send(
+      "avatar:open-background-agent-interaction",
+      options?.autoTriggered ? { requestId, autoTriggered: true } : { requestId }
+    );
   },
   /**
    * 展开 Chat 由主进程统一定位、显示并聚焦；Avatar 只提交无参数意图。
    */
   openChat(): void {
     ipcRenderer.send("avatar:open-chat");
+  },
+  /**
+   * 切换 Chat 展开或收起，实现动作栏和虚拟形象的“再按收回”体验。
+   */
+  toggleChat(): void {
+    ipcRenderer.send("avatar:toggle-chat");
   },
   /**
    * avatar 接收拖拽材料时只加入本轮材料上下文，不触发 assistant 回复。
@@ -202,10 +234,17 @@ contextBridge.exposeInMainWorld("companionAvatar", {
     ipcRenderer.send("avatar:material-drop-leave");
   },
   /**
-   * 头像请求展开 panel 时，只传递意图，不在 preload 中承担业务决策。
+   * 头像请求展开或切换 panel 时，只传递意图，不在 preload 中承担业务决策。
    */
-  openPanel(view: PanelView): void {
-    ipcRenderer.send("avatar:open-panel", { view });
+  openPanel(view: PanelView, options?: { toggle?: boolean; closeOnly?: boolean }): void {
+    const payload: { view: PanelView; toggle?: true; closeOnly?: true } = { view };
+    if (options?.toggle) {
+      payload.toggle = true;
+    }
+    if (options?.closeOnly) {
+      payload.closeOnly = true;
+    }
+    ipcRenderer.send("avatar:open-panel", payload);
   },
   /**
    * renderer 只能提交结构化 Console 目标，地址拼接与安全校验全部留在主进程。

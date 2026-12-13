@@ -71,7 +71,7 @@ describe("modelCatalog", () => {
     expect(loadLive2dModelCatalog({ resourcesRoot })).toEqual([
       {
         id: "Haru",
-        label: "Haru",
+        label: "小春（Haru）",
         modelPath: "./live2d/resources/Haru/Haru.model3.json"
       }
     ]);
@@ -125,7 +125,7 @@ describe("modelCatalog", () => {
     expect(loadLive2dModelCatalog({ resourcesRoot })).toEqual([
       {
         id: "Haru",
-        label: "Haru",
+        label: "小春（Haru）",
         modelPath: "./live2d/resources/Haru/Haru.model3.json"
       }
     ]);

@@ -51,21 +51,29 @@ export function ActivityFailureDetails({
         </div>
       </div>
       <dl className="grid gap-4 text-sm sm:grid-cols-2">
-        <FailureField label="失败阶段" value={`${failure.stage_label}（${failure.stage_code}）`} />
-        <FailureField label="故障代码" value={failure.code} mono />
         <FailureField label="原因摘要" value={failure.summary} wide />
         {failureReason !== null ? (
           <FailureField label="具体失败原因" value={failureReason} wide />
         ) : null}
         <FailureField label="处理建议" value={failure.suggested_action} wide />
-        <FailureField
-          label="安全技术详情"
-          value={failure.technical_detail || "没有可公开的技术线索；请把任务编号提供给开发者排查。"}
-          boxed
-          mono
-          wide
-        />
+        <FailureField label="发生阶段" value={failure.stage_label} wide />
       </dl>
+      <details className="rounded-md border border-border/70 bg-background/60 px-3.5 py-2.5 text-sm">
+        <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
+          技术排查信息（供开发者定位）
+        </summary>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+          <FailureField label="阶段代码" value={failure.stage_code} mono />
+          <FailureField label="故障代码" value={failure.code} mono />
+          <FailureField
+            label="安全技术详情"
+            value={failure.technical_detail || "没有可公开的技术线索；请把任务编号提供给开发者排查。"}
+            boxed
+            mono
+            wide
+          />
+        </dl>
+      </details>
     </section>
   );
 }

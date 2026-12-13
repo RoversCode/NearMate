@@ -44,7 +44,7 @@ describe("console app StreamVox", () => {
 
     try {
       render(<App />);
-      fireEvent.click(await screen.findByText("StreamVox"));
+      fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
       fireEvent.click(await screen.findByText("新建音色"));
       const nameInput = screen.getByLabelText("新音色名称") as HTMLInputElement;
       const textInput = screen.getByLabelText("参考音频文本") as HTMLTextAreaElement;
@@ -82,7 +82,7 @@ describe("console app StreamVox", () => {
     const fetchMock = createConsoleFetchMock();
     vi.stubGlobal("fetch", fetchMock);
     render(<App />);
-    fireEvent.click(await screen.findByText("StreamVox"));
+    fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
     expect(await screen.findByText("语音模型")).toBeTruthy();
     expect(await screen.findByRole("article", { name: "Qwen3 TTS 0.6B" })).toBeTruthy();
     expect(screen.getByRole("article", { name: "MOSS TTS Nano" })).toBeTruthy();
@@ -143,7 +143,7 @@ describe("console app StreamVox", () => {
     vi.stubGlobal("fetch", fetchMock);
     try {
       render(<App />);
-      fireEvent.click(await screen.findByText("StreamVox"));
+      fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
       const qwenCard = await screen.findByRole("article", { name: "Qwen3 TTS 0.6B" });
       const mossCard = screen.getByRole("article", { name: "MOSS TTS Nano" });
       expect(within(qwenCard).getByText("已下载")).toBeTruthy();
@@ -154,7 +154,7 @@ describe("console app StreamVox", () => {
 
       const prepareButton = await screen.findByRole("button", { name: "准备并试听 MOSS TTS Nano" });
       expect(within(qwenCard).getByRole("button", { name: "当前使用" })).toBeTruthy();
-      expect(screen.getByLabelText("StreamVox 当前模型音色列表")).toBeTruthy();
+      expect(screen.getByLabelText("当前模型音色列表")).toBeTruthy();
       expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/api/bootstrap/tts/tasks"))).toBe(false);
       expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/bootstrap\/tts\/downloads$/), expect.objectContaining({
         method: "POST", body: JSON.stringify({ model_id: "moss-tts-nano-onnx" })
@@ -162,14 +162,13 @@ describe("console app StreamVox", () => {
 
       fireEvent.click(prepareButton);
       expect(await screen.findByRole("region", { name: "语音任务" })).toBeTruthy();
-      expect(screen.getByRole("status").textContent).toContain("语音已准备好");
+      expect(screen.getByText(/语音已准备好，请在左侧完成试听并确认使用/)).toBeTruthy();
       expect(screen.queryByRole("region", { name: "首次初始化" })).toBeNull();
-      expect(screen.queryByLabelText("StreamVox 当前模型音色列表")).toBeNull();
+      expect(screen.queryByLabelText("当前模型音色列表")).toBeNull();
       expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/bootstrap\/tts\/tasks$/), expect.objectContaining({
         method: "POST", body: JSON.stringify({ model_id: "moss-tts-nano-onnx" })
       }));
 
-      fireEvent.click(screen.getByRole("button", { name: "加载并恢复试听" }));
       fireEvent.ended(await screen.findByLabelText("角色语音试听"));
       fireEvent.click(screen.getByRole("button", { name: "确认并使用这套音色" }));
       expect(await screen.findByRole("heading", { name: "moss_role" })).toBeTruthy();
@@ -291,7 +290,7 @@ describe("console app StreamVox", () => {
       try {
         render(<App />);
 
-        fireEvent.click(await screen.findByText("StreamVox"));
+        fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
         fireEvent.change(await screen.findByLabelText("新音色名称"), {
           target: {
             value: "custom_role"
@@ -346,7 +345,7 @@ describe("console app StreamVox", () => {
 
       render(<App />);
 
-      fireEvent.click(await screen.findByText("StreamVox"));
+      fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
       fireEvent.click(await screen.findByRole("button", { name: "设为默认音色 trial_role" }));
 
       await waitFor(() => {
@@ -370,6 +369,7 @@ describe("console app StreamVox", () => {
       });
 
       fireEvent.click(screen.getByRole("button", { name: "删除 trial_role" }));
+      fireEvent.click(await screen.findByRole("button", { name: "确认删除" }));
 
       await waitFor(() => {
         expect(fetchMock).toHaveBeenCalledWith(
@@ -387,7 +387,7 @@ describe("console app StreamVox", () => {
 
       render(<App />);
 
-      fireEvent.click(await screen.findByText("StreamVox"));
+      fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
       fireEvent.click(await screen.findByRole("button", { name: "更新到当前角色卡" }));
 
       await waitFor(() => {
@@ -412,7 +412,7 @@ describe("console app StreamVox", () => {
 
       render(<App />);
 
-      fireEvent.click(await screen.findByText("StreamVox"));
+      fireEvent.click(await screen.findByRole("button", { name: "语音与音色" }));
       const defaultRoleRow = (await screen.findByRole("heading", { name: "demo_role" })).closest("article");
       const trialRoleRow = screen.getByRole("heading", { name: "trial_role" }).closest("article");
 

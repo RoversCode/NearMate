@@ -93,7 +93,7 @@ describe("独立运行时初始化门禁", () => {
     renderGate();
     await screen.findByRole("dialog");
     await act(async () => window.dispatchEvent(new Event("focus")));
-    await screen.findByText("暂时无法读取初始化进度。正在重新连接本机服务。");
+    await screen.findByText("暂时无法读取初始化进度，正在重新连接 NearMate 本地服务。");
     expect(screen.getByText(initial.message)).toBeTruthy();
     expect(screen.queryByText("private detail")).toBeNull();
     fetchMock.mockResolvedValue(reply({ ...initial, revision: 2, state: "ready", phase: "ready" }));
@@ -136,5 +136,132 @@ describe("独立运行时初始化门禁", () => {
     await act(async () => { vi.advanceTimersByTime(60000); await Promise.resolve(); });
     expect(fetchMock.mock.calls.length).toBeGreaterThan(afterDisconnect);
     vi.useRealTimers();
+  });
+
+  it("失败态展示专属文案与排障外链，初始化中展示四阶段进度", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply(initial)));
+    renderGate();
+    await screen.findByRole("list", { name: "初始化阶段进度" });
+    expect(screen.getByText("必要组件准备完成后会自动继续。")).toBeTruthy();
+
+    await act(async () => emit({ ...initial, revision: 2, state: "failed", phase: "failed", retryable: false, message: "本地组件初始化失败" }));
+    expect(screen.queryByText("必要组件准备完成后会自动继续。")).toBeNull();
+    expect(screen.getByRole("link", { name: "查看常见问题与排查方法" })).toBeTruthy();
+  });
+
+  it("就绪后正常态不渲染空断线横幅，断线仅展示轻量顶部提醒且不卸载业务页面", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(reply({ ...initial, state: "ready", phase: "ready" }))
+      .mockRejectedValue(new TypeError("offline"));
+    vi.stubGlobal("fetch", fetchMock);
+    renderGate();
+    await screen.findByRole("button", { name: "控制台操作" });
+    expect(screen.queryByRole("button", { name: "重新检查" })).toBeNull();
+
+    await act(async () => sockets[0].emitClose());
+    expect(await screen.findByText("暂时无法读取初始化进度，正在重新连接 NearMate 本地服务。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "控制台操作" })).toBeTruthy();
+  });
+
+  it("外层壳层接管 ready 态断线提示时，正常上报 null、断线上报错误、恢复后重新上报 null", async () => {
+    const onReadyConnectionErrorChange = vi.fn();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(reply({ ...initial, state: "ready", phase: "ready" }))
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue(reply({ ...initial, state: "ready", phase: "ready" }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(
+      <RuntimeInitializationGate onReadyConnectionErrorChange={onReadyConnectionErrorChange}>
+        <button>控制台操作</button>
+      </RuntimeInitializationGate>
+    );
+    await screen.findByRole("button", { name: "控制台操作" });
+    expect(onReadyConnectionErrorChange).toHaveBeenLastCalledWith(null, expect.any(Function));
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => sockets[0].emitClose());
+      expect(screen.queryByText("暂时无法读取初始化进度，正在重新连接 NearMate 本地服务。")).toBeNull();
+      expect(onReadyConnectionErrorChange).toHaveBeenLastCalledWith(
+        "暂时无法读取初始化进度，正在重新连接 NearMate 本地服务。",
+        expect.any(Function)
+      );
+
+      // 等待退避重连建立新 WebSocket，并在新连接打开后触发恢复读取。
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+      });
+      expect(sockets.length).toBeGreaterThan(1);
+      await act(async () => {
+        sockets[sockets.length - 1].emitOpen();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onReadyConnectionErrorChange).toHaveBeenLastCalledWith(null, expect.any(Function));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("断线期间发起的挂起读取在 WebSocket 推回相同版本快照后才失败时，不会误置回假重连态", async () => {
+    const onReadyConnectionErrorChange = vi.fn();
+    const readySnapshot = { ...initial, state: "ready" as const, phase: "ready" as const };
+    let rejectDisconnectRead!: (reason: unknown) => void;
+    let callCount = 0;
+    const fetchMock = vi.fn(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return Promise.resolve(reply(readySnapshot));
+      }
+      if (callCount === 2) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectDisconnectRead = reject;
+        });
+      }
+      return Promise.resolve(reply(readySnapshot));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <RuntimeInitializationGate onReadyConnectionErrorChange={onReadyConnectionErrorChange}>
+        <button>控制台操作</button>
+      </RuntimeInitializationGate>
+    );
+    await screen.findByRole("button", { name: "控制台操作" });
+
+    // 1. WebSocket 断线触发第二次 HTTP read（仍挂起未返回）。
+    vi.useFakeTimers();
+    try {
+      await act(async () => sockets[0].emitClose());
+      expect(callCount).toBe(2);
+
+      // 2. 退避重连建立新 WebSocket 连接，并推回完全相同 (runtime_id, revision) 的 ready 快照。
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+      });
+      expect(sockets.length).toBeGreaterThan(1);
+      const reconnectedSocket = sockets[sockets.length - 1];
+      await act(async () => {
+        reconnectedSocket.emitOpen();
+        reconnectedSocket.emitMessage({
+          type: "runtime.initialization_changed",
+          payload: readySnapshot
+        });
+      });
+      expect(onReadyConnectionErrorChange).toHaveBeenLastCalledWith(null, expect.any(Function));
+
+      // 3. 断线瞬间发出的旧 HTTP read 迟到报错，不能把已恢复的连接重新打回错误重连态。
+      await act(async () => {
+        rejectDisconnectRead(new TypeError("Failed to fetch"));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(onReadyConnectionErrorChange).toHaveBeenLastCalledWith(null, expect.any(Function));
+      expect(callCount).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

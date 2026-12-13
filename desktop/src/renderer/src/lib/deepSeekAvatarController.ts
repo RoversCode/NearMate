@@ -6,6 +6,14 @@ type ParameterValues = Readonly<Record<string, number>>;
 
 // 只有吹泡泡会占用独立嘴部美术；说话时跳过它，其他动作仍由原有口型控制器驱动嘴巴。
 const REACTIONS: readonly Reaction[] = ["Hammer", "Selfie", "SelfieQuick", "Ketchup", "BubbleGum", "SprayWater", "OpenCase"];
+// 这些名称直接来自 c_0120.model3.json，交给引擎按名称懒加载对应的 exp3 文件。
+const EXPRESSIONS: readonly string[] = [
+  "脸红", "爱心眼", "星星眼", "情绪花花", "心跳", "开心兴奋", "悲伤", "大哭", "生气", "晕晕",
+  "流汗", "问号", "感叹号", "阴暗", "调皮", "闭眼口水", "吐魂", "吐舌", "呆呆眼", "冒爱心",
+  "圆眼镜", "方眼镜", "椭圆眼镜", "墨镜", "头箍", "单边马尾", "蝴蝶结贴纸", "猫猫贴纸", "兔兔贴纸",
+  "头顶鲸", "鲸鱼放桌上", "桌面巴菲", "蛋包饭", "桌面粉魔爪", "魔爪换色", "双手比耶", "喵喵手",
+  "手机换色", "深色桌布", "画笔", "橡皮", "撤回", "点菜按下", "挤番茄酱"
+];
 const STATE_PARAMETERS: Partial<Record<CompanionDisplayState, ParameterValues>> = {
   listening: { ParamCheek16: 1 },
   thinking: { ParamCheek74: 1 },
@@ -20,6 +28,7 @@ type ReactionModel = {
   autoFocus: boolean;
   autoHitTest: boolean;
   motion(group: string, index: number, priority: number, options: { loop: boolean }): Promise<boolean>;
+  expression?(id?: number | string): Promise<boolean>;
   internalModel: {
     getIdSafe(id: string): unknown;
     on(event: "beforeModelUpdate", listener: () => void): unknown;
@@ -34,6 +43,10 @@ type ReactionModel = {
       stopAllMotions(): void;
       on(event: "motionFinish", listener: () => void): unknown;
       off(event: "motionFinish", listener: () => void): unknown;
+      expressionManager?: {
+        resetExpression(): void;
+        definitions?: readonly unknown[];
+      };
     };
   };
 };
@@ -53,6 +66,7 @@ type ActiveReaction = {
 
 type ControllerOptions = {
   reportDiagnostic?(level: "warn", message: string, details?: unknown): void;
+  onExpressionStateChanged?(activeExpressionName: string | null): void;
 };
 
 /**
@@ -66,6 +80,9 @@ export class DeepSeekAvatarController {
   private generation = 0;
   private reaction: ActiveReaction | null = null;
   private nextReactionIndex = 0;
+  private nextExpressionIndex = 0;
+  private activeExpressionName: string | null = null;
+  private expressionGeneration = 0;
   private pendingStart: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: ControllerOptions = {}) {}
@@ -97,13 +114,95 @@ export class DeepSeekAvatarController {
       autoFocus: model.autoFocus,
       autoHitTest: model.autoHitTest
     };
-    // 鼠标跟随和引擎自动点按会与 NearMate 的拖动、聊天入口及动作状态争用同一个模型。
-    model.autoFocus = false;
+    this.nextExpressionIndex = 0;
+    this.activeExpressionName = null;
+    this.expressionGeneration += 1;
+    // 保留引擎的鼠标跟随，让大肥鱼会自然转头；关闭自动点按，点击和拖动仍由 NearMate 自己的热区处理。
+    model.autoFocus = true;
     model.autoHitTest = false;
     internal.on("beforeModelUpdate", this.applyPresentation);
     internal.motionManager.on("motionFinish", this.handleMotionFinished);
     this.restorePose();
     return true;
+  }
+
+  /**
+   * 判断当前已提交的大肥鱼是否真的挂载了可用的 exp3 表情管理器。
+   *
+   * @returns 同时具备 expression 方法和至少一个模型表情定义时返回 true。
+   */
+  supportsExpressions(): boolean {
+    const binding = this.binding;
+    const definitions = binding?.model.internalModel.motionManager.expressionManager?.definitions;
+    return typeof binding?.model.expression === "function" && (definitions?.length ?? 0) > 0;
+  }
+
+  /**
+   * 循环播放模型内置的下一个表情，一轮结束后回到默认表情，避免用户无法取消常驻 exp3 覆盖。
+   *
+   * Returns:
+   *   切换后的表情名称；恢复为默认表情或能力不可用时返回 null。
+   */
+  playNextExpression(): string | null {
+    const binding = this.binding;
+    if (!binding || !this.supportsExpressions()) {
+      return null;
+    }
+
+    const totalSlots = EXPRESSIONS.length + 1;
+    const slot = this.nextExpressionIndex++ % totalSlots;
+    // 最后一档回到默认表情，让连续点按也能闭环收回。
+    if (slot === EXPRESSIONS.length) {
+      this.resetExpression();
+      return null;
+    }
+
+    const expressionName = EXPRESSIONS[slot];
+    const generation = ++this.expressionGeneration;
+    const expression = binding.model.expression;
+    if (typeof expression !== "function") {
+      return null;
+    }
+
+    this.activeExpressionName = expressionName;
+    void expression.call(binding.model, expressionName).then(succeeded => {
+      if (!this.isCurrentExpression(binding, generation)) {
+        return;
+      }
+      if (!succeeded) {
+        this.activeExpressionName = null;
+        this.options.onExpressionStateChanged?.(null);
+        this.options.reportDiagnostic?.("warn", "avatar.expression_failed", { expressionName });
+      }
+    }).catch(error => {
+      if (this.isCurrentExpression(binding, generation)) {
+        this.activeExpressionName = null;
+        this.options.onExpressionStateChanged?.(null);
+        this.options.reportDiagnostic?.("warn", "avatar.expression_failed", { expressionName, error });
+      }
+    });
+    return expressionName;
+  }
+
+  /**
+   * 立即恢复大肥鱼默认表情，并重置表情轮换位置。
+   */
+  resetExpression(): void {
+    const binding = this.binding;
+    this.expressionGeneration += 1;
+    this.activeExpressionName = null;
+    this.nextExpressionIndex = 0;
+    if (!binding || binding.model.destroyed) {
+      return;
+    }
+    binding.model.internalModel.motionManager.expressionManager?.resetExpression();
+  }
+
+  /**
+   * 返回当前手动开启的表情名称；处于默认表情时返回 null。
+   */
+  getActiveExpressionName(): string | null {
+    return this.activeExpressionName;
   }
 
   /**
@@ -240,6 +339,9 @@ export class DeepSeekAvatarController {
   private releaseBinding(): void {
     this.generation += 1;
     this.reaction = null;
+    this.activeExpressionName = null;
+    this.nextExpressionIndex = 0;
+    this.expressionGeneration += 1;
     this.pendingStart = Promise.resolve();
     const binding = this.binding;
     if (!binding) return;
@@ -248,9 +350,14 @@ export class DeepSeekAvatarController {
     internal.motionManager.off("motionFinish", this.handleMotionFinished);
     this.restorePose();
     if (!binding.model.destroyed) {
+      internal.motionManager.expressionManager?.resetExpression();
       binding.model.autoFocus = binding.autoFocus;
       binding.model.autoHitTest = binding.autoHitTest;
     }
     this.binding = null;
+  }
+
+  private isCurrentExpression(binding: BoundModel, generation: number): boolean {
+    return this.binding === binding && !binding.model.destroyed && this.expressionGeneration === generation;
   }
 }

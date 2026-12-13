@@ -140,8 +140,8 @@ describe("AvatarDragSurface", () => {
       dragSurface.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
-    expect(onDragStart).toHaveBeenCalledWith({ screenX: 300, screenY: 340 });
-    expect(onDragEnd).toHaveBeenCalledOnce();
+    expect(onDragStart).not.toHaveBeenCalled();
+    expect(onDragEnd).not.toHaveBeenCalled();
     expect(onTap).toHaveBeenCalledOnce();
   });
 
@@ -202,5 +202,68 @@ describe("AvatarDragSurface", () => {
     });
 
     expect(onTap).not.toHaveBeenCalled();
+  });
+
+  it("拖拽途中因系统切焦丢失指针捕获或窗外松开左键时主动结束拖拽，回到窗口上方不再无按键粘连移动", () => {
+    const onDragStart = vi.fn();
+    const onDragMove = vi.fn();
+    const onDragEnd = vi.fn();
+
+    act(() => {
+      root.render(
+        <AvatarDragSurface
+          bounds={{ x: 10, y: 20, width: 120, height: 180 }}
+          onDragStart={onDragStart}
+          onDragMove={onDragMove}
+          onDragEnd={onDragEnd}
+        />
+      );
+    });
+
+    const dragSurface = container.querySelector(".avatar-drag-surface") as HTMLDivElement;
+    dragSurface.setPointerCapture = vi.fn();
+    dragSurface.releasePointerCapture = vi.fn();
+
+    act(() => {
+      dragSurface.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          pointerId: 11,
+          screenX: 300,
+          screenY: 340
+        })
+      );
+      dragSurface.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          buttons: 1,
+          pointerId: 11,
+          screenX: 340,
+          screenY: 380
+        })
+      );
+      dragSurface.dispatchEvent(
+        new PointerEvent("lostpointercapture", {
+          bubbles: true,
+          pointerId: 11
+        })
+      );
+      // 模拟用户在窗外松手后仅把鼠标移回虚拟形象上方（buttons = 0）。
+      dragSurface.dispatchEvent(
+        new PointerEvent("pointermove", {
+          bubbles: true,
+          buttons: 0,
+          pointerId: 11,
+          screenX: 390,
+          screenY: 420
+        })
+      );
+    });
+
+    expect(onDragStart).toHaveBeenCalledOnce();
+    expect(onDragMove).toHaveBeenCalledOnce();
+    expect(onDragEnd).toHaveBeenCalledOnce();
   });
 });

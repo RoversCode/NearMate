@@ -188,6 +188,87 @@ describe("ChatComposer", () => {
 
     expect(onSelectFiles).toHaveBeenCalledWith([file]);
   });
+
+  it("中文输入法组合期按 Enter 不会误发半截消息", async () => {
+    const onSubmit = vi.fn(async () => undefined);
+    await act(async () => {
+      root.render(
+        <ChatComposer
+          errorMessage={null}
+          onSubmit={onSubmit}
+        />
+      );
+    });
+    const textarea = container.querySelector("textarea")!;
+    act(() => {
+      textarea.value = "nihao";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const composingEnter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      isComposing: true
+    });
+    await act(async () => {
+      textarea.dispatchEvent(composingEnter);
+      await Promise.resolve();
+    });
+
+    expect(composingEnter.defaultPrevented).toBe(false);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("粘贴本地文件优先走文件挂载入口而不误走图片失败分支", async () => {
+    const file = new File(["pdf"], "合同.pdf", { type: "application/pdf" });
+    const onPasteFiles = vi.fn(async () => true);
+    const onPasteImage = vi.fn(async () => undefined);
+    await act(async () => {
+      root.render(
+        <ChatComposer
+          errorMessage={null}
+          onPasteFiles={onPasteFiles}
+          onPasteImage={onPasteImage}
+          onSubmit={vi.fn()}
+        />
+      );
+    });
+    const textarea = container.querySelector("textarea")!;
+    const pasteEvent = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(pasteEvent, "clipboardData", {
+      value: {
+        files: [file],
+        getData: () => ""
+      }
+    });
+
+    await act(async () => {
+      textarea.dispatchEvent(pasteEvent);
+      await Promise.resolve();
+    });
+
+    expect(onPasteFiles).toHaveBeenCalledWith([file]);
+    expect(onPasteImage).not.toHaveBeenCalled();
+  });
+
+  it("已挂载本轮材料但未填正文时给出引导占位和发送禁用说明", async () => {
+    await act(async () => {
+      root.render(
+        <ChatComposer
+          errorMessage={null}
+          hasStagedMaterials
+          onSubmit={vi.fn()}
+        />
+      );
+    });
+
+    const textarea = container.querySelector("textarea")!;
+    const submitButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(textarea.placeholder).toContain("材料");
+    expect(submitButton.disabled).toBe(true);
+    expect(submitButton.title).toContain("材料");
+  });
 });
 
 function makePasteEvent(text: string): ClipboardEvent {

@@ -85,6 +85,12 @@ vi.mock("electron", () => ({
     getFileIcon: vi.fn(),
     getPath: vi.fn(() => "G:\\UserData")
   },
+  BrowserWindow: {
+    getFocusedWindow: vi.fn(() => null)
+  },
+  Notification: Object.assign(vi.fn(), {
+    isSupported: vi.fn(() => false)
+  }),
   clipboard: {
     readText: vi.fn(() => ""),
     readImage: vi.fn(() => ({
@@ -239,6 +245,7 @@ function registerShellIpcHandlers(input: ShellIpcTestInput): void {
       notifyMaterialWarning: vi.fn(),
       notifyMaterialRemoved: vi.fn(),
       notifyMaterialPreflightFailures: vi.fn(),
+      notifySelectionFallbackIfHidden: vi.fn(),
       currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
       clearFailureReport: vi.fn()
     },
@@ -900,7 +907,7 @@ describe("registerShellIpcHandlers", () => {
         display_name: "选中文本.txt",
         path: "G:\\materials\\selected-text.txt",
       }
-    ]);
+    ], { feedbackTarget: "chat" });
     expect(turnSubmission.submitTurn).not.toHaveBeenCalled();
   });
 
@@ -918,6 +925,7 @@ describe("registerShellIpcHandlers", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 1, report: null })),
         clearFailureReport
       }
@@ -947,6 +955,7 @@ describe("registerShellIpcHandlers", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved: vi.fn(),
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 1, report: null })),
         clearFailureReport
       }
@@ -984,6 +993,7 @@ describe("registerShellIpcHandlers", () => {
         notifyMaterialWarning: vi.fn(),
         notifyMaterialRemoved,
         notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
         currentFailureReport: vi.fn(() => ({ revision: 0, report: null })),
         clearFailureReport: vi.fn()
       }
@@ -1089,5 +1099,223 @@ describe("registerShellIpcHandlers", () => {
     expect(electronMock.ipcMain.invoke("environment:prepare-text")).toEqual({ accepted: true });
 
     expect(prepareTextSnapshot).toHaveBeenCalledOnce();
+  });
+
+  it("拖拽提交本地文件夹路径时自动归一为 dragged_folder，文件仍保持 dragged_file", async () => {
+    const { mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const rootDir = mkdtempSync(join(tmpdir(), "nearmate-drag-kind-"));
+    const realSubDir = join(rootDir, "real-folder");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(realSubDir);
+    const linkedDir = join(rootDir, "linked-folder");
+    symlinkSync(realSubDir, linkedDir, process.platform === "win32" ? "junction" : "dir");
+    const sampleFile = join(rootDir, "notes.md");
+    writeFileSync(sampleFile, "hello", "utf8");
+    const add = vi.fn(async () => ({
+      materialContext: {
+        revision: 1,
+        turn_material_context: { staged_materials: [], active: null },
+        recent_materials: []
+      },
+      feedback: null
+    }));
+
+    try {
+      registerShellIpcHandlers({
+        getRuntime: () => createRuntime() as never,
+        avatarInteraction: createAvatarInteraction() as never,
+        aecSidecarSupervisor: { start: vi.fn() },
+        turnSubmission: createTurnSubmission(),
+        materialCommands: {
+          add,
+          remove: vi.fn(),
+          clear: vi.fn(),
+          forgetRecent: vi.fn()
+        }
+      });
+
+      await electronMock.ipcMain.invoke("materials:add-staged", undefined, {
+        items: [
+          {
+            kind: "dragged_file",
+            source: "drag_drop",
+            display_name: "project",
+            path: rootDir
+          },
+          {
+            kind: "dragged_file",
+            source: "drag_drop",
+            display_name: "linked-folder",
+            path: linkedDir
+          },
+          {
+            kind: "dragged_file",
+            source: "drag_drop",
+            display_name: "notes.md",
+            path: sampleFile
+          }
+        ]
+      });
+
+      expect(add).toHaveBeenCalledWith([
+        expect.objectContaining({ kind: "dragged_folder", path: rootDir }),
+        expect.objectContaining({ kind: "dragged_folder", path: linkedDir }),
+        expect.objectContaining({ kind: "dragged_file", path: sampleFile })
+      ], { feedbackTarget: "chat" });
+
+      // 虚拟形象窗口触发拖拽时返回 avatar 引导目标，聊天窗口触发时返回 chat 引导目标。
+      add.mockClear();
+      await electronMock.ipcMain.invoke("materials:add-staged", {
+        sender: { windowKind: "avatar", once: vi.fn(), removeListener: vi.fn(), isDestroyed: () => false }
+      }, {
+        items: [
+          {
+            kind: "dragged_file",
+            source: "drag_drop",
+            display_name: "notes.md",
+            path: sampleFile
+          }
+        ]
+      });
+      expect(add).toHaveBeenCalledWith([
+        expect.objectContaining({ kind: "dragged_file", path: sampleFile })
+      ], { feedbackTarget: "avatar" });
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+
+  it("materials:clear-failure-report 会清理当前材料失败报告，avatar:toggle-chat 转发聊天开关", async () => {
+    const clearFailureReport = vi.fn();
+    const toggleChat = vi.fn();
+    const openChat = vi.fn();
+    const runtime = {
+      ...createRuntime(),
+      chatLifecycle: {
+        currentMode: () => "collapsed" as const,
+        openChat,
+        toggleChat,
+        hideChat: vi.fn(),
+        setRendererMode: vi.fn(),
+        reclampIfVisible: vi.fn(),
+        initializeHidden: vi.fn()
+      }
+    };
+
+    registerShellIpcHandlers({
+      getRuntime: () => runtime as never,
+      avatarInteraction: createAvatarInteraction() as never,
+      aecSidecarSupervisor: { start: vi.fn() },
+      turnSubmission: createTurnSubmission(),
+      materialFeedback: {
+        notifyMaterialAdmission: vi.fn(),
+        notifyMaterialProgress: vi.fn(),
+        notifyMaterialWarning: vi.fn(),
+        notifyMaterialRemoved: vi.fn(),
+        notifyMaterialPreflightFailures: vi.fn(),
+        notifySelectionFallbackIfHidden: vi.fn(),
+        currentFailureReport: vi.fn(() => ({ revision: 1, report: null })),
+        clearFailureReport
+      }
+    });
+
+    expect(electronMock.ipcMain.invoke("materials:clear-failure-report")).toEqual({ accepted: true });
+    expect(clearFailureReport).toHaveBeenCalledOnce();
+
+    electronMock.ipcMain.emit("avatar:toggle-chat");
+    expect(toggleChat).toHaveBeenCalledOnce();
+
+    const validRequestId = "123e4567-e89b-42d3-a456-426614174010";
+    // 后台自动触发的权限请求在 NearMate 无焦点且聊天窗收起时不强弹聊天窗抢焦点。
+    electronMock.ipcMain.emit("avatar:open-background-agent-interaction", undefined, {
+      requestId: validRequestId,
+      autoTriggered: true
+    });
+    expect(openChat).not.toHaveBeenCalled();
+
+    // 用户主动点击待答气泡时立刻聚焦打开对应交互卡。
+    electronMock.ipcMain.emit("avatar:open-background-agent-interaction", undefined, {
+      requestId: validRequestId
+    });
+    expect(openChat).toHaveBeenCalledWith({ focus: true, requestId: validRequestId });
+  });
+
+  it("虚拟形象隐藏态收到后台权限系统通知时，点击通知会读取最新运行时先召回虚拟形象再展开聊天", async () => {
+    const { Notification } = await import("electron");
+    const notificationListeners = new Map<string, () => void>();
+    const showSpy = vi.fn();
+    vi.mocked(Notification.isSupported).mockReturnValueOnce(true);
+    vi.mocked(Notification).mockImplementationOnce((() => ({
+      on: vi.fn((event: string, listener: () => void) => {
+        notificationListeners.set(event, listener);
+      }),
+      show: showSpy
+    })) as never);
+
+    let summonMode: "passive_visible" | "hidden" | "summoned_topmost" = "hidden";
+    const summonCompanionEntry = vi.fn(() => {
+      summonMode = "summoned_topmost";
+      return summonMode;
+    });
+    const rebuiltOpenChat = vi.fn();
+    const initialRuntime = {
+      ...createRuntime(),
+      chatLifecycle: {
+        currentMode: () => "collapsed" as const,
+        openChat: vi.fn(),
+        toggleChat: vi.fn(),
+        hideChat: vi.fn(),
+        setRendererMode: vi.fn(),
+        reclampIfVisible: vi.fn(),
+        initializeHidden: vi.fn()
+      }
+    };
+    const rebuiltRuntime = {
+      ...createRuntime(),
+      controller: {
+        ...initialRuntime.controller,
+        getAvatarSummonMode: vi.fn(() => summonMode)
+      },
+      companionSummonController: {
+        toggleCompanionEntryVisibility: vi.fn(() => summonMode),
+        summonCompanionEntry
+      },
+      chatLifecycle: {
+        currentMode: () => "collapsed" as const,
+        openChat: rebuiltOpenChat,
+        toggleChat: vi.fn(),
+        hideChat: vi.fn(),
+        setRendererMode: vi.fn(),
+        reclampIfVisible: vi.fn(),
+        initializeHidden: vi.fn()
+      }
+    };
+    let activeRuntime: typeof initialRuntime | typeof rebuiltRuntime = initialRuntime;
+
+    registerShellIpcHandlers({
+      getRuntime: () => activeRuntime as never,
+      avatarInteraction: createAvatarInteraction() as never,
+      aecSidecarSupervisor: { start: vi.fn() },
+      turnSubmission: createTurnSubmission()
+    });
+
+    const validRequestId = "123e4567-e89b-42d3-a456-426614174011";
+    electronMock.ipcMain.emit("avatar:open-background-agent-interaction", undefined, {
+      requestId: validRequestId,
+      autoTriggered: true
+    });
+    expect(showSpy).toHaveBeenCalledOnce();
+
+    // 模拟系统通知弹出后窗口壳曾重建，点击通知必须操作最新 runtime 并先解除 hidden 门禁。
+    activeRuntime = rebuiltRuntime;
+    notificationListeners.get("click")?.();
+
+    expect(summonCompanionEntry).toHaveBeenCalledOnce();
+    expect(rebuiltOpenChat).toHaveBeenCalledWith({ focus: true, requestId: validRequestId });
+    expect(summonCompanionEntry.mock.invocationCallOrder[0]).toBeLessThan(
+      rebuiltOpenChat.mock.invocationCallOrder[0]
+    );
   });
 });

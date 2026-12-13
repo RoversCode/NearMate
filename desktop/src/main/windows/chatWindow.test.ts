@@ -36,7 +36,8 @@ describe("createChatWindow", () => {
       expect.objectContaining({
         transparent: true,
         frame: false,
-        skipTaskbar: true
+        skipTaskbar: false,
+        title: "NearMate 聊天"
       })
     );
     expect(window.setAlwaysOnTop).not.toHaveBeenCalled();

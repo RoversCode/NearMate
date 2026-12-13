@@ -5,7 +5,7 @@ import {
   type QWeatherApiKeyPayload,
   isBootstrapStatus
 } from "../contracts/bootstrap";
-import { fetchJson, postJson, putJson, readHttpErrorDetail } from "../httpClient";
+import { deleteJson, fetchJson, normalizeFetchError, postJson, putJson, readHttpErrorDetail } from "../httpClient";
 import {
   parseTtsCapabilities,
   parseTtsConfiguration,
@@ -137,7 +137,12 @@ export async function saveTtsConfiguration(baseUrl: string, payload: TtsConfigur
 }
 
 export async function fetchTtsPreview(baseUrl: string, taskId: string): Promise<Blob> {
-  const response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/bootstrap/tts/tasks/${encodeURIComponent(taskId)}/preview`);
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl.replace(/\/$/, "")}/api/bootstrap/tts/tasks/${encodeURIComponent(taskId)}/preview`);
+  } catch (error) {
+    throw normalizeFetchError(error, "读取试听失败");
+  }
   if (!response.ok) throw new Error(`读取试听失败：${await readHttpErrorDetail(response)}`);
   return response.blob();
 }
@@ -157,13 +162,18 @@ export async function initializeBootstrap(baseUrl: string, payload: BootstrapIni
 
   // 启动密钥接口的历史 Backend 版本可能返回空的 202；这里只关心提交是否成功，
   // 但失败时仍读取 FastAPI detail，不能退化成没有行动建议的 HTTP 状态码。
-  const response = await fetch(`${normalizedBaseUrl}/api/bootstrap/initialize`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify(payload)
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${normalizedBaseUrl}/api/bootstrap/initialize`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch (error) {
+    throw normalizeFetchError(error, "提交初始化信息失败");
+  }
   if (!response.ok) {
     throw new Error(`提交初始化信息失败：${await readHttpErrorDetail(response)}`);
   }
@@ -188,6 +198,27 @@ export async function updateQWeatherApiKey(baseUrl: string, payload: QWeatherApi
   );
   if (!isBootstrapStatus(responsePayload)) {
     throw new Error("保存和风天气密钥失败：响应格式不符合控制台契约");
+  }
+  return responsePayload;
+}
+
+/**
+ * 清除已保存的和风天气服务配置。
+ *
+ * Args:
+ *   baseUrl: 控制面 HTTP 根地址。
+ *
+ * Returns:
+ *   清除后的最新初始化状态。
+ */
+export async function deleteQWeatherApiKey(baseUrl: string): Promise<BootstrapStatus> {
+  const responsePayload = await deleteJson<unknown>(
+    baseUrl,
+    "/api/service-keys/qweather",
+    "清除和风天气密钥失败"
+  );
+  if (!isBootstrapStatus(responsePayload)) {
+    throw new Error("清除和风天气密钥失败：响应格式不符合控制台契约");
   }
   return responsePayload;
 }

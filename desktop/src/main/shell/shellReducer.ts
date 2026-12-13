@@ -70,7 +70,8 @@ export function reduceShellState(state: ShellState, event: ShellEvent): ShellSta
       };
 
     case "avatar.visibility_toggle_requested":
-      if (state.summonMode !== "hidden") {
+      // 只有已经处于显式置顶态时再按才隐藏；被动展示可能被其他窗口遮挡，首次按键应先置顶找回。
+      if (state.summonMode === "summoned_topmost") {
         return {
           ...state,
           avatarMode: "pass_through_idle",
@@ -84,6 +85,24 @@ export function reduceShellState(state: ShellState, event: ShellEvent): ShellSta
         ...state,
         avatarMode: "pass_through_idle",
         summonMode: "summoned_topmost",
+        panelMode: "closed",
+        controlsVisible: false
+      };
+
+    case "avatar.summon_requested":
+      return {
+        ...state,
+        avatarMode: "pass_through_idle",
+        summonMode: "summoned_topmost",
+        panelMode: "closed",
+        controlsVisible: false
+      };
+
+    case "avatar.passive_requested":
+      return {
+        ...state,
+        avatarMode: "pass_through_idle",
+        summonMode: "passive_visible",
         controlsVisible: false
       };
 

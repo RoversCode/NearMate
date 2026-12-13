@@ -51,4 +51,16 @@ describe("calculatePanelPlacement", () => {
       y: 0
     });
   });
+
+  it("左右两侧空间都不足或处于副屏边缘时，横向位置会被夹在当前显示器工作区内", () => {
+    const placement = calculatePanelPlacement({
+      avatarAnchorBounds: { x: 2100, y: 120, width: 200, height: 320 },
+      panelSize: { width: 380, height: 560 },
+      displayBounds: { x: 1920, y: 0, width: 500, height: 900 },
+      gap: 16
+    });
+
+    expect(placement.x).toBeGreaterThanOrEqual(1920);
+    expect(placement.x + 380).toBeLessThanOrEqual(1920 + 500);
+  });
 });

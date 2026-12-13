@@ -1,68 +1,23 @@
 import { useCallback, useRef } from "react";
 
-import type { BootstrapInitializePayload, BootstrapStatus, QWeatherApiKeyPayload } from "../api/contracts/bootstrap";
-import type {
-  CharacterCard,
-  CharacterCardClonePayload,
-  CharacterCardPayload,
-  CharacterCardStreamVoxExampleSet,
-  CharacterCardVoiceReferenceUploadResult
-} from "../api/contracts/characterCards";
+import type { BootstrapStatus } from "../api/contracts/bootstrap";
 import { normalizeConsoleSettings, type ConsoleSettings } from "../api/contracts/settings";
-import type { LlmConfigUpdatePayload } from "../api/contracts/llm";
-import type { StreamVoxConfigPayload, StreamVoxCreateRolePayload, StreamVoxPreviewRolePayload } from "../api/contracts/streamvox";
-import type { WakeResponseConfig, WakeResponseGeneratedTexts, WakeResponseItem } from "../api/contracts/wakeResponse";
 import type { ConsoleData } from "./consoleTypes";
 import { fetchSettings } from "../api/services/settings";
-import { useBootstrapActions } from "./useBootstrapActions";
+import { useBootstrapActions, type BootstrapActionsState } from "./useBootstrapActions";
 import type { ConsoleActionContext } from "./consoleActionTypes";
-import { useCharacterCardActions } from "./useCharacterCardActions";
-import { useStreamVoxActions } from "./useStreamVoxActions";
-import { useWakeResponseActions } from "./useWakeResponseActions";
+import { useCharacterCardActions, type CharacterCardActionsState } from "./useCharacterCardActions";
+import { useStreamVoxActions, type StreamVoxActionsState } from "./useStreamVoxActions";
+import { useWakeResponseActions, type WakeResponseActionsState } from "./useWakeResponseActions";
 
-export type ConsoleActionsController = {
-  isSavingBootstrap: boolean;
-  bootstrapSaveErrorMessage: string | null;
-  bootstrapSaveWarningMessage: string | null;
-  isSavingSettings: boolean;
-  settingsSaveErrorMessage: string | null;
-  isSavingCharacterCard: boolean;
-  characterCardSaveErrorMessage: string | null;
-  characterCardSaveWarningMessage: string | null;
-  isSavingStreamVox: boolean;
-  streamVoxSaveErrorMessage: string | null;
-  streamVoxSaveWarningMessage: string | null;
-  handleInitializeBootstrap: (payload: BootstrapInitializePayload) => Promise<boolean>;
-  handleSaveLlmConfig: (payload: LlmConfigUpdatePayload) => Promise<boolean>;
-  handleSaveQWeatherApiKey: (payload: QWeatherApiKeyPayload) => Promise<boolean>;
-  handleSaveSettings: (nextSettings: ConsoleSettings) => Promise<boolean>;
-  handleSaveCharacterCard: (card: CharacterCard) => Promise<CharacterCardPayload | null>;
-  handleActivateCharacterCard: (cardId: string) => Promise<void>;
-  handleUploadCharacterCardVoiceReference: (
-    cardId: string,
-    audioFile: File
-  ) => Promise<CharacterCardVoiceReferenceUploadResult>;
-  handleApplyCharacterCardVoice: (cardId: string) => Promise<void>;
-  handleCalibrateCharacterCardVoiceCaption: (cardId: string) => Promise<CharacterCardPayload>;
-  handleGenerateCharacterCardStreamVoxExamples: (
-    cardId: string,
-    targetModel: string,
-    card: CharacterCard
-  ) => Promise<CharacterCardStreamVoxExampleSet>;
-  handleDeleteWakeResponseItem: (cardId: string, itemId: string) => Promise<void>;
-  handleGenerateWakeResponse: (cardId: string) => Promise<WakeResponseGeneratedTexts>;
-  handleSynthesizeWakeResponse: (cardId: string, itemId: string, bucket: string, text: string) => Promise<WakeResponseItem>;
-  handleSaveWakeResponse: (cardId: string, config: WakeResponseConfig) => Promise<WakeResponseConfig>;
-  handleCloneCharacterCard: (payload: CharacterCardClonePayload) => Promise<void>;
-  handleUploadCharacterCardCover: (cardId: string, imageFile: File) => Promise<void>;
-  handleDeleteCharacterCardCover: (cardId: string) => Promise<void>;
-  handleSaveStreamVoxConfig: (payload: StreamVoxConfigPayload) => Promise<void>;
-  handleCreateStreamVoxRole: (payload: StreamVoxCreateRolePayload) => Promise<boolean>;
-  handlePreviewStreamVoxRole: (payload: StreamVoxPreviewRolePayload) => Promise<Blob | null>;
-  handleDeleteStreamVoxRole: (roleName: string) => Promise<void>;
-  handleCaptureStreamVoxVoiceToCharacterCard: () => Promise<void>;
-  refreshSettingsSnapshot: (candidateSettings?: ConsoleSettings) => Promise<ConsoleSettings | null>;
-};
+export type ConsoleActionsController =
+  BootstrapActionsState
+  & CharacterCardActionsState
+  & WakeResponseActionsState
+  & StreamVoxActionsState
+  & {
+    refreshSettingsSnapshot: (candidateSettings?: ConsoleSettings) => Promise<ConsoleSettings | null>;
+  };
 
 type ConsoleActionsProps = {
   baseUrl: string;

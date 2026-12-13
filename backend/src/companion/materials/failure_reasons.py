@@ -6,7 +6,7 @@ _FAILURE_REASON_TEXT = {
     "missing_path": "文件路径不存在",
     "metadata_unreadable": "无法读取文件元数据",
     "permission_denied": "没有文件读取权限",
-    "invalid_text_encoding": "文本不是有效的 UTF-8 编码",
+    "invalid_text_encoding": "文本不是有效的 UTF-8 编码，请另存为 UTF-8 编码后再发送",
     "io_error": "文件读写发生错误",
     "symlink_not_allowed": "不允许使用软链接",
     "not_regular_file": "路径不是普通文件",

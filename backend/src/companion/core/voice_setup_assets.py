@@ -65,6 +65,23 @@ def read_model_catalog(path: Path) -> dict[str, dict]:
     return result
 
 
+def _format_storage_size(size_bytes: int) -> str:
+    """把字节数格式化为面向用户的 GB 或 MB 文本。
+
+    Args:
+        size_bytes: 非负字节数。
+
+    Returns:
+        可读容量文本（例如 ``5.0 GB`` 或 ``512 MB``）。
+    """
+
+    gigabytes = size_bytes / (1024**3)
+    if gigabytes >= 1.0:
+        return f"{gigabytes:.1f} GB"
+    megabytes = max(1.0, size_bytes / (1024**2))
+    return f"{megabytes:.0f} MB"
+
+
 def validate_model_directory(directory: str, required_bytes: int = 0) -> Path:
     """确认用户选择的磁盘可写且能容纳下载缓存和模型暂存。
 
@@ -84,8 +101,12 @@ def validate_model_directory(directory: str, required_bytes: int = 0) -> Path:
     except OSError as error:
         raise ValueError("模型目录不可写，请选择其他目录") from error
     required = required_bytes
-    if shutil.disk_usage(path).free < required:
-        raise ValueError(f"磁盘空间不足，需要至少 {required} 字节用于模型与暂存文件")
+    available = shutil.disk_usage(path).free
+    if available < required:
+        raise ValueError(
+            f"所选目录所在磁盘剩余空间不足（当前可用 {_format_storage_size(available)}，"
+            f"至少需要 {_format_storage_size(required)} 用于模型与临时缓存），请清理磁盘或更换目录。"
+        )
     return path
 
 

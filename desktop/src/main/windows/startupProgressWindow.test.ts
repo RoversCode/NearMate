@@ -202,4 +202,49 @@ describe("startupProgressWindow", () => {
     expect(finished).toHaveBeenCalledOnce();
     progressWindow.close();
   });
+
+  it("启动窗口支持拖拽移动、最小化与用户取消启动回调", async () => {
+    const onUserCancel = vi.fn();
+    let hashListener: ((event: unknown, url: string) => void) | undefined;
+    let closeListener: ((event: { preventDefault(): void }) => void) | undefined;
+    const minimize = vi.fn();
+    const on = vi.fn((event: string, listener: (arg: { preventDefault(): void }) => void) => {
+      if (event === "close") {
+        closeListener = listener;
+      }
+    });
+    (latestWindow as unknown as { minimize: typeof minimize; on: typeof on }).minimize = minimize;
+    (latestWindow as unknown as { minimize: typeof minimize; on: typeof on }).on = on;
+    (latestWindow.webContents as unknown as { on: ReturnType<typeof vi.fn> }).on = vi.fn(
+      (event: string, listener: (event: unknown, url: string) => void) => {
+        if (event === "did-navigate-in-page") {
+          hashListener = listener;
+        }
+      }
+    );
+
+    const { BrowserWindow } = await import("electron");
+    const progressWindow = createStartupProgressWindow({ onUserCancel });
+
+    expect(vi.mocked(BrowserWindow)).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        minimizable: true,
+        closable: true,
+        skipTaskbar: false
+      })
+    );
+    const html = decodeURIComponent(String(latestWindow.loadURL.mock.calls[0][0]).split(",").slice(1).join(","));
+    expect(html).toContain("-webkit-app-region: drag");
+    expect(html).toContain('id="minimize-button"');
+    expect(html).toContain('id="cancel-button"');
+
+    hashListener?.({}, "data:text/html,#minimize-1");
+    expect(minimize).toHaveBeenCalledOnce();
+
+    const preventDefault = vi.fn();
+    closeListener?.({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(onUserCancel).toHaveBeenCalledOnce();
+    progressWindow.close();
+  });
 });

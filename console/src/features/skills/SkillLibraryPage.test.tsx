@@ -225,6 +225,87 @@ describe("skill library page", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByText("FFmpeg 格式转换")).toBeTruthy();
   });
+
+  it("支持手动重新检测依赖、点击汇总卡快捷筛选、在详情弹窗中直接开关，以及空列表隐藏筛选栏", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      if (init?.method === "PATCH") {
+        return jsonResponse(createSkillUpdateResponse(false), 202);
+      }
+      if (url.endsWith("/ffmpeg-convert")) {
+        return jsonResponse(createSkillDetail());
+      }
+      return jsonResponse(createSkillLibraryResponse());
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = render(<SkillLibraryPage baseUrl="http://127.0.0.1:8765" />);
+
+    expect(await screen.findByText("FFmpeg 格式转换")).toBeTruthy();
+
+    // 点击「依赖缺失」汇总卡一键筛选缺失依赖的 Skill。
+    fireEvent.click(screen.getByRole("button", { name: /依赖缺失/ }));
+    expect(screen.queryByText("FFmpeg 格式转换")).toBeNull();
+    expect(screen.getByText("图片文字提取")).toBeTruthy();
+    // 再次点击取消筛选，恢复全部。
+    fireEvent.click(screen.getByRole("button", { name: /依赖缺失/ }));
+    expect(screen.getByText("FFmpeg 格式转换")).toBeTruthy();
+
+    // 点击「重新检测」重新读取列表与依赖状态。
+    const callsBeforeRefresh = fetchMock.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "重新检测" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(callsBeforeRefresh + 1));
+
+    // 在详情弹窗内直接切换开关。
+    fireEvent.click(screen.getByRole("button", { name: "查看 FFmpeg 格式转换 详情" }));
+    const detailSwitch = await screen.findByRole("switch", { name: "在详情中关闭 FFmpeg 格式转换" });
+    fireEvent.click(detailSwitch);
+    await waitFor(() => {
+      expect(screen.getByRole("switch", { name: "在详情中开启 FFmpeg 格式转换" })).toBeTruthy();
+    });
+    unmount();
+
+    // 空列表不渲染搜索与分类栏。
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(createSkillLibraryResponse({ skills: [] }))));
+    render(<SkillLibraryPage baseUrl="http://127.0.0.1:8765" />);
+    expect(await screen.findByText("当前还没有可展示的产品 Skill。")).toBeTruthy();
+    expect(screen.queryByPlaceholderText("搜索名称、能力、分类或 ID")).toBeNull();
+  });
+
+  it("已有列表快照时重新检测失败仍展示可重试错误条且不永久锁死开关，弹窗内同步展示开关冲突错误", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse(createSkillLibraryResponse()))
+      .mockResolvedValueOnce(new Response("", { status: 503 }))
+      .mockResolvedValueOnce(jsonResponse(createSkillDetail()))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            detail: {
+              code: "skill_revision_conflict",
+              message: "Skill 设置版本已变化"
+            }
+          },
+          409
+        )
+      )
+      .mockResolvedValueOnce(jsonResponse(createSkillLibraryResponse({ revision: 12 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SkillLibraryPage baseUrl="http://127.0.0.1:8765" />);
+    expect(await screen.findByText("FFmpeg 格式转换")).toBeTruthy();
+
+    // 重新检测返回 503 时必须展示可重试错误，且已有列表开关不得被永久置灰锁死。
+    fireEvent.click(screen.getByRole("button", { name: "重新检测" }));
+    expect(await screen.findByText("读取技能库失败：HTTP 503")).toBeTruthy();
+    const listSwitch = screen.getByRole("switch", { name: "关闭 FFmpeg 格式转换" }) as HTMLButtonElement;
+    expect(listSwitch.disabled).toBe(false);
+
+    // 打开详情弹窗并在弹窗内切换触发 409 冲突时，模态窗内部本身必须能看到错误横幅。
+    fireEvent.click(screen.getByRole("button", { name: "查看 FFmpeg 格式转换 详情" }));
+    const dialog = await screen.findByRole("dialog", { name: "FFmpeg 格式转换" });
+    fireEvent.click(within(dialog).getByRole("switch", { name: "在详情中关闭 FFmpeg 格式转换" }));
+    expect(await within(dialog).findByText("关闭 Skill 失败：Skill 设置版本已变化")).toBeTruthy();
+  });
 });
 
 /** 构造带 JSON Content-Type 的测试响应。 */
@@ -235,11 +316,11 @@ function jsonResponse(payload: object, status = 200): Response {
   });
 }
 
-/** 从汇总定义列表中读取指定指标的数字。 */
+/** 从汇总筛选按钮组中读取指定指标的数字。 */
 function getSummaryValue(label: string): string | null {
-  const summaryLabel = screen.getAllByText(label).find(element => element.tagName === "DT");
-  if (summaryLabel?.parentElement === null || summaryLabel?.parentElement === undefined) {
+  const valueNode = document.querySelector(`[data-summary-value="${label}"]`);
+  if (valueNode === null) {
     throw new Error(`找不到技能库汇总指标：${label}`);
   }
-  return within(summaryLabel.parentElement).getByRole("definition").textContent;
+  return valueNode.textContent;
 }

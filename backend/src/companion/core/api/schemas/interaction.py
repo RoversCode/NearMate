@@ -47,7 +47,7 @@ class TextTurnReservationRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("message_text must not be empty")
+            raise ValueError("消息内容不能为空")
         return normalized_value
 
 
@@ -108,7 +108,7 @@ class TextTurnEditRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("message_text must not be empty")
+            raise ValueError("消息内容不能为空")
         return normalized_value
 
 
@@ -143,7 +143,7 @@ class EnvironmentSnapshotRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("environment snapshot fields must not be blank")
+            raise ValueError("现场环境快照字段不能为空")
         return normalized_value
 
     @field_validator(
@@ -172,9 +172,9 @@ class EnvironmentSnapshotRequest(BaseModel):
 
         is_voice_snapshot = self.reason == "voice_turn_started"
         if is_voice_snapshot and (self.request_id is None or self.turn_id is None):
-            raise ValueError("voice environment snapshot requires request_id and turn_id")
+            raise ValueError("语音现场环境快照缺少请求或轮次编号")
         if not is_voice_snapshot and (self.request_id is not None or self.turn_id is not None):
-            raise ValueError("text environment snapshot must not carry voice identifiers")
+            raise ValueError("文本现场环境快照不能携带语音编号")
         return self
 
 
@@ -208,7 +208,7 @@ class MaterialItemRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("material item fields must not be blank")
+            raise ValueError("材料条目的必要字段不能为空")
         return normalized_value
 
     @field_validator("path")
@@ -218,7 +218,7 @@ class MaterialItemRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("material path must not be blank")
+            raise ValueError("材料文件路径不能为空")
         return normalized_value
 
     @field_validator("managed_asset_id")
@@ -266,7 +266,7 @@ class RecentMaterialForgetRequest(BaseModel):
 
         normalized_path = value.strip()
         if not normalized_path:
-            raise ValueError("recent material path must not be blank")
+            raise ValueError("近期材料文件路径不能为空")
         return normalized_path
 
 

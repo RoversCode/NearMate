@@ -35,32 +35,78 @@
   cursor: pointer;
 }
 
-.panel-actions-button {
-  border: 0;
-  border-radius: 16px;
-  padding: 12px 16px;
-  background: linear-gradient(135deg, var(--accent-coral) 0%, #c8694a 100%);
-  color: white;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  transition: transform 150ms ease, opacity 150ms ease;
-}
-
-.panel-actions-button:hover {
-  transform: translateY(-1px);
-}
-
-.panel-actions-button:focus-visible {
-  outline: 2px solid rgba(223, 125, 87, 0.8);
-  outline-offset: 3px;
-}
-
 .panel-model-view {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
-  gap: 16px;
+  gap: 12px;
+}
+
+.panel-layout-footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.panel-secondary-button {
+  width: 100%;
+  border: 1px solid rgba(23, 48, 66, 0.14);
+  border-radius: 14px;
+  padding: 9px 14px;
+  background: rgba(255, 255, 255, 0.62);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.panel-secondary-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(23, 48, 66, 0.24);
+  color: var(--ink-strong);
+}
+
+.panel-secondary-button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+
+.panel-secondary-button:focus-visible,
+.panel-undo-button:focus-visible {
+  outline: 2px solid rgba(113, 168, 165, 0.8);
+  outline-offset: 2px;
+}
+
+.panel-reset-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid rgba(113, 168, 165, 0.34);
+  border-radius: 14px;
+  background: rgba(113, 168, 165, 0.12);
+  color: #2f6461;
+  font-size: 12px;
+}
+
+.panel-undo-button {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: rgba(47, 100, 97, 0.14);
+  color: #1f4f4c;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.panel-undo-button:hover {
+  background: rgba(47, 100, 97, 0.22);
 }
 
 @media (max-width: 780px) {

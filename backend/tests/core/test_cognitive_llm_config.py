@@ -128,3 +128,75 @@ def test_schema_v2_rejects_unknown_config_fields() -> None:
         LlmSettings.model_validate(invalid_payload)
     with pytest.raises(ValidationError, match="unexpected_field"):
         LlmConfigRequest.model_validate(invalid_payload)
+
+
+def test_url_normalization_handles_missing_scheme_and_completions_suffix() -> None:
+    """DeepSeek 与 Qwen 端点支持缺协议域名和完整 /chat/completions 粘贴格式。"""
+
+    from companion.llm.config import (
+        normalize_qwen_base_url_or_workspace_id,
+        normalize_standard_base_url,
+    )
+
+    assert normalize_standard_base_url("api.deepseek.com/v1/") == "https://api.deepseek.com/v1"
+    assert (
+        normalize_standard_base_url("https://api.deepseek.com/v1/chat/completions")
+        == "https://api.deepseek.com/v1"
+    )
+    assert (
+        normalize_qwen_base_url_or_workspace_id("ws-demo.cn-beijing.maas.aliyuncs.com")
+        == "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    )
+    assert (
+        normalize_qwen_base_url_or_workspace_id(
+            "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions"
+        )
+        == "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    )
+    with pytest.raises(LlmSettingsValidationError, match="https://"):
+        normalize_qwen_base_url_or_workspace_id(
+            "http://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        )
+
+
+def test_url_normalization_rejects_malformed_schemes_ports_queries_and_handles_uppercase() -> None:
+    """拦截单斜杠伪协议、非法端口与查询参数，同时兼容大写 HTTP/HTTPS 和带端口主机。"""
+
+    from companion.llm.config import (
+        normalize_qwen_base_url_or_workspace_id,
+        normalize_standard_base_url,
+    )
+
+    assert normalize_standard_base_url("HTTPS://api.deepseek.com/v1/") == "https://api.deepseek.com/v1"
+    assert normalize_standard_base_url("HTTP://127.0.0.1:8000/v1/") == "http://127.0.0.1:8000/v1"
+    assert normalize_standard_base_url("localhost:11434/v1") == "https://localhost:11434/v1"
+    assert (
+        normalize_qwen_base_url_or_workspace_id(
+            "HTTPS://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/"
+        )
+        == "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    )
+
+    for invalid_url in (
+        "http:/api.deepseek.com/v1",
+        "https:/api.deepseek.com/v1",
+        "mailto:user@example.com",
+        "ftp://api.deepseek.com/v1",
+        "https://127.0.0.1:abc/v1",
+        "https:///v1",
+        "https://api.deepseek.com/v1?api-version=2024",
+        "https://api.deepseek.com/v1#section",
+    ):
+        with pytest.raises(LlmSettingsValidationError):
+            normalize_standard_base_url(invalid_url)
+
+    with pytest.raises(LlmSettingsValidationError, match="查询参数"):
+        normalize_standard_base_url("https://api.deepseek.com/v1?api-version=2024")
+    with pytest.raises(LlmSettingsValidationError, match="https://"):
+        normalize_qwen_base_url_or_workspace_id(
+            "HTTP://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+        )
+    with pytest.raises(LlmSettingsValidationError, match="Qwen 地址格式不正确"):
+        normalize_qwen_base_url_or_workspace_id(
+            "https://ws-demo.cn-beijing.maas.aliyuncs.com/compatible-mode/v1?foo=bar"
+        )

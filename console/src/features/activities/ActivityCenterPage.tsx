@@ -1,74 +1,96 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, LoaderCircle } from "lucide-react";
 import { EmptyState } from "../../components/layout/EmptyState";
+import { InlineBanner } from "../../components/ui/InlineBanner";
 import { Button } from "../../components/ui/button";
 import { ActivityDetailView } from "./ActivityDetailView";
 import { ActivityList } from "./ActivityList";
 import { useActivitiesRuntime } from "./useActivitiesRuntime";
 
 type ActivityCenterPageProps = {
-  baseUrl: string;
   activityId: string | null;
   onNavigateActivity(activityId: string | null): void;
+  runtime: ReturnType<typeof useActivitiesRuntime>;
 };
 
 /**
- * 渲染本次运行任务中心并按 URL 在列表/详情间切换。
+ * 渲染本次运行任务中心并按 URL 在列表/详情间切换，由上层任务中心统一保活运行时。
  *
  * Args:
- *   props: 控制面地址、当前深链接 Activity UUID 和导航回调。
+ *   props: 当前深链接 Activity UUID、详情导航回调与已持活的任务运行时。
  *
  * Returns:
  *   可无闪烁刷新、可取消、支持过期深链接的任务中心。
  */
 export function ActivityCenterPage({
-  baseUrl,
   activityId,
-  onNavigateActivity
+  onNavigateActivity,
+  runtime
 }: ActivityCenterPageProps): JSX.Element {
-  const runtime = useActivitiesRuntime(baseUrl, activityId);
   const errorMessage = runtime.cancelErrorMessage ?? runtime.listErrorMessage;
-  // 共享耗时时钟：整个页面只有一个 timer，存在活动任务或进行中的详情时启动，每行不得自建 timer。
+  const activeCount = runtime.snapshot?.active.length ?? 0;
+
+  // 共享耗时时钟：整个页面只有一个 timer，进入活跃态或窗口恢复可见时立即校准，避免首秒沿用静置旧时刻。
   const hasActiveActivities =
-    (runtime.snapshot?.active.length ?? 0) > 0 ||
+    activeCount > 0 ||
     (runtime.detailState.status === "ready" && runtime.detailState.activity.finished_at === null);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     if (!hasActiveActivities) {
       return;
     }
+    setNow(new Date());
     const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
-  }, [hasActiveActivities]);
+    const refreshClock = (): void => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        setNow(new Date());
+      }
+    };
+    window.addEventListener("focus", refreshClock);
+    document.addEventListener("visibilitychange", refreshClock);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refreshClock);
+      document.removeEventListener("visibilitychange", refreshClock);
+    };
+  }, [hasActiveActivities, runtime.snapshot?.revision]);
 
   return (
     <div className="space-y-6">
       {runtime.restartMessage !== null ? (
-        <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700" role="status">
-          {runtime.restartMessage}
-        </p>
+        <InlineBanner
+          message={runtime.restartMessage}
+          onDismiss={runtime.dismissRestartMessage}
+          tone="warning"
+        />
       ) : null}
       {runtime.connectionMessage !== null ? (
-        <p className="rounded-lg border border-border bg-muted/60 px-4 py-3 text-sm text-muted-foreground" role="status">
-          {runtime.connectionMessage}
-        </p>
+        <InlineBanner message={runtime.connectionMessage} tone="info" />
       ) : null}
       {errorMessage !== null ? (
-        <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive" role="status">
-          {errorMessage}
-        </p>
+        <InlineBanner
+          message={errorMessage}
+          onDismiss={runtime.cancelErrorMessage !== null ? runtime.dismissCancelError : undefined}
+          onRetry={runtime.listErrorMessage !== null ? () => void runtime.reloadList() : undefined}
+          tone="error"
+        />
       ) : null}
 
       {activityId === null ? (
         runtime.snapshot === null && runtime.isLoadingList ? (
           <EmptyState icon={LoaderCircle}>正在加载本次运行任务。</EmptyState>
         ) : runtime.snapshot === null ? (
-          <EmptyState icon={AlertCircle}><p>任务列表暂不可用，请稍后重试。</p><Button className="mt-3" onClick={() => void runtime.reloadList()} variant="outline">重新加载任务</Button></EmptyState>
+          <EmptyState icon={AlertCircle}>
+            <p>任务列表暂不可用，请稍后重试。</p>
+            <Button className="mt-3" onClick={() => void runtime.reloadList()} type="button" variant="outline">
+              重新加载任务
+            </Button>
+          </EmptyState>
         ) : (
           <ActivityList
             cancellingIds={runtime.cancellingIds}
             now={now}
-            onCancel={activityId => void runtime.requestCancel(activityId)}
+            onCancel={targetActivityId => void runtime.requestCancel(targetActivityId)}
             onOpenDetail={onNavigateActivity}
             snapshot={runtime.snapshot}
           />

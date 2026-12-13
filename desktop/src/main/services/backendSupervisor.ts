@@ -61,8 +61,14 @@ class BackendStartupError extends Error {
    *   failureCode: 不含进程输出、路径或凭据的固定失败类型。
    *   message: 给调用方显示的错误说明。
    *   options: 保留原始 cause 供内部调试，不写入结构化日志。
+   *   logPath: 可选诊断日志路径，供主进程提供“查看诊断日志”按钮而不把原始路径拼进主文案。
    */
-  constructor(readonly failureCode: BackendStartupFailureCode, message: string, options?: ErrorOptions) {
+  constructor(
+    readonly failureCode: BackendStartupFailureCode,
+    message: string,
+    options?: ErrorOptions,
+    readonly logPath?: string
+  ) {
     super(message, options);
     this.name = "BackendStartupError";
   }
@@ -283,9 +289,9 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       if (spawnedState.terminated) {
         const termination = await spawnedState.termination;
         if (termination.kind === "error") {
-          throw new BackendStartupError("spawn_failed", `Backend 进程启动失败：${termination.error.message}`);
+          throw new BackendStartupError("spawn_failed", `NearMate 本地服务启动失败：${termination.error.message}`);
         }
-        throw new BackendStartupError("process_exited", `Backend 在健康检查前退出，退出码 ${termination.code}`);
+        throw new BackendStartupError("process_exited", `NearMate 本地服务在就绪前意外退出（退出码 ${termination.code}）`);
       }
       spawnedState.ready = true;
       recordLifecycle("backend.ready", spawnedState, { elapsed_ms: Date.now() - startedAt });
@@ -305,7 +311,12 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
         console.error("[companion-main] Backend 启动失败后的进程清理失败", stopError);
       }
       const reason = error instanceof Error ? error.message : String(error);
-      throw new BackendStartupError(failureCode, `NearMate Backend 启动失败：${reason}。诊断日志：${startupLogPath}`, { cause: error });
+      throw new BackendStartupError(
+        failureCode,
+        `NearMate 本地服务启动失败：${reason}`,
+        { cause: error },
+        startupLogPath
+      );
     }).finally(() => {
       if (startPromise === wrappedStart) {
         startPromise = null;
@@ -520,12 +531,12 @@ async function waitForBackend(
         })
       ]);
       if (termination.kind === "error") {
-        throw new BackendStartupError("spawn_failed", `Backend 进程启动失败：${termination.error.message}`);
+        throw new BackendStartupError("spawn_failed", `NearMate 本地服务启动失败：${termination.error.message}`);
       }
       if (foreignInstanceReplied) {
-        throw new BackendStartupError("control_port_occupied", portOccupiedMessage(url, `本次启动的 Backend 已退出，退出码 ${termination.code}`));
+        throw new BackendStartupError("control_port_occupied", portOccupiedMessage(url, `本次启动的本地服务已退出，退出码 ${termination.code}`));
       }
-      throw new BackendStartupError("process_exited", `Backend 在健康检查前退出，退出码 ${termination.code}`);
+      throw new BackendStartupError("process_exited", `NearMate 本地服务在就绪前意外退出（退出码 ${termination.code}）`);
     }
     try {
       const controller = new AbortController();
@@ -560,12 +571,12 @@ async function waitForBackend(
       if (healthResult.kind === "terminated") {
         controller.abort();
         if (healthResult.termination.kind === "error") {
-          throw new BackendStartupError("spawn_failed", `Backend 进程启动失败：${healthResult.termination.error.message}`);
+          throw new BackendStartupError("spawn_failed", `NearMate 本地服务启动失败：${healthResult.termination.error.message}`);
         }
         if (foreignInstanceReplied) {
-          throw new BackendStartupError("control_port_occupied", portOccupiedMessage(url, `本次启动的 Backend 已退出，退出码 ${healthResult.termination.code}`));
+          throw new BackendStartupError("control_port_occupied", portOccupiedMessage(url, `本次启动的本地服务已退出，退出码 ${healthResult.termination.code}`));
         }
-        throw new BackendStartupError("process_exited", `Backend 在健康检查前退出，退出码 ${healthResult.termination.code}`);
+        throw new BackendStartupError("process_exited", `NearMate 本地服务在就绪前意外退出（退出码 ${healthResult.termination.code}）`);
       }
       if (healthResult.kind === "health-error") {
         throw healthResult.error;
@@ -583,12 +594,12 @@ async function waitForBackend(
       if (childState.terminated) {
         const termination = await childState.termination;
         if (termination.kind === "error") {
-          throw new BackendStartupError("spawn_failed", `Backend 进程启动失败：${termination.error.message}`);
+          throw new BackendStartupError("spawn_failed", `NearMate 本地服务启动失败：${termination.error.message}`);
         }
         if (foreignInstanceReplied) {
-          throw new BackendStartupError("control_port_occupied", portOccupiedMessage(url, `本次启动的 Backend 已退出，退出码 ${termination.code}`));
+          throw new BackendStartupError("control_port_occupied", portOccupiedMessage(url, `本次启动的本地服务已退出，退出码 ${termination.code}`));
         }
-        throw new BackendStartupError("process_exited", `Backend 在健康检查前退出，退出码 ${termination.code}`);
+        throw new BackendStartupError("process_exited", `NearMate 本地服务在就绪前意外退出（退出码 ${termination.code}）`);
       }
       // 请求失败通常表示模型尚未加载完，继续受总预算约束；不把底层请求细节带到用户提示。
     }
@@ -658,5 +669,5 @@ async function awaitWithTimeout<T>(
  *   含可操作指引的错误文案。
  */
 function portOccupiedMessage(url: URL, detail: string): string {
-  return `控制端口 ${url.port} 已被另一个正在运行的 NearMate Backend 实例占用（${detail}）。请关闭所有 NearMate 进程后重试`;
+  return `本地端口 ${url.port} 已被另一个正在运行的 NearMate 本地服务占用（${detail}）。请先关闭所有已打开的 NearMate 窗口或后台进程后重试`;
 }

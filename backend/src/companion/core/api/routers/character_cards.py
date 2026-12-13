@@ -229,7 +229,11 @@ async def update_character_card(
         container.hub.character_cards.save_card(payload)
     except CharacterCardStoreError as exception:
         raise HTTPException(status_code=400, detail=str(exception)) from exception
-    return character_card_payload(container=container, card=payload, effect_message="新会话生效")
+    return character_card_payload(
+        container=container,
+        card=payload,
+        effect_message="已保存，人设修改将在下一轮对话生效",
+    )
 
 
 @router.post("/api/character-cards/{card_id}/voice/reference-audio", status_code=202)
@@ -400,7 +404,7 @@ async def activate_character_card(
     return character_card_payload(
         container=container,
         card=card,
-        effect_message="角色卡已轻激活，语音匹配状态已更新",
+        effect_message="已切换当前角色，人设与唤醒词已生效；如需同步音色请应用角色语音",
         voice_match_status=await _safe_voice_match_status(container, card),
         settings=committed_settings,
     )
@@ -588,7 +592,7 @@ async def capture_character_card_voice_from_runtime(
         nonlocal capture
         if container.hub.character_cards.load_active_card_id() != card_id.strip():
             raise StateConflict(
-                "can only capture runtime voice to active character card"
+                "只能将当前运行音色保存到正在使用的角色卡。"
             )
         card = container.hub.character_cards.load_card(card_id)
         capture = container.character_voice.prepare_capture_from_runtime(card)

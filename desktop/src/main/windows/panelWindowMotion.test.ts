@@ -102,4 +102,34 @@ describe("createPanelWindowMotion", () => {
       height: 400
     });
   });
+
+  it("面板窗口在缓动途中被销毁时立即停止后续帧更新，不抛主进程异常", () => {
+    vi.useFakeTimers();
+    let destroyed = false;
+    const panelWindow = {
+      ...createFakePanelWindow({
+        visible: true,
+        bounds: { x: 100, y: 120, width: 380, height: 560 }
+      }),
+      isDestroyed: vi.fn(() => destroyed)
+    };
+    panelWindow.setBounds = vi.fn(() => {
+      if (destroyed) {
+        throw new Error("Object has been destroyed");
+      }
+    });
+    const motion = createPanelWindowMotion(panelWindow, {
+      durationMs: 140,
+      frameMs: 20
+    });
+
+    motion.openAt(
+      { x: 320, y: 20, side: "right" },
+      { width: 380, height: 560 }
+    );
+    destroyed = true;
+
+    expect(() => vi.advanceTimersByTime(200)).not.toThrow();
+    expect(panelWindow.setBounds).toHaveBeenCalledOnce();
+  });
 });

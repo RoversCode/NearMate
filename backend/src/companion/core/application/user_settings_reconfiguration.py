@@ -622,10 +622,28 @@ class UserSettingsCoordinator:
             expected_revision=expected_revision,
         )
 
+    async def clear_background_agent_credential(self) -> dict[str, object]:
+        """仅清除已保存的后台智能体凭据，不覆盖未提交的普通或后台非密钥设置。
+
+        Returns:
+            清除凭据后的后台智能体安全配置视图与当前权威设置快照。
+        """
+
+        async with self._configuration_mutation_lock:
+            async with self.background_agent_config_commit_lock.hold_async():
+                await _run_sync_callback_to_completion(
+                    lambda: self.hub.bootstrap_secret_store.save_background_agent_credential(
+                        credential_type="api_key",
+                        credential_value="",
+                        clear_credential=True,
+                    )
+                )
+                return self._current_background_agent_config_payload_locked()
+
     async def update_background_agent_config(
         self,
         *,
-        settings: BackgroundAgentSettings,
+        settings: BackgroundAgentSettings | None,
         credential_type: Literal["api_key", "auth_token"],
         credential_value: str,
         clear_credential: bool,
@@ -633,7 +651,7 @@ class UserSettingsCoordinator:
         """保存后台智能体非密钥设置与独立 Claude Code 凭据。
 
         Args:
-            settings: 已由 API schema 校验的非密钥设置。
+            settings: 已由 API schema 校验的非密钥设置；仅清除凭据且未传设置时可为空。
             credential_type: 当前选择的官方凭据类型。
             credential_value: 新凭据；留空表示保留同类型旧值。
             clear_credential: 是否明确清除后台智能体凭据。
@@ -641,6 +659,11 @@ class UserSettingsCoordinator:
         Returns:
             保存后的安全配置视图；运行中任务不受影响，新任务会重新读取文件和 SQLite。
         """
+
+        if clear_credential and settings is None:
+            return await self.clear_background_agent_credential()
+        if settings is None:
+            raise ValueError("保存后台工作配置时必须提供设置内容。")
 
         # 一个请求会跨内存、SQLite、JSON、revision 和异步广播。整段串行后，失败
         # 请求的旧快照才不会覆盖另一项已经成功的后台智能体配置。

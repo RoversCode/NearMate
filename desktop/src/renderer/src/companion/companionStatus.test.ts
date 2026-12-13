@@ -104,10 +104,14 @@ describe("当前角色统一状态", () => {
 
   it("断线和输出不可用不会显示可聊天状态，重新连接清除旧版本门禁", () => {
     const state = receive(connected(), { revision: 5, followup_state: "followup_hot" });
-    expect(projectCompanionStatus(resetCompanionStatusConnection(state, "disconnected"), []).state).toBe("error");
+    const disconnected = projectCompanionStatus(resetCompanionStatusConnection(state, "disconnected"), []);
+    expect(disconnected.state).toBe("error");
+    expect(disconnected.description).toContain("NearMate 本地服务断开连接");
     const unhealthy = reduceCompanionStatusState(state, { type: "assistant.output_status_changed",
-      payload: { available: false, code: "output_unavailable", message: "当前输出不可用" } });
-    expect(projectCompanionStatus(unhealthy, []).state).toBe("error");
+      payload: { available: false, code: "output_unavailable", message: "模型接口鉴权失败，请检查配置。" } });
+    const unhealthyProjection = projectCompanionStatus(unhealthy, []);
+    expect(unhealthyProjection.state).toBe("error");
+    expect(unhealthyProjection.description).toBe("模型接口鉴权失败，请检查配置。");
     const reconnecting = resetCompanionStatusConnection(state, "connecting");
     expect(reconnecting.interaction).toBeNull();
     expect(receive(resetCompanionStatusConnection(reconnecting, "connected"), { revision: 0 }).interaction?.revision).toBe(0);

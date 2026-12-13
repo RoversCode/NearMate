@@ -16,6 +16,7 @@ type CreateReconnectingControlSocketOptions = {
   url: string;
   socketFactory: ControlSocketFactory;
   onMessage(message: string): void;
+  onDisconnect?(): void;
   reconnectDelayMs?: number;
   random?: () => number;
   logger: Pick<Console, "warn">;
@@ -113,6 +114,7 @@ export function createReconnectingControlSocket(
     const closingSocket = socket;
     socket = null;
     closingSocket?.close();
+    options.onDisconnect?.();
     if (!started || reconnectTimer !== null) {
       return;
     }
@@ -165,6 +167,7 @@ export function createReconnectingControlSocket(
       const closingSocket = socket;
       socket = null;
       closingSocket?.close();
+      options.onDisconnect?.();
     }
   };
 }

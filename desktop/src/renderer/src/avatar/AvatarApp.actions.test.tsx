@@ -74,8 +74,11 @@ function latestStageProps(): AvatarStageProps {
   return avatarStageRenderSpy.mock.calls.at(-1)?.[0] as AvatarStageProps;
 }
 
-function latestRailProps(): { onPlayReaction?: () => void } {
-  return avatarPanelButtonRenderSpy.mock.calls.at(-1)?.[0] as { onPlayReaction?: () => void };
+function latestRailProps(): { onPlayReaction?: () => void; onPlayExpression?: () => void } {
+  return avatarPanelButtonRenderSpy.mock.calls.at(-1)?.[0] as {
+    onPlayReaction?: () => void;
+    onPlayExpression?: () => void;
+  };
 }
 
 function modelBinding(modelPath: string): Live2dLipSyncModelBinding {
@@ -87,6 +90,7 @@ describe("AvatarApp model actions", () => {
     const { controller } = prepareAvatar(true);
     const whale = modelBinding(whalePath);
     controller.setModelBinding.mockReturnValueOnce(true);
+    controller.supportsExpressions.mockReturnValueOnce(true);
     act(() => latestStageProps().onActiveLive2dModelChanged?.(whale));
 
     expect(controller.setModelBinding).toHaveBeenLastCalledWith(whale);
@@ -100,16 +104,21 @@ describe("AvatarApp model actions", () => {
 
     const whale = modelBinding(whalePath);
     controller.setModelBinding.mockReturnValueOnce(true);
+    controller.supportsExpressions.mockReturnValueOnce(true);
     act(() => latestStageProps().onActiveLive2dModelChanged?.(whale));
     expect(controller.setModelBinding).toHaveBeenLastCalledWith(whale);
     expect(getLipSyncControllerMockState().instances[0].setModelBinding).toHaveBeenLastCalledWith(whale);
     expect(latestRailProps().onPlayReaction).toBeTypeOf("function");
+    expect(latestRailProps().onPlayExpression).toBeTypeOf("function");
     act(() => latestRailProps().onPlayReaction?.());
     expect(controller.playNextReaction).toHaveBeenCalledOnce();
+    act(() => latestRailProps().onPlayExpression?.());
+    expect(controller.playNextExpression).toHaveBeenCalledOnce();
 
     act(() => latestStageProps().onActiveLive2dModelChanged?.(null));
     expect(controller.setModelBinding).toHaveBeenLastCalledWith(null);
     expect(latestRailProps().onPlayReaction).toBeUndefined();
+    expect(latestRailProps().onPlayExpression).toBeUndefined();
 
     const haru = modelBinding(haruPath);
     act(() => latestStageProps().onActiveLive2dModelChanged?.(haru));
@@ -162,5 +171,51 @@ describe("AvatarApp model actions", () => {
     act(() => root.unmount());
     expect(controller.destroy).toHaveBeenCalledOnce();
     expect(getLipSyncControllerMockState().instances[0].destroy).toHaveBeenCalledOnce();
+  });
+
+  it("350ms 内快速双击虚拟形象不会连续调用 toggleChat 把刚打开的聊天窗关掉，且表情提示不覆盖材料错误气泡", () => {
+    vi.useFakeTimers();
+    const { controller } = prepareAvatar();
+    const toggleChat = vi.fn();
+    const openChat = vi.fn();
+    let emitMaterialFeedback: ((payload: unknown) => void) | undefined;
+    window.companionAvatar = {
+      ...window.companionAvatar!,
+      toggleChat,
+      openChat,
+      onMaterialDeliveryFeedback: listener => {
+        emitMaterialFeedback = listener;
+        return () => undefined;
+      }
+    };
+    act(() => root.render(<AvatarApp />));
+
+    const whale = modelBinding(whalePath);
+    controller.setModelBinding.mockReturnValueOnce(true);
+    controller.supportsExpressions.mockReturnValueOnce(true);
+    controller.playNextExpression.mockReturnValueOnce("脸红" as never);
+    act(() => latestStageProps().onActiveLive2dModelChanged?.(whale));
+
+    const dragSurface = avatarDragSurfaceRenderSpy.mock.calls.at(-1)?.[0] as { onTap?(): void };
+    act(() => {
+      dragSurface.onTap?.();
+      vi.advanceTimersByTime(120);
+      dragSurface.onTap?.();
+    });
+    expect(toggleChat).toHaveBeenCalledOnce();
+    expect(openChat).toHaveBeenCalledOnce();
+
+    // 当前正停留材料失败提示时，点切换表情不应覆盖可点击的告警气泡。
+    act(() => {
+      emitMaterialFeedback?.({
+        operation: "preflight",
+        kind: "warning",
+        text: "1 项材料未添加，打开聊天查看原因"
+      });
+    });
+    expect(container.textContent).toContain("1 项材料未添加，打开聊天查看原因");
+
+    act(() => latestRailProps().onPlayExpression?.());
+    expect(container.textContent).toContain("1 项材料未添加，打开聊天查看原因");
   });
 });

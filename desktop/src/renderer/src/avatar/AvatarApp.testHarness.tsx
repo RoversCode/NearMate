@@ -24,6 +24,8 @@ const avatarActionControllerMockState = vi.hoisted(() => ({
     setState: ReturnType<typeof vi.fn<(state: string) => void>>;
     reactToTap: ReturnType<typeof vi.fn<() => void>>;
     playNextReaction: ReturnType<typeof vi.fn<() => void>>;
+    playNextExpression: ReturnType<typeof vi.fn<() => void>>;
+    supportsExpressions: ReturnType<typeof vi.fn<() => boolean>>;
   }>
 }));
 
@@ -78,9 +80,10 @@ vi.mock("../components/AvatarActionRail", () => ({
   AvatarActionRail: (props: {
     visible: boolean;
     petBounds: { x: number; y: number; width: number; height: number } | null;
-    onOpenModels(): void;
+    onOpenModels(options?: { closeOnly?: boolean }): void;
     onOpenConsole(): void;
     onPlayReaction?(): void;
+    onPlayExpression?(): void;
   }) => {
     avatarPanelButtonRenderSpy(props);
 
@@ -90,10 +93,13 @@ vi.mock("../components/AvatarActionRail", () => ({
 
     return (
       <div className="avatar-action-rail-stub" data-avatar-interactive="true">
-        <button className="avatar-action-models-stub" type="button" onClick={props.onOpenModels} />
+        <button className="avatar-action-models-stub" type="button" onClick={() => props.onOpenModels()} />
         <button className="avatar-action-console-stub" type="button" onClick={props.onOpenConsole} />
         {props.onPlayReaction ? (
           <button className="avatar-action-reaction-stub" type="button" onClick={props.onPlayReaction} />
+        ) : null}
+        {props.onPlayExpression ? (
+          <button className="avatar-action-expression-stub" type="button" onClick={props.onPlayExpression} />
         ) : null}
       </div>
     );
@@ -152,6 +158,8 @@ vi.mock("../lib/deepSeekAvatarController", () => ({
     readonly setState = vi.fn();
     readonly reactToTap = vi.fn();
     readonly playNextReaction = vi.fn();
+    readonly playNextExpression = vi.fn();
+    readonly supportsExpressions = vi.fn(() => false);
 
     constructor() {
       avatarActionControllerMockState.instances.push(this);

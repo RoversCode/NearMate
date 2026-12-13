@@ -15,7 +15,8 @@ type ComposerPasteTransactionOptions = {
   setDraft: Dispatch<SetStateAction<string>>;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onPasteText?(text: string): Promise<ComposerPasteDisposition>;
-  onPasteImage?(): Promise<void>;
+  onPasteImage?(): Promise<"material" | "empty" | void>;
+  onPasteFiles?(files: File[]): Promise<boolean>;
 };
 
 type FrozenPasteInput = {
@@ -23,6 +24,7 @@ type FrozenPasteInput = {
   selectionStart: number;
   selectionEnd: number;
   text: string;
+  files: File[];
 };
 
 /**
@@ -53,9 +55,14 @@ export function useComposerPasteTransaction(options: ComposerPasteTransactionOpt
   }, [options.draft, options.textareaRef, state]);
 
   function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>): void {
+    const files = Array.from(event.clipboardData?.files ?? []);
     const text = event.clipboardData?.getData("text/plain") ?? "";
-    const handler = text ? options.onPasteText : options.onPasteImage;
-    if (!handler) {
+    const hasHandler = Boolean(
+      (files.length > 0 && options.onPasteFiles)
+      || (text && options.onPasteText)
+      || (!text && options.onPasteImage)
+    );
+    if (!hasHandler) {
       return;
     }
 
@@ -68,7 +75,8 @@ export function useComposerPasteTransaction(options: ComposerPasteTransactionOpt
       draft: options.draft,
       selectionStart: event.currentTarget.selectionStart,
       selectionEnd: event.currentTarget.selectionEnd,
-      text
+      text,
+      files
     };
 
     // ref 在任何异步工作前同步占用，阻止同一事件循环内的重复粘贴和发送。
@@ -80,6 +88,14 @@ export function useComposerPasteTransaction(options: ComposerPasteTransactionOpt
 
   async function executePaste(frozen: FrozenPasteInput): Promise<void> {
     try {
+      // 资源管理器复制本地文件时优先走路径挂载；若文件无本地路径（如内存截图），回落到图片链路。
+      if (frozen.files.length > 0 && options.onPasteFiles) {
+        const handledFiles = await options.onPasteFiles(frozen.files);
+        if (handledFiles) {
+          return;
+        }
+      }
+
       if (!frozen.text) {
         await options.onPasteImage?.();
         return;

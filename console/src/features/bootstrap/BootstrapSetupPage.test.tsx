@@ -116,19 +116,21 @@ describe("首次初始化分步引导", () => {
     expect((screen.getByRole("button", { name: "下一步：连接 Qwen" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("设备检测仅填草稿，用户确认后才保存；返回查看保留未提交的 AI 输入", async () => {
+  it("进入检查电脑自动只读检测并预填草稿，用户确认后才保存；返回查看保留未提交的 AI 输入", async () => {
     const { fetchMock } = installService();
     render(<Journey />);
     await screen.findByRole("heading", { name: "让语音适合这台电脑" });
     expect(screen.getByRole("link", { name: "查看本步完整教程" }).getAttribute("href")).toContain("#check-computer");
     expect(screen.queryByLabelText("和风天气 API Key")).toBeNull();
+    // 进入第 3 步自动执行只读 probe 并预填推荐，但绝不自动保存 PUT。
+    await waitFor(() => expect((screen.getByRole("button", { name: "使用此设置并继续" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/probe"))).toBe(true);
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "上一步：连接 Qwen" }));
     const keyInput = screen.getByLabelText("Qwen API Key") as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: "unsaved-draft" } });
     fireEvent.click(screen.getByRole("button", { name: "使用已保存的 AI 配置继续" }));
-    fireEvent.click(screen.getByRole("button", { name: "检测我的电脑" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "使用此设置并继续" }) as HTMLButtonElement).disabled).toBe(false));
-    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "上一步：连接 Qwen" }));
     expect((screen.getByLabelText("Qwen API Key") as HTMLInputElement).value).toBe("unsaved-draft");
     fireEvent.click(screen.getByRole("button", { name: "使用已保存的 AI 配置继续" }));
@@ -143,7 +145,6 @@ describe("首次初始化分步引导", () => {
   it("设备配置保存失败停留原步，保留路径并允许修正", async () => {
     const { failures } = installService(); failures.save = true;
     render(<Journey />);
-    fireEvent.click(await screen.findByRole("button", { name: "检测我的电脑" }));
     await waitFor(() => expect((screen.getByRole("button", { name: "使用此设置并继续" }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("模型保存目录"), { target: { value: "E:\\My Voice" } });
     fireEvent.click(screen.getByRole("button", { name: "使用此设置并继续" }));
@@ -224,5 +225,52 @@ describe("首次初始化分步引导", () => {
     expect(screen.queryByRole("button", { name: "下一步：试听声音" })).toBeNull();
     expect(screen.queryByLabelText("角色语音试听", { selector: "audio" })).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/confirm"))).toBe(false);
+  });
+
+  it("首次引导编辑输入或关闭横幅会调用 onClearFeedback；试听瞬时失败不会清空任务也不死循环重拉", async () => {
+    const { fetchMock, failures } = installService(
+      true,
+      createTtsTaskFixture({
+        task_id: "preview-transient-fail",
+        phase: "awaiting_confirmation",
+        model_id: ttsModelsFixture[0].model_id,
+        can_confirm: true
+      })
+    );
+    failures.preview = true;
+
+    const onClearFeedback = vi.fn();
+    const unreadyLlmConfig = createLlmConfigPayload(false) as LlmConfig;
+    unreadyLlmConfig.credentials.deepseek.api_key_configured = false;
+    const { unmount } = render(
+      <BootstrapSetupPage
+        baseUrl="http://localhost"
+        errorMessage="保存 LLM 配置失败：DeepSeek Key 无效"
+        isSaving={false}
+        llmConfig={unreadyLlmConfig}
+        onClearFeedback={onClearFeedback}
+        onComplete={vi.fn()}
+        onLlmConfigSubmit={async () => false}
+        onStatusChange={vi.fn()}
+        status={createBootstrapStatusPayload(false)}
+        supportedLlmModels={createSupportedLlmModelsPayload() as SupportedLlmModelsResponse}
+      />
+    );
+
+    await screen.findByRole("heading", { name: "第 1 步，共 5 步" });
+    fireEvent.change(screen.getByLabelText("DeepSeek API Key"), { target: { value: "new-deepseek-key" } });
+    expect(onClearFeedback).toHaveBeenCalled();
+    unmount();
+
+    render(<Journey />);
+    await screen.findByText(/试听暂时不可读/);
+    await act(async () => {});
+    // 试听接口失败时必须留在第 5 步试听屏（不回退模型选择），且只自动请求一次，绝不陷入无限重试死循环。
+    expect(screen.getByRole("heading", { name: "听一听，确认角色的声音" })).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/preview"))).toHaveLength(1);
+
+    failures.preview = false;
+    fireEvent.click(screen.getByRole("button", { name: "重新加载试听" }));
+    expect(await screen.findByLabelText("角色语音试听", { selector: "audio" })).toBeTruthy();
   });
 });

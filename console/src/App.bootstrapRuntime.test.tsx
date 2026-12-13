@@ -101,6 +101,7 @@ function installBootstrapRuntimeService(initialized = false) {
 
   return {
     fetchMock,
+    sockets,
     failRuntime() {
       runtime = { ...runtime, revision: runtime.revision + 1, state: "failed", phase: "failed",
         message: "语音引擎初始化失败，请重试。", retryable: true };
@@ -149,5 +150,55 @@ describe("首次向导与真实运行时门禁的交接", () => {
     await screen.findByRole("button", { name: "设置" });
     expect(screen.queryByRole("region", { name: "首次初始化" })).toBeNull();
     expect(screen.queryByRole("region", { name: "初始化完成" })).toBeNull();
+  });
+
+  it("就绪态正常显示已连接，后端断连时只展示主内容区单条横幅并保留草稿，重连后恢复已连接", async () => {
+    const service = installBootstrapRuntimeService(true);
+    const healthyImplementation = service.fetchMock.getMockImplementation();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("tab", { name: "我的信息" }));
+    const selfIntroInput = (await screen.findByLabelText("自我简介")) as HTMLTextAreaElement;
+
+    // 正常就绪态必须显示「已连接」且绝不能出现断线横幅。
+    expect(screen.getByText("已连接")).toBeTruthy();
+    expect(screen.queryByText("重连中")).toBeNull();
+    expect(screen.queryByText(/实时连接已断开/)).toBeNull();
+
+    fireEvent.change(selfIntroInput, { target: { value: "断连前输入的内容必须完整保留" } });
+
+    // 模拟真实后端停止：状态检测和常规请求均失败，同时所有控制面 WebSocket 断开。
+    const initialSocketCount = service.sockets.length;
+    service.fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await act(async () => {
+      for (const socket of service.sockets) {
+        socket.emitClose();
+      }
+    });
+
+    expect(await screen.findByText("重连中")).toBeTruthy();
+    expect(screen.getByText(/与 NearMate 本地服务的实时连接已断开，正在自动重连/)).toBeTruthy();
+    expect(screen.queryByText("暂时无法读取初始化进度，正在重新连接 NearMate 本地服务。")).toBeNull();
+    expect(screen.queryByRole("button", { name: "重新检查" })).toBeNull();
+    expect(selfIntroInput.value).toBe("断连前输入的内容必须完整保留");
+
+    // 模拟后端重启恢复：HTTP 恢复正常并等待重连建立的新 WebSocket 打开，顶栏回到「已连接」且断线横幅消失。
+    if (healthyImplementation) {
+      service.fetchMock.mockImplementation(healthyImplementation);
+    }
+    await waitFor(() => {
+      expect(service.sockets.length).toBeGreaterThanOrEqual(initialSocketCount + 2);
+    }, { timeout: 2000 });
+    await act(async () => {
+      for (const socket of service.sockets.slice(initialSocketCount)) {
+        socket.emitOpen();
+      }
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("已连接")).toBeTruthy();
+      expect(screen.queryByText("重连中")).toBeNull();
+      expect(screen.queryByText(/实时连接已断开/)).toBeNull();
+    });
+    expect(selfIntroInput.value).toBe("断连前输入的内容必须完整保留");
   });
 });

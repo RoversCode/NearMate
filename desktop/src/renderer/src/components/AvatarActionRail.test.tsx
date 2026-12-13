@@ -58,8 +58,8 @@ describe("AvatarActionRail", () => {
     expect(buttons).toHaveLength(3);
     expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
       "打开聊天",
-      "切换人物形象",
-      "打开 Console"
+      "切换虚拟形象",
+      "打开控制台"
     ]);
     expect(container.textContent).not.toContain("任务");
   });
@@ -93,7 +93,7 @@ describe("AvatarActionRail", () => {
     expect(onOpenConsole).toHaveBeenCalledOnce();
   });
 
-  it("人物贴近窗口边缘时，动作栏会被限制在窗口内", () => {
+  it("人物贴近窗口右侧边缘时，动作栏会自动翻转到人物左侧且限制在窗口内", () => {
     act(() => {
       root.render(
         <AvatarActionRail
@@ -108,7 +108,7 @@ describe("AvatarActionRail", () => {
 
     const rail = container.querySelector(".avatar-action-rail") as HTMLElement;
 
-    expect(rail.style.left).toBe("580px");
+    expect(rail.style.left).toBe("554px");
     expect(rail.style.top).toBe("16px");
   });
 
@@ -138,6 +138,32 @@ describe("AvatarActionRail", () => {
     expect(onPlayReaction).toHaveBeenCalledOnce();
   });
 
+  it("支持大肥鱼表情时增加表情入口，并为五按钮动作栏保留空间", () => {
+    setViewport(360, 280);
+    const onPlayExpression = vi.fn();
+    act(() => {
+      root.render(
+        <AvatarActionRail
+          visible={true}
+          petBounds={{ x: 100, y: 180, width: 160, height: 220 }}
+          onOpenChat={vi.fn()}
+          onOpenModels={vi.fn()}
+          onOpenConsole={vi.fn()}
+          onPlayReaction={vi.fn()}
+          onPlayExpression={onPlayExpression}
+        />
+      );
+    });
+
+    const rail = container.querySelector(".avatar-action-rail") as HTMLElement;
+    const buttons = Array.from(container.querySelectorAll("button"));
+    expect(buttons).toHaveLength(5);
+    expect(rail.style.height).toBe("242px");
+    expect(buttons[4].getAttribute("aria-label")).toBe("切换表情");
+    act(() => buttons[4].click());
+    expect(onPlayExpression).toHaveBeenCalledOnce();
+  });
+
   it("不可见时不渲染，避免隐藏按钮截获桌面点击", () => {
     act(() => {
       root.render(
@@ -152,5 +178,46 @@ describe("AvatarActionRail", () => {
     });
 
     expect(container.querySelector(".avatar-action-rail")).toBeNull();
+  });
+
+  it("面板已打开时按下虚拟形象按钮，即便失焦提前把 panelOpen 改为 false、长按超过 340ms 后松手也只发送 closeOnly 意图", () => {
+    const onOpenModels = vi.fn();
+    act(() => {
+      root.render(
+        <AvatarActionRail
+          visible={true}
+          panelOpen={true}
+          petBounds={{ x: 180, y: 120, width: 220, height: 500 }}
+          onOpenChat={vi.fn()}
+          onOpenModels={onOpenModels}
+          onOpenConsole={vi.fn()}
+        />
+      );
+    });
+
+    const modelsButton = container.querySelector('[data-action="models"]') as HTMLButtonElement;
+    act(() => {
+      modelsButton.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    });
+
+    // 模拟按下 80ms 后面板因失焦提前关闭，props.panelOpen 更新为 false，随后用户在 500ms 松开鼠标触发 click。
+    act(() => {
+      root.render(
+        <AvatarActionRail
+          visible={true}
+          panelOpen={false}
+          petBounds={{ x: 180, y: 120, width: 220, height: 500 }}
+          onOpenChat={vi.fn()}
+          onOpenModels={onOpenModels}
+          onOpenConsole={vi.fn()}
+        />
+      );
+    });
+    act(() => {
+      modelsButton.click();
+    });
+
+    expect(onOpenModels).toHaveBeenCalledOnce();
+    expect(onOpenModels).toHaveBeenCalledWith({ closeOnly: true });
   });
 });

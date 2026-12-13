@@ -102,10 +102,13 @@ class BootstrapService:
             包含 llm、voice、has_qweather_api_key 和 is_initialized 的四字段状态。
         """
 
-        qweather_api_key = self.secret_store.get_bootstrap_secret("qweather_api_key")
-        qweather_api_host = self.secret_store.get_bootstrap_secret("qweather_api_host")
-        effective_qweather_api_key = qweather_api_key or self.settings.qweather_api_key
-        effective_qweather_api_host = qweather_api_host or self.settings.qweather_api_host
+        qweather_snapshot = self.secret_store.get_qweather_credentials()
+        if qweather_snapshot.is_explicitly_cleared:
+            effective_qweather_api_key = ""
+            effective_qweather_api_host = ""
+        else:
+            effective_qweather_api_key = qweather_snapshot.api_key or self.settings.qweather_api_key
+            effective_qweather_api_host = qweather_snapshot.api_host or self.settings.qweather_api_host
         # 首次初始化门禁只需要总体结果；逐职责状态通过 /api/llm/config 单独返回，
         # 这样 Bootstrap HTTP、控制 WebSocket 和 Console 门禁始终使用同一窄契约。
         llm_status = validate_llm_settings_ready(self.settings.llm).to_bootstrap_payload()
@@ -147,7 +150,7 @@ class BootstrapService:
         )
 
         if normalized_qweather_api_key and not normalized_qweather_api_host:
-            raise ValueError("qweather api host must not be blank when qweather api key is provided")
+            raise ValueError("填写和风天气 API Key 时，必须同时填写和风天气 API Host。")
 
         return BootstrapSecrets(
             qweather_api_key=normalized_qweather_api_key or None,
@@ -166,13 +169,16 @@ class BootstrapService:
                 self.secret_store.delete_llm_config()
                 self.settings.llm = LlmSettings()
 
-        # 和风天气是可选能力；存在持久化 key 时注入运行时配置，缺失时不影响初始化门禁。
-        qweather_api_key = self.secret_store.get_bootstrap_secret("qweather_api_key")
-        if qweather_api_key is not None:
-            self.settings.qweather_api_key = qweather_api_key
-        qweather_api_host = self.secret_store.get_bootstrap_secret("qweather_api_host")
-        if qweather_api_host is not None:
-            self.settings.qweather_api_host = qweather_api_host
+        # 和风天气是可选能力；存在持久化 key 时注入运行时配置，显式清除墓碑覆盖环境变量初始值。
+        qweather_snapshot = self.secret_store.get_qweather_credentials()
+        if qweather_snapshot.is_explicitly_cleared:
+            self.settings.qweather_api_key = ""
+            self.settings.qweather_api_host = ""
+        else:
+            if qweather_snapshot.api_key is not None:
+                self.settings.qweather_api_key = qweather_snapshot.api_key
+            if qweather_snapshot.api_host is not None:
+                self.settings.qweather_api_host = qweather_snapshot.api_host
 
         return self.status_payload()
 
@@ -213,9 +219,9 @@ class BootstrapService:
         normalized_api_key = api_key.strip()
         normalized_api_host = validate_qweather_api_host(api_host)
         if not normalized_api_key:
-            raise ValueError("qweather api key must not be blank")
+            raise ValueError("和风天气 API Key 不能为空")
         if not normalized_api_host:
-            raise ValueError("qweather api host must not be blank")
+            raise ValueError("和风天气 API Host 不能为空")
 
         self.secret_store.save_qweather_api_key(
             api_key=normalized_api_key,
@@ -223,4 +229,16 @@ class BootstrapService:
         )
         self.settings.qweather_api_key = normalized_api_key
         self.settings.qweather_api_host = normalized_api_host
+        return self.status_payload()
+
+    def delete_qweather_api_key(self) -> dict[str, object]:
+        """清除已保存的和风天气密钥与 Host，并同步清空内存配置。
+
+        Returns:
+            更新后的 Bootstrap 安全状态。
+        """
+
+        self.secret_store.delete_qweather_api_key()
+        self.settings.qweather_api_key = ""
+        self.settings.qweather_api_host = ""
         return self.status_payload()

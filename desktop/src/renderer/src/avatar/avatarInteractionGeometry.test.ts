@@ -65,6 +65,23 @@ describe("avatarInteractionGeometry", () => {
     })).toBe(false);
   });
 
+  it("第五个表情按钮继续扩展命中区", () => {
+    const expressionRail = resolveAvatarActionRailRect({
+      petBounds,
+      viewportWidth: 920,
+      viewportHeight: 760,
+      hasReactionButton: true,
+      hasExpressionButton: true
+    });
+    expect(expressionRail.height).toBe(242);
+    expect(isAvatarInteractionPoint({
+      point: { x: expressionRail.x + 22, y: expressionRail.y + 228 },
+      petBounds: null,
+      buttonRect: expressionRail,
+      resizeFrameRect: null
+    })).toBe(true);
+  });
+
   it("核心激活矩形复用主交互热区", () => {
     expect(resolveAvatarActivationRect(petBounds)).toEqual({
       x: 250,
@@ -185,5 +202,57 @@ describe("avatarInteractionGeometry", () => {
       height: 524
     });
     expect(resolveAvatarResizeFrameRect(null)).toBeNull();
+  });
+
+  it("窗口居中在屏幕内时上报完整 visibleArea 不会把动作栏误翻到左侧；仅在右缘被屏幕裁切时才翻左，且从身体滑向左侧或右侧动作栏全程无穿透死区", () => {
+    const chibiPetBounds = { x: 80, y: 60, width: 350, height: 380 };
+    const chibiHotspot = { xRatio: 0.16, yRatio: 0.24, widthRatio: 0.48, heightRatio: 0.46 };
+
+    // 居中未裁切窗口（visibleRight === viewportWidth = 480）：动作栏稳定留在右侧，不因 visibleArea 非空而跳左。
+    const centeredRail = resolveAvatarActionRailRect({
+      petBounds: chibiPetBounds,
+      viewportWidth: 480,
+      viewportHeight: 480,
+      visibleArea: { visibleLeft: 0, visibleTop: 0, visibleRight: 480, visibleBottom: 480 },
+      hasReactionButton: true,
+      hasExpressionButton: true
+    });
+    expect(centeredRail.x).toBe(420);
+
+    // 从核心激活热区（x=248..304）一路向右滑向右侧动作栏（x=420）途经肩部外沿（x=350, 390, 415）全程保持交互。
+    for (const slideX of [220, 310, 350, 390, 415, 430]) {
+      expect(
+        isAvatarInteractionPoint({
+          point: { x: slideX, y: 200 },
+          petBounds: chibiPetBounds,
+          interactionHotspot: chibiHotspot,
+          buttonRect: centeredRail,
+          resizeFrameRect: null
+        })
+      ).toBe(true);
+    }
+
+    // 窗口右半侧被显示器边缘裁切（visibleRight = 320 < 480）：自动翻转到左侧可见安全区，且从激活热区向左滑全程无死区。
+    const rightClippedRail = resolveAvatarActionRailRect({
+      petBounds: { x: 60, y: 60, width: 350, height: 380 },
+      viewportWidth: 480,
+      viewportHeight: 480,
+      visibleArea: { visibleLeft: 0, visibleTop: 0, visibleRight: 320, visibleBottom: 480 },
+      hasReactionButton: true,
+      hasExpressionButton: true
+    });
+    expect(rightClippedRail.x).toBe(16);
+
+    for (const slideX of [140, 110, 85, 62, 40]) {
+      expect(
+        isAvatarInteractionPoint({
+          point: { x: slideX, y: 200 },
+          petBounds: { x: 60, y: 60, width: 350, height: 380 },
+          interactionHotspot: chibiHotspot,
+          buttonRect: rightClippedRail,
+          resizeFrameRect: null
+        })
+      ).toBe(true);
+    }
   });
 });

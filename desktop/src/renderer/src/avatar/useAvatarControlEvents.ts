@@ -27,7 +27,7 @@ type CompanionAvatarRuntimeBridge = {
   getChatMode?(): Promise<"collapsed" | "expanded" | null>;
   onChatModeChanged?(listener: (mode: "collapsed" | "expanded") => void): () => void;
   onShortcutFeedback?(listener: (feedback: ShortcutFeedback) => void): () => void;
-  openBackgroundAgentInteraction?(requestId: string): void;
+  openBackgroundAgentInteraction?(requestId: string, options?: { autoTriggered?: boolean }): void;
 };
 
 type UseAvatarControlEventsInput = {
@@ -137,7 +137,8 @@ export function useAvatarControlEvents({
           !openedPermissionRequestIds.has(event.payload.request_id)
         ) {
           openedPermissionRequestIds.add(event.payload.request_id);
-          avatarBridge?.openBackgroundAgentInteraction?.(event.payload.request_id);
+          // 标记为自动到达：主进程只在 NearMate 处于前台或聊天已展开时定位，避免抢占用户正在使用的其他应用焦点。
+          avatarBridge?.openBackgroundAgentInteraction?.(event.payload.request_id, { autoTriggered: true });
         }
 
         startTransition(() => {

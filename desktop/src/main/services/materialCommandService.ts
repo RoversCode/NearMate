@@ -19,8 +19,15 @@ type MaterialRemoveCommandResult = {
   removedDisplayName: string;
 };
 
+type MaterialAddCommandOptions = {
+  feedbackTarget?: "avatar" | "chat";
+};
+
 export type MaterialCommandService = {
-  add(items: MaterialItemPayload[]): Promise<MaterialAddCommandResult | null>;
+  add(
+    items: MaterialItemPayload[],
+    options?: MaterialAddCommandOptions
+  ): Promise<MaterialAddCommandResult | null>;
   remove(materialId: string): Promise<MaterialRemoveCommandResult>;
   clear(): Promise<MaterialContextSnapshot>;
   forgetRecent(path: string): Promise<MaterialContextSnapshot>;
@@ -34,21 +41,30 @@ export type MaterialCommandService = {
  */
 export function createMaterialCommandService(options: MaterialCommandServiceOptions): MaterialCommandService {
   return {
-    async add(items) {
+    async add(items, addOptions) {
       if (items.length === 0) {
         return null;
       }
 
-      options.feedback.notifyMaterialProgress(`正在检查 ${items.length} 项…`, items.length);
+      const isChatCaller = addOptions?.feedbackTarget === "chat";
+      if (isChatCaller) {
+        options.feedback.notifyMaterialProgress(`正在检查 ${items.length} 项…`, items.length, { pushToChat: false });
+      } else {
+        options.feedback.notifyMaterialProgress(`正在检查 ${items.length} 项…`, items.length);
+      }
       let result;
       try {
         result = await options.materialsClient.appendStagedMaterials(items);
       } catch (error) {
-        const reconciled = await reconcileUncertainAdd(options, items);
+        const reconciled = await reconcileUncertainAdd(options, items, addOptions?.feedbackTarget);
         if (reconciled !== null) {
           return reconciled;
         }
-        options.feedback.notifyMaterialWarning("材料添加失败，请稍后重试");
+        if (isChatCaller) {
+          options.feedback.notifyMaterialWarning("材料添加失败，请稍后重试", { pushToChat: false });
+        } else {
+          options.feedback.notifyMaterialWarning("材料添加失败，请稍后重试");
+        }
         throw error;
       }
       const retainedIds = managedAssetIdsFromContext(result.materialContext);
@@ -58,7 +74,7 @@ export function createMaterialCommandService(options: MaterialCommandServiceOpti
       });
       await releaseManagedAssets(options.managedAssetStore, rejectedAssetIds);
       return {
-        feedback: options.feedback.notifyMaterialAdmission(result.admission),
+        feedback: options.feedback.notifyMaterialAdmission(result.admission, addOptions?.feedbackTarget),
         materialContext: result.materialContext
       };
     },
@@ -91,7 +107,8 @@ export function createMaterialCommandService(options: MaterialCommandServiceOpti
 
 async function reconcileUncertainAdd(
   options: MaterialCommandServiceOptions,
-  items: MaterialItemPayload[]
+  items: MaterialItemPayload[],
+  feedbackTarget?: "avatar" | "chat"
 ): Promise<MaterialAddCommandResult | null> {
   /**
    * 只有全部输入都带受管编号时，权威快照才能无歧义地确认这次写入结果。
@@ -117,11 +134,12 @@ async function reconcileUncertainAdd(
   if (retainedCount === 0) {
     return null;
   }
-  const feedback = options.feedback.notifyMaterialWarning(
-    retainedCount === submittedAssetIds.length
-      ? "材料已登记，已从当前状态恢复确认"
-      : `已确认 ${retainedCount} 项材料，${missingAssetIds.length} 项未添加`
-  );
+  const warningText = retainedCount === submittedAssetIds.length
+    ? "材料已登记，已从当前状态恢复确认"
+    : `已确认 ${retainedCount} 项材料，${missingAssetIds.length} 项未添加`;
+  const feedback = feedbackTarget === "chat"
+    ? options.feedback.notifyMaterialWarning(warningText, { pushToChat: false })
+    : options.feedback.notifyMaterialWarning(warningText);
   return { feedback, materialContext };
 }
 

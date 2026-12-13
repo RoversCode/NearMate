@@ -58,7 +58,7 @@ class QWeatherApiKeyRequest(BaseModel):
 
         normalized_value = value.strip()
         if not normalized_value:
-            raise ValueError("qweather api key must not be blank")
+            raise ValueError("和风天气 API Key 不能为空")
         return normalized_value
 
     @field_validator("qweather_api_host")

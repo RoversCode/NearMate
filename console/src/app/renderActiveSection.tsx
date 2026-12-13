@@ -18,6 +18,7 @@ export type RenderActiveSectionProps = {
   baseUrl: string;
   onNavigateActivity(activityId: string | null): void;
   onNavigateTaskView(taskView: TaskView): void;
+  onDirtyChange?: (dirty: boolean) => void;
   dataController: Omit<ConsoleDataController, "bootstrapStatus"> & {
     bootstrapStatus: BootstrapStatus;
   };
@@ -28,7 +29,7 @@ export type RenderActiveSectionProps = {
  * 根据当前导航选择渲染页面。
  *
  * Args:
- *   props: 控制台当前数据、保存状态和页面动作。
+ *   props: 控制台当前数据、保存状态、草稿脏标记回调和页面动作。
  *
  * Returns:
  *   当前导航对应的功能页组件。
@@ -40,6 +41,7 @@ export function renderActiveSection({
   baseUrl,
   onNavigateActivity,
   onNavigateTaskView,
+  onDirtyChange,
   dataController,
   actions
 }: RenderActiveSectionProps): JSX.Element {
@@ -52,18 +54,27 @@ export function renderActiveSection({
     streamVoxLoadErrorMessage,
     audioDeviceApplyResult,
     setConsoleData,
+    loadCharacterCardData,
     handleSelectCharacterCard: onSelectCharacterCard
   } = dataController;
   const {
     isSavingSettings,
-    isSavingBootstrap,
+    isSavingLlm,
+    isSavingQWeather,
     isSavingCharacterCard,
     isSavingStreamVox,
     settingsSaveErrorMessage,
-    bootstrapSaveErrorMessage,
-    bootstrapSaveWarningMessage,
+    llmSaveErrorMessage,
+    llmSaveWarningMessage,
+    llmSaveSuccessMessage,
+    qweatherSaveErrorMessage,
+    qweatherSaveSuccessMessage,
     characterCardSaveWarningMessage,
     streamVoxSaveWarningMessage,
+    streamVoxSaveSuccessMessage,
+    clearLlmFeedback,
+    clearQWeatherFeedback,
+    clearStreamVoxFeedback,
     handleSaveSettings: onSaveSettings,
     handleSaveCharacterCard: onSaveCharacterCard,
     handleActivateCharacterCard: onActivateCharacterCard,
@@ -83,9 +94,9 @@ export function renderActiveSection({
     handlePreviewStreamVoxRole: onPreviewStreamVoxRole,
     handleDeleteStreamVoxRole: onDeleteStreamVoxRole,
     handleCaptureStreamVoxVoiceToCharacterCard: onCaptureStreamVoxVoiceToCharacterCard,
-    handleInitializeBootstrap: onInitializeBootstrap,
     handleSaveLlmConfig: onSaveLlmConfig,
     handleSaveQWeatherApiKey: onSaveQWeatherApiKey,
+    handleDeleteQWeatherApiKey: onDeleteQWeatherApiKey,
     refreshSettingsSnapshot
   } = actions;
   const isInitialLoading = loadState.status === "loading";
@@ -113,23 +124,31 @@ export function renderActiveSection({
   if (activeSectionId === "settings") {
     return (
       <SettingsPage
-        baseUrl={baseUrl}
-        bootstrapSaveErrorMessage={bootstrapSaveErrorMessage}
-        bootstrapSaveWarningMessage={bootstrapSaveWarningMessage}
         audioDeviceApplyResult={audioDeviceApplyResult}
+        baseUrl={baseUrl}
         bootstrapStatus={bootstrapStatus}
+        connectionState={dataController.connectionState}
         isSaving={isSavingSettings}
-        isSavingBootstrap={isSavingBootstrap}
-        onBootstrapSubmit={onInitializeBootstrap}
-        onLocalSettingsChange={onLocalSettingsChange}
-        onSettingsSnapshotRefresh={refreshSettingsSnapshot}
+        isSavingLlm={isSavingLlm}
+        isSavingQWeather={isSavingQWeather}
+        llmConfig={consoleData.llmConfig}
+        llmSaveErrorMessage={llmSaveErrorMessage}
+        llmSaveSuccessMessage={llmSaveSuccessMessage}
+        llmSaveWarningMessage={llmSaveWarningMessage}
+        onClearLlmFeedback={clearLlmFeedback}
+        onClearQWeatherFeedback={clearQWeatherFeedback}
+        onDirtyChange={onDirtyChange}
         onLlmConfigSubmit={onSaveLlmConfig}
+        onLocalSettingsChange={onLocalSettingsChange}
+        onQWeatherDelete={onDeleteQWeatherApiKey}
         onQWeatherSubmit={onSaveQWeatherApiKey}
         onSave={onSaveSettings}
+        onSettingsSnapshotRefresh={refreshSettingsSnapshot}
+        qweatherSaveErrorMessage={qweatherSaveErrorMessage}
+        qweatherSaveSuccessMessage={qweatherSaveSuccessMessage}
         saveErrorMessage={settingsSaveErrorMessage}
         settings={consoleData.settings}
         shortcutStatus={consoleData.shortcutStatus}
-        llmConfig={consoleData.llmConfig}
         supportedLlmModels={consoleData.supportedLlmModels}
       />
     );
@@ -171,14 +190,19 @@ export function renderActiveSection({
         onClone={onCloneCharacterCard}
         onDeleteCover={onDeleteCharacterCardCover}
         onDeleteWakeResponseItem={onDeleteWakeResponseItem}
+        onDirtyChange={onDirtyChange}
         onGenerateStreamVoxExamples={onGenerateStreamVoxExamples}
         onGenerateWakeResponse={onGenerateWakeResponse}
+        onRetryLoad={() => {
+          void loadCharacterCardData(baseUrl, true);
+        }}
         onSynthesizeWakeResponse={onSynthesizeWakeResponse}
         onSave={onSaveCharacterCard}
         onSaveWakeResponse={onSaveWakeResponse}
         onSelectCard={onSelectCharacterCard}
         onUploadCover={onUploadCharacterCardCover}
         onUploadVoiceReference={onUploadCharacterCardVoiceReference}
+        wakeResponseCardId={consoleData.wakeResponseCardId}
         wakeResponseConfig={consoleData.wakeResponseConfig}
       />
     );
@@ -189,17 +213,19 @@ export function renderActiveSection({
       <StreamVoxPage
         baseUrl={baseUrl}
         bootstrapStatus={bootstrapStatus}
-        onBootstrapStatusChange={dataController.setBootstrapStatus}
         errorMessage={streamVoxSaveErrorMessage}
-        warningMessage={streamVoxSaveWarningMessage}
         isSaving={isSavingStreamVox}
+        onBootstrapStatusChange={dataController.setBootstrapStatus}
+        onCaptureCurrentVoice={onCaptureStreamVoxVoiceToCharacterCard}
+        onClearFeedback={clearStreamVoxFeedback}
         onCreateRole={onCreateStreamVoxRole}
         onDeleteRole={onDeleteStreamVoxRole}
-        onCaptureCurrentVoice={onCaptureStreamVoxVoiceToCharacterCard}
         onPreviewRole={onPreviewStreamVoxRole}
         onSaveConfig={onSaveStreamVoxConfig}
         runtime={consoleData.streamVoxRuntime}
         settings={consoleData.settings}
+        successMessage={streamVoxSaveSuccessMessage}
+        warningMessage={streamVoxSaveWarningMessage}
       />
     );
   }
@@ -211,7 +237,7 @@ export function renderActiveSection({
     return <LoadingPanel sectionLabel={activeSection?.label ?? "控制台数据"} />;
   }
 
-  return <LogRecordsPage rows={consoleData.logs} />;
+  return <LogRecordsPage baseUrl={baseUrl} rows={consoleData.logs} />;
 }
 
 /**

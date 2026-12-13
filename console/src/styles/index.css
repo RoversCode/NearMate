@@ -138,6 +138,18 @@
     @apply inline-flex min-w-6 items-center justify-center rounded border bg-background px-1.5 py-0.5 font-mono text-xs text-foreground;
     box-shadow: 0 1px 0 hsl(var(--border));
   }
+
+  /*
+   * 避免 Chromium/Edge 密码管理器无视 autoComplete="off" 把 API Key 输入框当成网站登录密码框静默自动填充，
+   * 导致设置面板误标为未保存或误覆盖真实密钥；同时对 placeholder 保持明文提示可读。
+   */
+  .secret-input-masked {
+    -webkit-text-security: disc;
+  }
+
+  .secret-input-masked::placeholder {
+    -webkit-text-security: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from companion.background_agent.settings import (
     AgentEffortLevel,
@@ -44,36 +44,30 @@ class BackgroundAgentConfigSettingsRequest(BaseModel):
     @field_validator("environment", mode="before")
     @classmethod
     def normalize_environment(cls, value: Any) -> dict[str, str]:
-        """过滤不能进入普通用户设置的环境变量。
+        """严格校验并规范化控制台提交的环境变量，不再静默丢弃非法或保留项。
 
         Args:
-            value: Console 提交的原始环境变量对象。
+            value: 控制台提交的原始环境变量对象。
 
         Returns:
-            已统一键名并移除密钥和一等配置字段的环境变量。
+            已统一键名、规范化端点地址的官方前缀环境变量。
         """
 
-        return normalize_background_agent_environment(value)
+        return normalize_background_agent_environment(value, strict=True)
 
     @field_validator("model")
     @classmethod
-    def require_model(cls, value: str) -> str:
-        """裁剪并拒绝空主模型。
+    def normalize_model(cls, value: str) -> str:
+        """裁剪主模型名称；是否允许为空由外层请求结合 ``clear_credential`` 裁决。
 
         Args:
-            value: Console 提交的主模型名称。
+            value: 控制台提交的主模型名称。
 
         Returns:
-            裁剪后的非空模型名称。
-
-        Raises:
-            ValueError: 模型名称为空时抛出。
+            裁剪后的模型名称。
         """
 
-        normalized = normalize_background_agent_model(value)
-        if not normalized:
-            raise ValueError("后台工作主模型不能为空")
-        return normalized
+        return normalize_background_agent_model(value)
 
     def to_settings(self) -> BackgroundAgentSettings:
         """转换为应用服务使用的持久化设置模型。
@@ -86,18 +80,18 @@ class BackgroundAgentConfigSettingsRequest(BaseModel):
 
 
 class BackgroundAgentConfigRequest(BaseModel):
-    """描述 Console 提交的后台智能体配置。
+    """描述控制台提交的后台智能体配置。
 
     Args:
-        settings: 不含密钥的 Claude Code 环境和任务护栏。
-        credential_type: Console 当前选择的官方凭据类型。
+        settings: 不含密钥的 Claude Code 环境和任务护栏；仅清除凭据时允许省略。
+        credential_type: 控制台当前选择的官方凭据类型。
         credential_value: 新凭据；空字符串表示保留已有值。
         clear_credential: 是否明确清除后台智能体凭据。
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    settings: BackgroundAgentConfigSettingsRequest
+    settings: BackgroundAgentConfigSettingsRequest | None = None
     credential_type: Literal["api_key", "auth_token"] = "api_key"
     credential_value: str = ""
     clear_credential: bool = False
@@ -108,13 +102,24 @@ class BackgroundAgentConfigRequest(BaseModel):
         """裁剪凭据输入，但不把值写入普通设置对象。
 
         Args:
-            value: Console 提交的原始凭据。
+            value: 控制台提交的原始凭据。
 
         Returns:
             去掉首尾空白的凭据。
         """
 
         return value.strip()
+
+    @model_validator(mode="after")
+    def validate_settings_requirement(self) -> BackgroundAgentConfigRequest:
+        """普通保存强制要求非空主模型；仅清除凭据时允许省略设置或保留空模型。"""
+
+        if not self.clear_credential:
+            if self.settings is None:
+                raise ValueError("保存后台工作配置时必须提供设置内容")
+            if not self.settings.model:
+                raise ValueError("后台工作主模型不能为空")
+        return self
 
 
 @router.get("/api/background-agent/config")
@@ -149,11 +154,32 @@ async def update_background_agent_config(
     """
 
     try:
+        effective_settings = (
+            None
+            if body.settings is None or (body.clear_credential and not body.settings.model)
+            else body.settings.to_settings()
+        )
         return await container.user_settings.update_background_agent_config(
-            settings=body.settings.to_settings(),
+            settings=effective_settings,
             credential_type=body.credential_type,
             credential_value=body.credential_value,
             clear_credential=body.clear_credential,
         )
     except ValueError as exception:
         raise HTTPException(status_code=400, detail=str(exception)) from exception
+
+
+@router.delete("/api/background-agent/credential")
+async def delete_background_agent_credential(
+    container: BackgroundAgentDependency,
+) -> dict[str, object]:
+    """仅清除已保存的后台智能体 API Key / Auth Token，不修改非密钥设置。
+
+    Args:
+        container: 当前 Backend 组合根依赖。
+
+    Returns:
+        清除凭据后的安全配置视图与权威设置快照。
+    """
+
+    return await container.user_settings.clear_background_agent_credential()

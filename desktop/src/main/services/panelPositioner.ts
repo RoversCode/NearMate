@@ -30,16 +30,20 @@ export function calculatePanelPlacement(input: {
     rightX + panelSize.width <= displayBounds.x + displayBounds.width;
   const fitsLeft = leftX >= displayBounds.x;
 
-  // 业务上默认优先右侧，只有右侧放不下且左侧能放下时才翻转到左侧。
+  // 业务上默认优先右侧，只有右侧放不下且左侧能放下时才翻转到左侧；
+  // 两侧都放不下时仍夹紧在当前显示器工作区水平范围内，避免窗口裁切到屏幕外。
   const side = fitsRight || !fitsLeft ? "right" : "left";
-  const x = side === "right" ? rightX : leftX;
+  const rawX = side === "right" ? rightX : leftX;
+  const minX = displayBounds.x;
+  const maxX = Math.max(minX, displayBounds.x + displayBounds.width - panelSize.width);
+  const x = Math.max(minX, Math.min(rawX, maxX));
 
   // 面板纵向优先与角色居中对齐，但必须限制在当前显示器边界内，避免窗口跑出可视区域。
   const centeredY =
     avatarAnchorBounds.y +
     Math.round((avatarAnchorBounds.height - panelSize.height) / 2);
   const minY = displayBounds.y;
-  const maxY = displayBounds.y + displayBounds.height - panelSize.height;
+  const maxY = Math.max(minY, displayBounds.y + displayBounds.height - panelSize.height);
   const y = Math.max(minY, Math.min(centeredY, maxY));
 
   return { x, y, side };

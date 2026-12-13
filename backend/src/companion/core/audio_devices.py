@@ -71,6 +71,11 @@ class SoundcardAudioDeviceBackendImpl:
 
         return self._soundcard.default_microphone()
 
+    def default_speaker(self) -> Any:
+        """返回系统默认扬声器，用于标注默认回声消除参考设备。"""
+
+        return self._soundcard.default_speaker()
+
     def all_microphones(self, *, include_loopback: bool) -> list[Any]:
         """返回系统麦克风列表。"""
 
@@ -123,6 +128,9 @@ class AudioDeviceProbeService:
         """
 
         default_microphone_id = _device_id_or_none(self._safe_default_microphone())
+        default_speaker = self._safe_default_speaker()
+        default_speaker_id = _device_id_or_none(default_speaker)
+        default_speaker_name = _device_name(default_speaker) if default_speaker is not None else None
         microphones = [
             self._device_payload(
                 device,
@@ -131,15 +139,21 @@ class AudioDeviceProbeService:
             )
             for device in self._real_microphones()
         ]
+        raw_loopbacks = self._safe_speaker_loopbacks()
+        default_loopback_index = _resolve_default_speaker_loopback_index(
+            raw_loopbacks,
+            default_speaker_id=default_speaker_id,
+            default_speaker_name=default_speaker_name,
+        )
         speaker_loopbacks = [
             {
                 **_base_device_payload(device),
-                "is_default": False,
+                "is_default": index == default_loopback_index,
                 "status": "available",
                 "error_type": None,
                 "error_message": None,
             }
-            for device in self._safe_speaker_loopbacks()
+            for index, device in enumerate(raw_loopbacks)
         ]
 
         return {
@@ -191,6 +205,17 @@ class AudioDeviceProbeService:
         except Exception:
             return None
 
+    def _safe_default_speaker(self) -> Any | None:
+        """安全读取系统默认扬声器。"""
+
+        getter = getattr(self._backend, "default_speaker", None)
+        if not callable(getter):
+            return None
+        try:
+            return getter()
+        except Exception:
+            return None
+
     def _safe_speaker_loopbacks(self) -> list[Any]:
         """安全读取扬声器参考设备。"""
 
@@ -200,18 +225,26 @@ class AudioDeviceProbeService:
             return []
 
     def _resolve_microphone(self, *, microphone_id: str | None, microphone_name: str | None) -> Any | None:
-        """按 id、名称或系统默认解析麦克风。"""
+        """按 id、名称或系统默认解析麦克风。
 
+        Windows 下 USB 音频设备重插后设备 ID 可能变化；当 ``microphone_id``
+        未命中且提供了 ``microphone_name`` 时，自动按设备名称兜底匹配，与
+        AEC 侧解析策略保持一致。
+        """
+
+        microphones = self._real_microphones()
         if microphone_id:
-            for device in self._real_microphones():
+            for device in microphones:
                 if _device_id_or_none(device) == microphone_id:
                     return device
-            return None
 
-        if microphone_name:
-            for device in self._real_microphones():
-                if getattr(device, "name", None) == microphone_name:
+        normalized_name = microphone_name.strip() if microphone_name else ""
+        if normalized_name:
+            for device in microphones:
+                if _device_name(device) == normalized_name:
                     return device
+
+        if microphone_id or normalized_name:
             return None
 
         return self._safe_default_microphone()
@@ -274,12 +307,19 @@ def audio_device_selection_payload_from_snapshot(
     }
 
 
+def _device_name(device: Any) -> str:
+    """读取并去除首尾空白的设备显示名，与设置保存端裁剪规则保持一致。"""
+
+    raw_name = getattr(device, "name", "")
+    return str(raw_name).strip() if raw_name is not None else ""
+
+
 def _base_device_payload(device: Any) -> dict[str, object]:
     """构造设备基础载荷。"""
 
     return {
         "id": _device_id_or_none(device),
-        "name": str(getattr(device, "name", "")),
+        "name": _device_name(device),
     }
 
 
@@ -483,7 +523,11 @@ def _failed_test_payload(
     """
 
     resolved_error_type = error_type if error_type is not None else (type(exception).__name__ if exception else None)
-    resolved_error_message = error_message if error_message is not None else (str(exception) if exception else None)
+    resolved_error_message = (
+        error_message
+        if error_message is not None
+        else (_format_audio_device_error(exception) if exception else None)
+    )
     return {
         "status": status,
         "peak_level": 0.0,
@@ -565,13 +609,94 @@ def _load_sounddevice_module() -> Any | None:
         return None
 
 
+def _resolve_default_speaker_loopback_index(
+    devices: list[Any],
+    *,
+    default_speaker_id: str | None,
+    default_speaker_name: str | None,
+) -> int | None:
+    """定位唯一对应系统默认扬声器的 loopback 设备下标。
+
+    多台同型号显示器或耳机重名时，若已能按 ``default_speaker_id`` 精确命中，
+    只将该台设备标为默认，避免所有同名设备都被标成默认。
+
+    Args:
+        devices: soundcard 返回的扬声器 loopback 设备列表。
+        default_speaker_id: 系统默认扬声器标识。
+        default_speaker_name: 已裁剪的系统默认扬声器名称。
+
+    Returns:
+        匹配的默认 loopback 下标；无匹配或无默认扬声器时返回 ``None``。
+    """
+
+    if default_speaker_id:
+        for index, device in enumerate(devices):
+            if _device_id_or_none(device) == default_speaker_id:
+                return index
+    if default_speaker_name:
+        for index, device in enumerate(devices):
+            if _device_name(device) == default_speaker_name:
+                return index
+    return None
+
+
+def _is_default_speaker_loopback(
+    device: Any,
+    *,
+    default_speaker_id: str | None,
+    default_speaker_name: object,
+) -> bool:
+    """判断单个扬声器 loopback 设备是否匹配给定默认扬声器条件。"""
+
+    normalized_name = (
+        default_speaker_name.strip()
+        if isinstance(default_speaker_name, str)
+        else None
+    )
+    return (
+        _resolve_default_speaker_loopback_index(
+            [device],
+            default_speaker_id=default_speaker_id,
+            default_speaker_name=normalized_name,
+        )
+        == 0
+    )
+
+
+def _format_audio_device_error(exception: Exception) -> str:
+    """把底层音频/COM/WASAPI 异常翻译为面向用户的中文排查建议。
+
+    Args:
+        exception: 麦克风探测或 3 秒测试录音期间抛出的异常。
+
+    Returns:
+        不泄露底层堆栈、路径或夹带中文设备名的英文异常的中文说明。
+    """
+
+    raw = str(exception).strip()
+    lowered = raw.lower()
+    if isinstance(exception, PermissionError) or any(
+        token in lowered for token in ("access is denied", "0x80070005", "permission", "privacy", "denied")
+    ):
+        return "无法访问麦克风，请检查 Windows「隐私和安全性 → 麦克风」权限是否已开启。"
+    if any(token in lowered for token in ("in use", "0x8889000a", "exclusive", "busy", "occupied")):
+        return "麦克风正被其他软件独占占用，请关闭会议或录音软件后重试。"
+    if any(token in lowered for token in ("0x88890004", "invalidated", "unplugged", "device not found", "no such device")):
+        return "麦克风已断开或设备列表已变更，请刷新设备列表后重新选择。"
+    if any(token in lowered for token in ("0x88890008", "sample rate", "unsupported format", "invalid sample")):
+        return "当前麦克风不支持所需的采样率或音频格式，请在系统声音设置中调整后重试。"
+    if any(token in lowered for token in ("rdp", "remote audio", "mediacapture")):
+        return "远程桌面麦克风暂不可用，请检查远程音频重定向设置后重试。"
+    return "麦克风暂时无法启动录音，请检查连接状态、Windows 麦克风权限或确认未被其他软件独占后重试。"
+
+
 def _failed_probe_payload(status: ProbeStatus, exception: Exception, *, include_levels: bool) -> dict[str, object]:
     """构造探测失败载荷。"""
 
     payload: dict[str, object] = {
         "status": status,
         "error_type": type(exception).__name__,
-        "error_message": str(exception),
+        "error_message": _format_audio_device_error(exception),
     }
     if include_levels:
         payload["peak_level"] = 0.0

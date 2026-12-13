@@ -22,6 +22,8 @@ export type ConsoleData = {
   characterCards: CharacterCardsPayload | null;
   activeCharacterCard: CharacterCardPayload | null;
   streamVoxRuntime: StreamVoxRuntimeState | null;
+  /** 标识当前 wakeResponseConfig 明确归属的角色卡编号；未就绪或读取失败时为 null，防止跨卡串数据。 */
+  wakeResponseCardId: string | null;
   wakeResponseConfig: WakeResponseConfig;
   logs: LogRow[];
 };
@@ -30,6 +32,8 @@ export type ConsoleLoadState = {
   status: "loading" | "ready" | "failed";
   errorMessage: string | null;
 };
+
+export type ControlConnectionState = "connected" | "reconnecting";
 
 export const consoleSections: ConsoleSection[] = [
   {
@@ -54,23 +58,13 @@ export const consoleSections: ConsoleSection[] = [
   },
   {
     id: "streamvox",
-    label: "StreamVox"
+    label: "语音与音色"
   },
   {
     id: "logs",
     label: "运行日志"
   }
 ];
-
-export const activeSectionDescriptionById: Record<ConsoleSectionId, string> = {
-  settings: "管理快捷键、声音、AI 服务和个人资料。",
-  tasks: "查看和管理本次运行中的执行任务与定时提醒。",
-  skills: "查看并控制后台工作可以使用的 NearMate 产品 Skill。",
-  usage: "按日期查看后台工作 Token、缓存命中和 SDK 参考成本。",
-  "character-cards": "管理新会话生效的角色人格、羁绊与呈现方式。",
-  streamvox: "管理语音模型、推理参数和当前模型下的音色。",
-  logs: "查看本次运行的结构化事件，辅助定位运行链路。"
-};
 
 export const initialConsoleData: ConsoleData = {
   settings: null,
@@ -80,6 +74,7 @@ export const initialConsoleData: ConsoleData = {
   characterCards: null,
   activeCharacterCard: null,
   streamVoxRuntime: null,
+  wakeResponseCardId: null,
   wakeResponseConfig: {
     buckets: {
       morning: [],

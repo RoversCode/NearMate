@@ -148,6 +148,9 @@ contextBridge.exposeInMainWorld("companionChat", {
   getMaterialFailureReport(): Promise<unknown> {
     return ipcRenderer.invoke("materials:get-failure-report");
   },
+  clearMaterialFailureReport(): Promise<unknown> {
+    return ipcRenderer.invoke("materials:clear-failure-report");
+  },
   onMaterialFailureReportChanged(listener: (payload: unknown) => void): () => void {
     const channel = "chat:material-failure-report-changed";
     const channelListener = (_event: unknown, payload: unknown): void => listener(payload);

@@ -126,6 +126,113 @@ describe("materialDeliveryFeedbackService", () => {
 
     expect(service.currentFailureReport()).toEqual({ revision: 2, report: null });
   });
+
+  it("混合接纳和预检失败在虚拟形象与聊天窗发送差异化引导文案，且 Chat 主动提交不再重复异步推送覆盖长粘贴提示", () => {
+    const avatarSend = vi.fn();
+    const chatSend = vi.fn();
+    const service = createMaterialDeliveryFeedbackService({
+      getAvatarWindow: () => windowPort(avatarSend),
+      getChatWindow: () => windowPort(chatSend)
+    });
+
+    // Avatar 拖拽 / 选区快捷键触发（默认 target="avatar"）：双窗各自收到差异化提示。
+    const avatarReturned = service.notifyMaterialAdmission(admission({
+      submittedCount: 3,
+      addedCount: 1,
+      unsupportedCount: 2,
+      issues: [
+        issue(1, "a.exe", "unsupported", "unsupported_extension"),
+        issue(2, "b.exe", "unsupported", "unsupported_extension")
+      ]
+    }));
+
+    expect(avatarReturned).toMatchObject({
+      text: "已添加 1 项，2 项未添加，打开聊天查看原因"
+    });
+    expect(avatarSend).toHaveBeenCalledWith(
+      "avatar:material-delivery-feedback",
+      expect.objectContaining({ text: "已添加 1 项，2 项未添加，打开聊天查看原因" })
+    );
+    expect(chatSend).toHaveBeenCalledWith(
+      "avatar:material-delivery-feedback",
+      expect.objectContaining({ text: "已添加 1 项，2 项未添加，请查看上方详情" })
+    );
+
+    // Chat 主动通过 materials:add-staged 提交（target="chat"）：同步返回 Chat 文案，
+    // 仍推送失败报告和 Avatar 反馈，但不再向 Chat 重复推送瞬时 feedback 避免覆盖长粘贴提示。
+    avatarSend.mockClear();
+    chatSend.mockClear();
+    const chatReturned = service.notifyMaterialAdmission(admission({
+      submittedCount: 3,
+      addedCount: 1,
+      unsupportedCount: 2,
+      issues: [
+        issue(1, "a.exe", "unsupported", "unsupported_extension"),
+        issue(2, "b.exe", "unsupported", "unsupported_extension")
+      ]
+    }), "chat");
+
+    expect(chatReturned).toMatchObject({
+      text: "已添加 1 项，2 项未添加，请查看上方详情"
+    });
+    expect(avatarSend).toHaveBeenCalledWith(
+      "avatar:material-delivery-feedback",
+      expect.objectContaining({ text: "已添加 1 项，2 项未添加，打开聊天查看原因" })
+    );
+    expect(chatSend).toHaveBeenCalledWith(
+      "chat:material-failure-report-changed",
+      expect.objectContaining({ report: expect.objectContaining({ phase: "admission" }) })
+    );
+    expect(chatSend).not.toHaveBeenCalledWith(
+      "avatar:material-delivery-feedback",
+      expect.anything()
+    );
+
+    avatarSend.mockClear();
+    chatSend.mockClear();
+    service.notifyMaterialPreflightFailures([
+      { materialId: "m-1", displayName: "a.png", reason: "invalid_image" },
+      { materialId: "m-2", displayName: "b.pdf", reason: "invalid_or_encrypted_pdf" }
+    ]);
+    expect(avatarSend).toHaveBeenCalledWith(
+      "avatar:material-delivery-feedback",
+      expect.objectContaining({ text: "2 项材料检查失败，已移除，打开聊天查看原因" })
+    );
+    expect(chatSend).toHaveBeenCalledWith(
+      "avatar:material-delivery-feedback",
+      expect.objectContaining({ text: "2 项材料检查失败，已移除，请查看上方详情" })
+    );
+  });
+
+  it("仅当虚拟形象和聊天窗均不可见时，选区快捷键才走系统通知兜底反馈", () => {
+    const onBackgroundNotification = vi.fn();
+    let visible = false;
+    const windowStub = {
+      isDestroyed: () => false,
+      isVisible: () => visible,
+      webContents: { isDestroyed: () => false, send: vi.fn() }
+    };
+    const service = createMaterialDeliveryFeedbackService({
+      getAvatarWindow: () => windowStub,
+      getChatWindow: () => windowStub,
+      onBackgroundNotification
+    });
+    const feedback = {
+      operation: "add" as const,
+      kind: "success" as const,
+      addedCount: 1,
+      submittedCount: 1,
+      text: "已添加 1 项"
+    };
+
+    service.notifySelectionFallbackIfHidden(feedback);
+    expect(onBackgroundNotification).toHaveBeenCalledWith(feedback);
+
+    onBackgroundNotification.mockClear();
+    visible = true;
+    service.notifySelectionFallbackIfHidden(feedback);
+    expect(onBackgroundNotification).not.toHaveBeenCalled();
+  });
 });
 
 function admission(overrides: Partial<MaterialAdmission> = {}): MaterialAdmission {
