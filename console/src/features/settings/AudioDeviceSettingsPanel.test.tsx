@@ -48,6 +48,23 @@ describe("AudioDeviceSettingsPanel", () => {
     expect(vi.mocked(fetchAudioDevices)).toHaveBeenCalledTimes(2);
   });
 
+  it("macOS 区分麦克风与系统音频录制权限，承认输出参考尚未实测", async () => {
+    const coreAudio = {
+      ...devices,
+      capture_backend: "core_audio" as const,
+      microphones: [{ ...devices.microphones[0], status: "permission_or_busy" as const }],
+      speaker_loopbacks: [{ ...devices.microphones[0], name: "内建扬声器", status: "unknown" as const }]
+    };
+    vi.mocked(fetchAudioDevices).mockResolvedValueOnce(coreAudio);
+    renderPanel();
+
+    expect(await screen.findByText(/系统设置.*隐私与安全性.*麦克风/)).toBeTruthy();
+    expect(screen.getByText(/系统音频录制.*助手音轨/)).toBeTruthy();
+    expect(screen.getByText(/内建扬声器（已检测到）/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("音频设备选择模式"), { target: { value: "manual" } });
+    expect(screen.getByRole("option", { name: /内建扬声器 · 已检测到/ })).toBeTruthy();
+  });
+
   it("切到手动模式自动预选默认麦克风，刷新设备保留尚未保存的手动选择并显示新增设备", async () => {
     renderPanel();
     await screen.findByText(/USB 麦克风（可用）/);

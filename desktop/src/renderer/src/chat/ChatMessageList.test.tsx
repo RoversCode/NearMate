@@ -6,6 +6,7 @@ import { ChatMessageList } from "./ChatMessageList";
 import type { ChatState } from "./chatReducer";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -358,7 +359,11 @@ describe("ChatMessageList taskResult card", () => {
     delete (window as Window & { companionChat?: unknown }).companionChat;
   });
 
-  it("paused 待发文本支持原位编辑、恢复和删除", async () => {
+  it.each([
+    { platform: "Win32", hint: "Ctrl+Enter", keys: { ctrlKey: true } },
+    { platform: "MacIntel", hint: "⌘Enter", keys: { metaKey: true } }
+  ])("$platform 上 paused 待发文本支持原位编辑、恢复和删除", async ({ platform, hint, keys }) => {
+    vi.spyOn(window.navigator, "platform", "get").mockReturnValue(platform);
     const submissionId = "00000000-0000-4000-8000-000000000211";
     const onEdit = vi.fn(async () => undefined);
     const onDelete = vi.fn(async () => undefined);
@@ -399,11 +404,12 @@ describe("ChatMessageList taskResult card", () => {
     expect(screen.queryByRole("textbox", { name: "编辑待发文本" })).toBeNull();
     expect(onEdit).not.toHaveBeenCalled();
 
-    // 重新编辑并用 Ctrl+Enter 快捷保存。
+    // 重新编辑并使用对应平台的快捷键保存。
     fireEvent.click(screen.getByRole("button", { name: "编辑待发文本" }));
     const reopenedEditor = screen.getByRole("textbox", { name: "编辑待发文本" });
     fireEvent.change(reopenedEditor, { target: { value: "修改后的正文" } });
-    fireEvent.keyDown(reopenedEditor, { key: "Enter", ctrlKey: true });
+    expect(screen.getByText(`${hint} 保存 · Esc 取消`)).toBeTruthy();
+    fireEvent.keyDown(reopenedEditor, { key: "Enter", ...keys });
     await waitFor(() => expect(onEdit).toHaveBeenCalledWith(submissionId, "修改后的正文"));
 
     fireEvent.click(screen.getByRole("button", { name: "恢复发送" }));

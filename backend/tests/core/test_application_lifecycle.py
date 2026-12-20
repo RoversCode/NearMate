@@ -50,6 +50,7 @@ async def test_lifecycle_shutdown_collects_final_usage_before_media_close() -> N
         "reminder-scheduler:shutdown",
         "reminder-delivery:release",
         "hub:close",
+        "livekit:handoff",
         "runtime:drain",
         "usage:record",
         "assistant:shutdown",
@@ -203,6 +204,9 @@ class RecordingLiveKitService:
 
     def __init__(self, calls: list[str]) -> None:
         self.calls = calls
+
+    async def prepare_assistant_shutdown(self) -> None:
+        self.calls.append("livekit:handoff")
 
     async def shutdown(self) -> None:
         """记录媒体会话关闭。"""

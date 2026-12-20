@@ -49,6 +49,7 @@ def test_tts_setup_catalog_and_unconfigured_status_are_stable(tmp_path: Path) ->
         "s2-pro-4b-gguf",
         "voxcpm2-gguf",
         "moss-tts-nano-onnx",
+        "breeze-tts-2-gguf",
     ]
     assert {key: status[key] for key in ("provider", "is_ready", "phase", "model_id", "role_name", "error")} == {
         "provider": "local_streamvox",

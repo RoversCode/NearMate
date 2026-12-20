@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -123,6 +124,9 @@ def create_onnx_session(config: SmartTurnRuntimeConfig):
     session_options = ort.SessionOptions()
     session_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     session_options.inter_op_num_threads = 1
+    if sys.platform == "darwin":
+        session_options.intra_op_num_threads = 4
+        session_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     return ort.InferenceSession(
         str(config.model_path),

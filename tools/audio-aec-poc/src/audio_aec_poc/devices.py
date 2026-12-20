@@ -8,7 +8,6 @@ from typing import Any
 import warnings
 
 import numpy as np
-import soundcard as sc
 
 from audio_aec_poc.capture_format import normalize_capture_audio, soundcard_capture_channel_count
 
@@ -209,7 +208,7 @@ class SoundcardCapture:
         channels: int,
         frame_samples: int,
         *,
-        soundcard_module: Any = sc,
+        soundcard_module: Any = None,
         sounddevice_module: Any = _AUTO_SOUNDDEVICE_MODULE,
         audio_device_mode: str = "system_default",
         microphone_id: str | None = None,
@@ -228,6 +227,8 @@ class SoundcardCapture:
         self._sample_rate = sample_rate
         self._channels = channels
         self._frame_samples = frame_samples
+        if soundcard_module is None:
+            import soundcard as soundcard_module
         self._soundcard = soundcard_module
         self._sounddevice = _load_sounddevice_module() if sounddevice_module is _AUTO_SOUNDDEVICE_MODULE else sounddevice_module
         self._audio_device_mode = audio_device_mode

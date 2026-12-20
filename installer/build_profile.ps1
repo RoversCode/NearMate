@@ -236,7 +236,7 @@ Copy-RequiredFile $ModelCatalog $modelCatalogPath "固定语音模型清单"
 # 能力文档跟随运行时发布，缺失时构建失败而不是静默使用空能力表。
 $streamvoxModelRoot = Join-Path $backendRoot "data\streamvox_model"
 New-Item -ItemType Directory -Path $streamvoxModelRoot -Force | Out-Null
-foreach ($documentName in @("s2-pro-4b-gguf.md", "voxcpm2-gguf.md")) {
+foreach ($documentName in @("s2-pro-4b-gguf.md", "voxcpm2-gguf.md", "breeze-tts-2-gguf.md")) {
     Copy-RequiredFile (Join-Path $repoRoot "backend\data\streamvox_model\$documentName") (Join-Path $streamvoxModelRoot $documentName) "StreamVox 能力文档 $documentName"
 }
 

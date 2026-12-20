@@ -17,21 +17,14 @@ description: 使用 ffmpeg 对音频或视频文件做格式转换、封装转�
 
 ## 命令示例
 
-```powershell
-  python "${CLAUDE_SKILL_DIR}/scripts/convert_media.py" `
-  --input "<输入文件绝对路径>" `
-  --output "<任务交付目录>/<输出文件名>"
+```sh
+python "${CLAUDE_SKILL_DIR}/scripts/convert_media.py" --input "<输入文件绝对路径>" --output "<任务交付目录>/<输出文件名>"
 ```
 
 需要额外编码参数时，在命令末尾使用 `--ffmpeg-arg`，每个参数单独提供一次：
 
-```powershell
-  python "${CLAUDE_SKILL_DIR}/scripts/convert_media.py" `
-  --input "<输入文件>" `
-  --output "<输出文件>" `
-  --ffmpeg-arg=-vn `
-  --ffmpeg-arg=-b:a `
-  --ffmpeg-arg=192k
+```sh
+python "${CLAUDE_SKILL_DIR}/scripts/convert_media.py" --input "<输入文件>" --output "<输出文件>" --ffmpeg-arg=-vn --ffmpeg-arg=-b:a --ffmpeg-arg=192k
 ```
 
 ## 常见问题

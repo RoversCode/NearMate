@@ -3,14 +3,17 @@ from __future__ import annotations
 import base64
 from collections.abc import Mapping
 from io import BytesIO
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 import wave
 
 import numpy as np
 
+from audio_aec_poc import macos_capture
 from audio_aec_poc.rdp_capture import RdpBufferedCapture
 from audio_aec_poc.session_transport import CaptureProfile, detect_capture_profile
-from companion.core.settings import Settings
+
+if TYPE_CHECKING:
+    from companion.core.settings import Settings
 
 
 ProbeStatus = str
@@ -95,7 +98,7 @@ class AudioDeviceProbeService:
     """音频设备枚举与短录音探测服务。
 
     Args:
-        backend: 可注入的设备枚举后端，生产环境默认使用 soundcard。
+        backend: 可注入的设备枚举后端，macOS 使用 Core Audio，Windows 使用 soundcard。
 
     Returns:
         可被 FastAPI 路由复用的设备探测服务。
@@ -108,8 +111,18 @@ class AudioDeviceProbeService:
     ) -> None:
         """初始化设备探测服务。"""
 
-        self._backend = backend or SoundcardAudioDeviceBackendImpl()
-        self._sounddevice = _load_sounddevice_module() if sounddevice_module is _AUTO_SOUNDDEVICE_MODULE else sounddevice_module
+        if backend is None:
+            backend = (
+                macos_capture.device_snapshot()
+                if detect_capture_profile() is CaptureProfile.MACOS_CORE_AUDIO
+                else SoundcardAudioDeviceBackendImpl()
+            )
+        self._backend = backend
+        self._sounddevice = None
+        if not isinstance(backend, macos_capture.CoreAudioBackend):
+            self._sounddevice = (
+                _load_sounddevice_module() if sounddevice_module is _AUTO_SOUNDDEVICE_MODULE else sounddevice_module
+            )
 
     def inspect_devices(
         self,
@@ -127,6 +140,9 @@ class AudioDeviceProbeService:
             包含麦克风、扬声器参考和当前选择的 JSON 兼容字典。
         """
 
+        # Opening every Mac microphone would request permission during a settings refresh
+        # and can switch Bluetooth headsets into telephony mode. Only the Test button records.
+        core_audio = isinstance(self._backend, macos_capture.CoreAudioBackend)
         default_microphone_id = _device_id_or_none(self._safe_default_microphone())
         default_speaker = self._safe_default_speaker()
         default_speaker_id = _device_id_or_none(default_speaker)
@@ -135,10 +151,17 @@ class AudioDeviceProbeService:
             self._device_payload(
                 device,
                 is_default=_device_id_or_none(device) == default_microphone_id,
-                probe=probe_microphones,
+                probe=probe_microphones and not core_audio,
             )
             for device in self._real_microphones()
         ]
+        if core_audio and probe_microphones:
+            permission = self._backend.microphone_permission()
+            for payload in microphones:
+                if permission > 0:
+                    payload["status"] = "available"
+                elif permission < 0:
+                    payload.update(_failed_probe_payload("permission_or_busy", PermissionError(), include_levels=False))
         raw_loopbacks = self._safe_speaker_loopbacks()
         default_loopback_index = _resolve_default_speaker_loopback_index(
             raw_loopbacks,
@@ -149,7 +172,7 @@ class AudioDeviceProbeService:
             {
                 **_base_device_payload(device),
                 "is_default": index == default_loopback_index,
-                "status": "available",
+                "status": "unknown" if core_audio else "available",
                 "error_type": None,
                 "error_message": None,
             }
@@ -157,6 +180,7 @@ class AudioDeviceProbeService:
         ]
 
         return {
+            **({"capture_backend": "core_audio"} if core_audio else {}),
             "microphones": microphones,
             "speaker_loopbacks": speaker_loopbacks,
             "selected": dict(selection),
@@ -373,7 +397,7 @@ def _test_microphone_recording(device: Any, *, sounddevice_module: Any | None = 
 
 
 def _record_microphone(device: Any, *, frame_count: int, sounddevice_module: Any | None) -> np.ndarray:
-    """按 Windows 会话类型采集用户选中的麦克风，不用噪声流掩盖 RDP 失败。
+    """沿用当前平台正式监听的采集路径，仅测试用户选中的麦克风。
 
     Args:
         device: 已解析的真实麦克风设备。
@@ -384,15 +408,18 @@ def _record_microphone(device: Any, *, frame_count: int, sounddevice_module: Any
         与正式监听相同来源的单声道浮点音频。
     """
 
-    if detect_capture_profile() == CaptureProfile.RDP_BUFFERED:
-        # RDP 的 WASAPI 数据会欠帧或损坏；设备测试必须复用正式监听的 MediaCapture 和缓冲恢复。
-        with RdpBufferedCapture(
+    profile = detect_capture_profile()
+    if profile in (CaptureProfile.MACOS_CORE_AUDIO, CaptureProfile.RDP_BUFFERED):
+        mac = profile is CaptureProfile.MACOS_CORE_AUDIO
+        capture_factory = macos_capture.CoreAudioCapture if mac else RdpBufferedCapture
+        with capture_factory(
             sample_rate=_MICROPHONE_SAMPLE_RATE,
             channels=_MICROPHONE_CHANNELS,
             frame_samples=_QUICK_PROBE_FRAMES,
             audio_device_mode="manual",
             microphone_id=_device_id_or_none(device),
-            microphone_name=str(getattr(device, "name", "")) or None,
+            microphone_name=_device_name(device) or None,
+            **({"microphone_only": True} if mac else {}),
         ) as capture:
             frames = [capture.read_frame_pair()[1] for _ in range((frame_count + _QUICK_PROBE_FRAMES - 1) // _QUICK_PROBE_FRAMES)]
         return np.concatenate(frames, axis=0)[:frame_count]
@@ -678,6 +705,8 @@ def _format_audio_device_error(exception: Exception) -> str:
     if isinstance(exception, PermissionError) or any(
         token in lowered for token in ("access is denied", "0x80070005", "permission", "privacy", "denied")
     ):
+        if detect_capture_profile() is CaptureProfile.MACOS_CORE_AUDIO:
+            return "无法访问麦克风，请在 macOS「系统设置 → 隐私与安全性 → 麦克风」中允许访问，随后重新打开 NearMate。"
         return "无法访问麦克风，请检查 Windows「隐私和安全性 → 麦克风」权限是否已开启。"
     if any(token in lowered for token in ("in use", "0x8889000a", "exclusive", "busy", "occupied")):
         return "麦克风正被其他软件独占占用，请关闭会议或录音软件后重试。"
@@ -687,6 +716,8 @@ def _format_audio_device_error(exception: Exception) -> str:
         return "当前麦克风不支持所需的采样率或音频格式，请在系统声音设置中调整后重试。"
     if any(token in lowered for token in ("rdp", "remote audio", "mediacapture")):
         return "远程桌面麦克风暂不可用，请检查远程音频重定向设置后重试。"
+    if detect_capture_profile() is CaptureProfile.MACOS_CORE_AUDIO:
+        return "麦克风暂时无法启动录音，请检查 macOS「系统设置 → 声音 → 输入」中的设备与麦克风权限。"
     return "麦克风暂时无法启动录音，请检查连接状态、Windows 麦克风权限或确认未被其他软件独占后重试。"
 
 

@@ -19,13 +19,14 @@ from companion.realtime.assistant_process import _build_assistant_child_runtime
 
 
 @pytest.fixture
-def prepared_voice(tmp_path):
+def prepared_voice(tmp_path, monkeypatch):
     """写入与首次语音配置相同结构的确认状态。"""
     model = 'qwen3-tts-clone-0.6b-gguf'
     model_directory = tmp_path / 'models' / model
     model_directory.mkdir(parents=True)
     manifest_bytes = json.dumps({'model': model, 'assets': []}).encode()
     (model_directory / 'manifest.json').write_bytes(manifest_bytes)
+    monkeypatch.setenv('NEARMATE_RUNTIME_PROFILE', 'universal')
     selection = {'onnx_provider': 'directml', 'llama_backend': 'cpu'}
     reference_audio = tmp_path / 'reference.wav'
     reference_audio.write_bytes(b'current-card-reference')

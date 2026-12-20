@@ -11,7 +11,7 @@ import {
 import {
   captureSelectionClipboardTransaction,
   type SelectedContentClipboardPort,
-  type WindowsSelectionCapturePort
+  type SelectionCapturePort
 } from "./selectionClipboardTransaction";
 
 type SelectedContentCaptureServiceOptions = {
@@ -19,7 +19,7 @@ type SelectedContentCaptureServiceOptions = {
   attachmentDir: string;
   managedAssetStore: Pick<ManagedMaterialAssetStore, "registerGeneratedAsset">;
   clipboard: SelectedContentClipboardPort;
-  selectionCapture: WindowsSelectionCapturePort;
+  selectionCapture: SelectionCapturePort;
   fileStore: SelectedContentFileStore;
   pathInspector?: { isDirectory(path: string): boolean };
   clock?: { now(): Date };
@@ -49,7 +49,7 @@ export function createSelectedContentCaptureService(
       );
       const pathInspector = options.pathInspector ?? { isDirectory: isDirectoryPath };
       const directoryPaths = new Set(raw.filePaths.flatMap(path => {
-        const normalized = path.trim();
+        const normalized = path.startsWith("/") ? path : path.trim();
         return normalized && pathInspector.isDirectory(normalized) ? [normalized] : [];
       }));
       const classification = classifyCapturedMaterial(raw, directoryPaths);

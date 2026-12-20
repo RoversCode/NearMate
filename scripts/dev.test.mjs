@@ -4,10 +4,27 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { main, preflightDevelopmentPorts } from "./dev.mjs";
+import { developmentServiceEnvironment, main, preflightDevelopmentPorts } from "./dev.mjs";
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const EXPECTED_SERVICES = ["livekit:dev", "backend:core", "desktop:dev", "console:dev"];
+
+test("Mac 开发环境保留 HTTPS 代理并让 LiveKit 的本机连接遵守 NO_PROXY", () => {
+  const base = { http_proxy: "http://localhost:1234", HTTP_PROXY: "http://localhost:1234",
+    HTTPS_PROXY: "http://localhost:4567", NO_PROXY: "localhost, 127.0.0.1" };
+  for (const name of ["backend:core", "desktop:dev"]) {
+    assert.deepEqual(developmentServiceEnvironment(name, base, "darwin"), {
+      HTTPS_PROXY: base.HTTPS_PROXY, NO_PROXY: base.NO_PROXY
+    });
+    assert.deepEqual(developmentServiceEnvironment(name, base, "win32"), base);
+    for (const override of [{ LIVEKIT_URL: "ws://media.example:7880" }, { NO_PROXY: "other.example" }]) {
+      const external = { ...base, ...override };
+      assert.deepEqual(developmentServiceEnvironment(name, external, "darwin"), external);
+    }
+  }
+  assert.deepEqual(developmentServiceEnvironment("console:dev", base, "darwin"), base);
+  assert.equal(base.HTTP_PROXY, "http://localhost:1234");
+});
 
 test("开发编排只启动仍然存在的四个服务", () => {
   const result = spawnSync(process.execPath, ["scripts/dev.mjs", "--dry-run"], {

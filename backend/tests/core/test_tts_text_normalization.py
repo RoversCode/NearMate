@@ -219,6 +219,7 @@ def test_inline_and_fenced_code_preserve_spacing_before_model_fallback() -> None
         ("qwen3-tts-clone-0.6b-gguf", "qwen3", True),
         ("qwen3-tts-clone-1.7b-gguf", "qwen3", True),
         ("moss-tts-nano-onnx", "moss", True),
+        ("breeze-tts-2-gguf", "breeze", True),
         ("s2-pro-4b-gguf", "s2", False),
         ("voxcpm2-gguf", "voxcpm2", False),
         ("future-model", "unknown", False),

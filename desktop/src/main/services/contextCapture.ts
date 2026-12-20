@@ -2,8 +2,9 @@ import { desktopCapturer, screen } from "electron";
 import { performance } from "node:perf_hooks";
 import type { EnvironmentImageEncoder } from "./environmentImageEncoder";
 import type { ActiveWindowTitleProvider } from "./windowsActiveWindow";
+import { bitmapPixelSize, fitWithinLongEdge, MAX_SCREENSHOT_EDGE_PX } from "./environmentImageGeometry";
 
-const MAX_SCREENSHOT_EDGE_PX = 1600;
+export { fitWithinLongEdge } from "./environmentImageGeometry";
 
 export type CapturedEnvironmentSnapshot = {
   capturedAt: string;
@@ -17,8 +18,10 @@ type ScreenPort = {
   getCursorScreenPoint(): { x: number; y: number };
   getDisplayNearestPoint(point: { x: number; y: number }): {
     id: number;
+    scaleFactor?: number;
     bounds: { width: number; height: number };
   };
+  getAllDisplays?(): Array<{ id: number }>;
 };
 
 type DesktopCapturerPort = {
@@ -40,6 +43,7 @@ type ContextCaptureOptions = {
   imageEncoder: EnvironmentImageEncoder;
   screen?: ScreenPort;
   desktopCapturer?: DesktopCapturerPort;
+  canCaptureScreen?(): boolean;
   now?: () => Date;
   clock?: () => number;
 };
@@ -67,6 +71,15 @@ export function createEnvironmentCaptureService(options: ContextCaptureOptions):
     async captureSnapshot(): Promise<CapturedEnvironmentSnapshot> {
       const totalStartedAt = clock();
       const timingsMs: Record<string, number> = {};
+      if (options.canCaptureScreen && !options.canCaptureScreen()) {
+        return {
+          capturedAt: now().toISOString(),
+          activeWindowTitle: null,
+          screenshotBytes: null,
+          captureError: "screen_capture:screen_permission_required",
+          timingsMs: { total: clock() - totalStartedAt }
+        };
+      }
       const titleStartedAt = clock();
       let activeWindowTitle: string | null = null;
       const errors: string[] = [];
@@ -82,17 +95,26 @@ export function createEnvironmentCaptureService(options: ContextCaptureOptions):
       try {
         const cursorPoint = screenPort.getCursorScreenPoint();
         const display = screenPort.getDisplayNearestPoint(cursorPoint);
-        const thumbnailSize = fitWithinLongEdge(display.bounds, MAX_SCREENSHOT_EDGE_PX);
+        // Electron 以逻辑点给出工作区，desktopCapturer 的目标尺寸则以像素计。
+        const scale = display.scaleFactor ?? 1;
+        const thumbnailSize = fitWithinLongEdge({
+          width: Math.round(display.bounds.width * scale),
+          height: Math.round(display.bounds.height * scale)
+        }, MAX_SCREENSHOT_EDGE_PX);
         const captureStartedAt = clock();
         const sources = await desktopCapturerPort.getSources({ types: ["screen"], thumbnailSize });
         timingsMs.screenCapture = clock() - captureStartedAt;
-        const source = sources.find(candidate => candidate.display_id === String(display.id)) ?? sources[0];
-        if (!source || source.thumbnail.isEmpty()) {
+        // 热插拔时目标源可能消失。只有单屏且唯一源没有 ID 时才允许按顺序回退。
+        const source = sources.find(candidate => candidate.display_id === String(display.id))
+          ?? (sources.length === 1 && !sources[0].display_id && screenPort.getAllDisplays?.().length === 1
+            ? sources[0] : undefined);
+        if (!source) throw new Error("screen_source_missing");
+        if (source.thumbnail.isEmpty()) {
           throw new Error("screen_source_empty");
         }
         const bitmapStartedAt = clock();
         const bitmap = source.thumbnail.toBitmap();
-        const size = source.thumbnail.getSize();
+        const size = bitmapPixelSize(source.thumbnail.getSize(), bitmap.byteLength);
         timingsMs.bitmapRead = clock() - bitmapStartedAt;
         const encodeStartedAt = clock();
         screenshotBytes = await options.imageEncoder.encode({ bitmap, width: size.width, height: size.height });
@@ -110,31 +132,6 @@ export function createEnvironmentCaptureService(options: ContextCaptureOptions):
         timingsMs
       };
     }
-  };
-}
-
-/**
- * 计算覆盖完整画面且最长边不超过限制的等比尺寸。
- *
- * Args:
- *   bounds: 当前显示器宽高。
- *   maxEdge: 输出最长边上限。
- *
- * Returns:
- *   不裁剪的目标缩略图尺寸。
- */
-export function fitWithinLongEdge(
-  bounds: { width: number; height: number },
-  maxEdge: number
-): { width: number; height: number } {
-  const longestEdge = Math.max(bounds.width, bounds.height);
-  if (longestEdge <= maxEdge) {
-    return { width: bounds.width, height: bounds.height };
-  }
-  const scale = maxEdge / longestEdge;
-  return {
-    width: Math.max(1, Math.round(bounds.width * scale)),
-    height: Math.max(1, Math.round(bounds.height * scale))
   };
 }
 

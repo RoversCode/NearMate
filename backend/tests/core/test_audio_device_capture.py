@@ -4,6 +4,7 @@ import base64
 import asyncio
 from io import BytesIO
 import threading
+from types import SimpleNamespace
 import wave
 
 import numpy as np
@@ -50,6 +51,7 @@ def decode_test_audio(payload):
 
 def test_local_device_test_preserves_voice_instead_of_wasapi_mono_noise(monkeypatch):
     """真实人声必须穿过测试回放；录音器成功打开并不能证明采样有效。"""
+    monkeypatch.setattr("audio_aec_poc.capture_format.sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(audio_devices, "detect_capture_profile", lambda: CaptureProfile.LOCAL_LOW_LATENCY, raising=False)
     microphone = Microphone()
     payload = audio_devices._test_microphone_recording(microphone)
@@ -145,6 +147,7 @@ async def test_recording_does_not_block_realtime_media_event_loop(monkeypatch):
 @pytest.mark.parametrize("first_candidate", ["open_failed", "read_failed", "pair_duplicated_samples"])
 def test_mono_console_capture_uses_the_same_healthy_host_api_as_sidecar(monkeypatch, first_candidate):
     """同设备的首个后端失败或损坏时，设备测试仍应选到实际监听使用的正常后端。"""
+    monkeypatch.setattr("audio_aec_poc.capture_format.sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(audio_devices, "detect_capture_profile", lambda: CaptureProfile.LOCAL_LOW_LATENCY)
 
     class MonoMicrophone(Microphone):
@@ -209,8 +212,6 @@ def test_mono_console_capture_uses_the_same_healthy_host_api_as_sidecar(monkeypa
 def test_inspect_devices_marks_default_speaker_loopback_and_falls_back_by_microphone_name() -> None:
     """设备探测标记系统默认扬声器 loopback，且旧 ID 失效时按名称兜底解析麦克风。"""
 
-    from types import SimpleNamespace
-
     default_mic = SimpleNamespace(id="mic-new-id", name="USB 耳机麦克风", channels=1, isloopback=False)
     default_speaker = SimpleNamespace(id="spk-1", name="桌面扬声器")
     loopback_default = SimpleNamespace(id="spk-1", name="桌面扬声器", channels=2, isloopback=True)
@@ -250,8 +251,6 @@ def test_inspect_devices_marks_default_speaker_loopback_and_falls_back_by_microp
 
 def test_inspect_devices_strips_whitespace_deduplicates_identical_speaker_names_and_sanitizes_chinese_device_leak() -> None:
     """设备名称必须统一去首尾空白；多台同名显示器仅将 ID 匹配项标为默认，且英文底层异常夹带中文设备名不外泄。"""
-
-    from types import SimpleNamespace
 
     padded_mic = SimpleNamespace(id="mic-padded", name="  阵列麦克风 (Realtek)  ", channels=1, isloopback=False)
     default_speaker = SimpleNamespace(id="spk-2", name="  DELL U2723QE  ")

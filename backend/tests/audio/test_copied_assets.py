@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -44,9 +45,11 @@ def _minimum_asset_files(paths: SimpleNamespace) -> list[Path]:
     wakeword_dir = paths.ckpt_dir / "wakeword"
     text_eou_dir = paths.ckpt_dir / "turn_detector"
     return [
-        paths.native_dir / "llama.dll",
-        paths.native_dir / "ggml.dll",
-        paths.native_dir / "ggml-base.dll",
+        *(paths.native_dir / name for name in (
+            ("libllama.dylib", "libggml.dylib", "libggml-base.dylib", "libggml-cpu.dylib",
+             "libggml-blas.dylib", "libggml-metal.dylib", "libggml-rpc.dylib")
+            if sys.platform == "darwin" else ("llama.dll", "ggml.dll", "ggml-base.dll")
+        )),
         paths.ckpt_dir / SMART_TURN_MODEL_NAME,
         wakeword_dir / "keywords.txt",
         wakeword_dir / "tokens.txt",

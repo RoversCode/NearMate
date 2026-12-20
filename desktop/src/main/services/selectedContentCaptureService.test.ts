@@ -368,12 +368,35 @@ describe("createSelectedContentCaptureService", () => {
     expect(JSON.stringify(info.mock.calls)).not.toContain("old clipboard");
   });
 
-  it("非 Windows 平台返回 unsupported 且不触碰剪贴板", async () => {
+  it("macOS 使用原生剪贴板事务并保留 Finder 大小写不同的多个路径", async () => {
+    const clipboard = createClipboardPort({ initialText: "old" });
+    const filePaths = ["/tmp/说明\\A.md", "/tmp/说明\\a.md", "/tmp/样例目录 "];
+    const service = createSelectedContentCaptureService({
+      platform: "darwin", attachmentDir: "/tmp", managedAssetStore: createManagedAssetStore(),
+      clipboard,
+      selectionCapture: {
+        captureClipboardContent: async () => ({
+          filePaths, clipboardChanged: true, elapsedMs: 10,
+          text: "Finder 提供的文件名", html: "", imagePng: null
+        })
+      },
+      fileStore: createFileStore(),
+      pathInspector: { isDirectory: path => path === filePaths[2] }
+    });
+    await expect(service.captureSelectedContent()).resolves.toEqual([
+      expect.objectContaining({ path: filePaths[0], kind: "dragged_file", display_name: "说明\\A.md" }),
+      expect.objectContaining({ path: filePaths[1], kind: "dragged_file", display_name: "说明\\a.md" }),
+      expect.objectContaining({ path: filePaths[2], kind: "dragged_folder", display_name: "样例目录 " })
+    ]);
+    expect(clipboard.events()).toEqual([]);
+  });
+
+  it("不支持的平台返回 unsupported 且不触碰剪贴板", async () => {
     const clipboard = createClipboardPort({
       initialText: "old clipboard"
     });
     const service = createSelectedContentCaptureService({
-      platform: "darwin",
+      platform: "linux",
       attachmentDir: "G:\\materials",
       managedAssetStore: createManagedAssetStore(),
       clipboard,
@@ -388,7 +411,7 @@ describe("createSelectedContentCaptureService", () => {
       }
     });
 
-    await expect(service.captureSelectedContent()).rejects.toThrow("selection capture is unsupported on darwin");
+    await expect(service.captureSelectedContent()).rejects.toThrow("selection capture is unsupported on linux");
     expect(clipboard.events()).toEqual([]);
   });
 

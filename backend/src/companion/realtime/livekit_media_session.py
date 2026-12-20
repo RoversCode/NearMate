@@ -175,6 +175,10 @@ class LiveKitMediaSessionLike(Protocol):
         """
         ...
 
+    async def prepare_assistant_shutdown(self) -> None:
+        """完成输出请求交接，同时保留终态事件处理能力。"""
+        ...
+
     async def close(self) -> None:
         """关闭媒体会话持有的房间连接与后台资源。"""
 
@@ -2154,6 +2158,14 @@ class LiveKitMediaSession:
         )
         self.realtime_input_worker.notify_work_available()
 
+    async def prepare_assistant_shutdown(self) -> None:
+        """只结束助手桥接，最后的用量事件仍经会话上的 Router 交付。"""
+        if self.assistant_process_bridge is not None:
+            await asyncio.to_thread(
+                self.assistant_process_bridge.handoff,
+                timeout=self.assistant_request_handoff_timeout_sec,
+            )
+
     async def close(self) -> None:
         """关闭 LiveKit 媒体会话持有的全部运行时资源。"""
 
@@ -2174,10 +2186,7 @@ class LiveKitMediaSession:
         # Bridge 先完成旧世代请求确认或补偿；进程级 Drainer 始终存活，能把补偿事件送到
         # Journal/Turn 账本，不能在 handoff 前撤销当前会话端口。
         if self.assistant_process_bridge is not None:
-            await asyncio.to_thread(
-                self.assistant_process_bridge.handoff,
-                timeout=self.assistant_request_handoff_timeout_sec,
-            )
+            await self.prepare_assistant_shutdown()
             if self.runtime_event_service is not None:
                 await self.runtime_event_service.drain_once()
 
@@ -2791,6 +2800,12 @@ class LiveKitMediaSessionController:
         if media_session is None:
             return []
         return media_session.interrupt_runtime_activities(runtime_epoch)
+
+    async def prepare_assistant_shutdown(self) -> None:
+        """与启动和关闭共用同一把锁，避免交接期间替换会话。"""
+        async with self._lock:
+            if self._media_session is not None:
+                await self._media_session.prepare_assistant_shutdown()
 
     async def shutdown(self) -> None:
         """关闭当前托管的 LiveKit 媒体会话并清空 room 状态。"""

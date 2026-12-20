@@ -102,3 +102,6 @@ website/dist/
 !.github/**
 !website/.nojekyll
 !website/.gitignore
+
+# Local native macOS builds
+/installer/macos/streamvox/build/

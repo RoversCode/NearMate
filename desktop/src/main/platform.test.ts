@@ -34,7 +34,7 @@ describe("platform bridge", () => {
     }));
 
     const { createPlatformBridge } = await import("./platform");
-    const bridge = createPlatformBridge({ appResourceRoot: "C:/NearMate-fixtures/assets" });
+    const bridge = createPlatformBridge({ appResourceRoot: "C:/NearMate-fixtures/assets", platform: "win32" });
 
     bridge.attachTray({
       toggleAvatarVisibility: vi.fn(),
@@ -83,7 +83,7 @@ describe("platform bridge", () => {
     }));
 
     const { createPlatformBridge } = await import("./platform");
-    const bridge = createPlatformBridge({ appResourceRoot: "C:/NearMate-fixtures/assets" });
+    const bridge = createPlatformBridge({ appResourceRoot: "C:/NearMate-fixtures/assets", platform: "win32" });
 
     const toggleChat = vi.fn();
     const resetAvatarLayout = vi.fn();
@@ -139,5 +139,43 @@ describe("platform bridge", () => {
     expect(unpinAvatar).toHaveBeenCalledOnce();
     expect(contextMenuTemplate.some(item => item.label === "打开聊天")).toBe(false);
     expect(trayInstance.setToolTip).toHaveBeenLastCalledWith("NearMate · 等待初始化");
+  });
+
+  it("Mac 菜单栏保留 Retina 图标、权限入口和原生编辑菜单，打开菜单不切换角色显隐", async () => {
+    const image = { addRepresentation: vi.fn() };
+    const resize = vi.fn(({ width }: { width: number }) => width === 16 ? image : { toPNG: () => Buffer.from("32") });
+    const tray = { setToolTip: vi.fn(), setContextMenu: vi.fn(), on: vi.fn(), setTitle: vi.fn() };
+    const setApplicationMenu = vi.fn();
+    vi.doMock("electron", () => ({
+      app: { name: "NearMate" },
+      Menu: { buildFromTemplate: (items: unknown) => items, setApplicationMenu },
+      Tray: vi.fn(() => tray),
+      nativeImage: { createFromPath: () => ({ resize, isEmpty: () => false }) }
+    }));
+    const { createPlatformBridge } = await import("./platform");
+    const requestQuit = vi.fn();
+    const openSettings = vi.fn();
+    const bridge = createPlatformBridge({
+      platform: "darwin", appResourceRoot: "/tmp/fixtures", macPermissions: { openSettings }, requestQuit
+    });
+    const input = {
+      toggleAvatarVisibility: vi.fn(), openConsole: vi.fn(),
+      state: { avatarVisibilityShortcut: "CommandOrControl+Alt+P" }
+    };
+    const attached = bridge.attachTray(input);
+    expect(image.addRepresentation).toHaveBeenCalledWith({ scaleFactor: 2, buffer: Buffer.from("32") });
+    expect(tray.on).not.toHaveBeenCalledWith("click", expect.any(Function));
+    const menu = tray.setContextMenu.mock.calls[0][0];
+    expect(menu[0].label).toBe("置顶虚拟形象（⌥⌘P）");
+    const permissions = menu.find((item: { label: string }) => item.label === "macOS 隐私权限").submenu;
+    permissions[0].click();
+    permissions[1].click();
+    expect(openSettings.mock.calls).toEqual([["screen"], ["accessibility"]]);
+    const appMenu = setApplicationMenu.mock.calls[0][0];
+    expect(appMenu).toContainEqual(expect.objectContaining({ role: "editMenu" }));
+    appMenu[0].submenu.find((item: { accelerator: string }) => item.accelerator === "Command+Q").click();
+    expect(requestQuit).toHaveBeenCalledOnce();
+    bridge.updateTray?.(attached!, { ...input, state: { ...input.state } });
+    expect(tray.setContextMenu).toHaveBeenCalledOnce();
   });
 });

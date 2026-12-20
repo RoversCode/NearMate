@@ -1,5 +1,9 @@
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { createClipboardImageMaterialService } from "./clipboardImageMaterialService";
+
+const attachmentDir = resolve("UserData", "clipboard-attachments");
+const filePath = join(attachmentDir, "clipboard-image-2026-07-07T02-00-00-000Z-capture-1.png");
 
 describe("clipboardImageMaterialService", () => {
   it("剪贴板图片会保存成受管 PNG 并只返回路径材料", async () => {
@@ -9,7 +13,8 @@ describe("clipboardImageMaterialService", () => {
       clipboard: {
         readImage: () => ({ isEmpty: () => false, toPNG: () => imagePng })
       },
-      attachmentDir: "G:\\UserData\\clipboard-attachments",
+      attachmentDir,
+      ensureDir: vi.fn(),
       managedAssetStore: createManagedAssetStore("asset-clipboard-image"),
       writeFile,
       idGenerator: () => "capture-1",
@@ -20,11 +25,11 @@ describe("clipboardImageMaterialService", () => {
       kind: "clipboard_image",
       source: "clipboard",
       display_name: "剪贴板图片 2026-07-07 02-00-00",
-      path: "G:\\UserData\\clipboard-attachments\\clipboard-image-2026-07-07T02-00-00-000Z-capture-1.png",
+      path: filePath,
       managed_asset_id: "asset-clipboard-image"
     });
     expect(writeFile).toHaveBeenCalledWith(
-      "G:\\UserData\\clipboard-attachments\\clipboard-image-2026-07-07T02-00-00-000Z-capture-1.png",
+      filePath,
       imagePng
     );
   });
@@ -34,7 +39,8 @@ describe("clipboardImageMaterialService", () => {
       clipboard: {
         readImage: () => ({ isEmpty: () => true, toPNG: () => Buffer.from("") })
       },
-      attachmentDir: "G:\\UserData\\clipboard-attachments",
+      attachmentDir,
+      ensureDir: vi.fn(),
       managedAssetStore: createManagedAssetStore()
     });
 

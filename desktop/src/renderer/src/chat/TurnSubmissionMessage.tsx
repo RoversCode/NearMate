@@ -183,7 +183,9 @@ export function TurnSubmissionMessage({
             onKeyDown={handleEditorKeyDown}
           />
           <div className="chat-turn-submission-editor-actions">
-            <span className="chat-turn-submission-editor-hint">Ctrl+Enter 保存 · Esc 取消</span>
+            <span className="chat-turn-submission-editor-hint">
+              {navigator.platform.startsWith("Mac") ? "⌘Enter" : "Ctrl+Enter"} 保存 · Esc 取消
+            </span>
             <IconButton
               label="保存修改"
               disabled={!trimmedEditingText || activeOperation !== null}

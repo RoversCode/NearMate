@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -55,8 +55,8 @@ vi.mock("node:fs", () => {
 import { assertPackagedResourcesIntact } from "./packagedResourceVerifier";
 
 const INPUT = {
-  resourcesPath: "C:/NearMate/resources",
-  mainModuleDir: "C:/NearMate/resources/app.asar/dist-electron/main"
+  resourcesPath: resolve("C:/NearMate/resources"),
+  mainModuleDir: resolve("C:/NearMate/resources/app.asar/dist-electron/main")
 };
 const PYTHON_CONTENT = Buffer.from("packaged-python", "utf8");
 const ICON_CONTENT = Buffer.from("packaged-icon", "utf8");

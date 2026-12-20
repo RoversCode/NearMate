@@ -2,9 +2,9 @@
 
 转写的重逻辑全部在仓库源码树内（companion.audio.offline_transcribe），
 本脚本会被物化复制到各任务的 Skill 目录下运行，只负责三件事：
-1. 从自身位置向上定位 NearMate 仓库根（标记：backend/src/companion 目录）；
-2. 找到仓库虚拟环境解释器（.venv/Scripts/python.exe 或 .venv/bin/python）；
-3. 用该解释器执行 `python -m companion.audio.offline_transcribe` 并透传全部参数与退出码。
+1. 安装版使用启动器注入的只读运行目录，开发版定位仓库虚拟环境；
+2. 使用对应平台的解释器执行 companion.audio.offline_transcribe；
+3. 透传参数与退出码。
 """
 
 from __future__ import annotations
@@ -21,13 +21,33 @@ def main() -> int:
     Returns:
         离线转写 CLI 的退出码。
     """
-    repo_root = _find_repo_root()
-    venv_python = _find_venv_python(repo_root)
+    if os.environ.get("NEARMATE_PACKAGED") == "1":
+        python = _packaged_python()
+        options = ["-I", "-B"]
+    else:
+        python = _find_venv_python(_find_repo_root())
+        options = []
     completed = subprocess.run(
-        [str(venv_python), "-m", "companion.audio.offline_transcribe", *sys.argv[1:]],
+        [str(python), *options, "-m", "companion.audio.offline_transcribe", *sys.argv[1:]],
         check=False,
     )
     return completed.returncode
+
+
+def _packaged_python() -> Path:
+    """从安装版运行目录选择解释器，不能依赖源码树或用户 PATH。"""
+
+    runtime = Path(os.environ.get("NEARMATE_RUNTIME_ROOT", ""))
+    if not runtime.is_absolute():
+        raise RuntimeError("安装版缺少绝对路径 NEARMATE_RUNTIME_ROOT")
+    names = ("python.exe",) if sys.platform == "win32" else (
+        "bin/python", "bin/python3", "bin/python3.12",
+    )
+    for name in names:
+        candidate = runtime / "python" / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise RuntimeError("NearMate 安装版缺少可执行的 Python 解释器")
 
 
 def _find_repo_root() -> Path:
@@ -54,14 +74,11 @@ def _find_repo_root() -> Path:
 
 def _find_venv_python(repo_root: Path) -> Path:
     """在仓库根下定位虚拟环境解释器（Windows 与 POSIX 布局都认）。"""
-    candidates = [
-        repo_root / ".venv" / "Scripts" / "python.exe",
-        repo_root / ".venv" / "bin" / "python",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    raise RuntimeError(f"NearMate 虚拟环境解释器缺失（尝试过：{candidates}）")
+    executable = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    candidate = repo_root / ".venv" / executable
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return candidate
+    raise RuntimeError(f"NearMate 虚拟环境解释器缺失：{candidate}")
 
 
 if __name__ == "__main__":

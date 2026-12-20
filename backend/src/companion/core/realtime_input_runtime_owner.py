@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 import os
+import sys
 from threading import RLock
 
 from companion.core.application.errors import StateConflict
@@ -337,6 +338,10 @@ class RealtimeInputRuntimeOwner:
             return None
         if not self.retry_pending_shutdown():
             raise RuntimeError("旧实时输入运行时尚未完成关闭")
+        if sys.platform == "darwin":
+            from companion.realtime.text_tokenizer import prewarm_text_tokenizer
+
+            prewarm_text_tokenizer()
         candidate = self.attach_wake_response_runtime(
             RealtimeInputRuntime.from_settings(
                 self.settings,

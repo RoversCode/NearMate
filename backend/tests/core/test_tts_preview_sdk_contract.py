@@ -59,11 +59,12 @@ def test_installed_sdk_stream_really_returns_float32():
     ('qwen3-tts-clone-0.6b-gguf', {}),
     ('qwen3-tts-clone-1.7b-gguf', {'language': 'english', 'icl': True}),
     ('s2-pro-4b-gguf', {}),
+    ('breeze-tts-2-gguf', {'instruction': '语气自然', 'depth_top_p': 0.92}),
     ('moss-tts-nano-onnx', {'mode': 1}),
     ('voxcpm2-gguf', {'mode': 1, 'control_text': '轻声'}),
 ])
 def test_setup_preview_matches_formal_sdk_parameters_and_pcm(tmp_path, monkeypatch, model, options):
-    """五模型的配置试听与正式试听应给 SDK 相同参数，并写出完全相同的 PCM16。"""
+    """六款模型的配置试听与正式试听应给 SDK 相同参数，并写出完全相同的 PCM16。"""
     import streamvox
     import streamvox.download
 

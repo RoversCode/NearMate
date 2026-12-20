@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { setupBootstrapHarness } from "./bootstrap.testHarness";
 describe("bootstrap LiveKit session", () => {
@@ -106,10 +107,10 @@ describe("bootstrap LiveKit session", () => {
     await setupBootstrapHarness();
 
     expect(createAecSidecarSupervisor).toHaveBeenCalledWith(expect.objectContaining({
-      pythonExe: expect.stringContaining(".venv\\Scripts\\python.exe")
+      pythonExe: expect.stringContaining(join(".venv", process.platform === "darwin" ? "bin/python" : "Scripts/python.exe"))
     }));
     expect(createAecSidecarSupervisor).not.toHaveBeenCalledWith(expect.objectContaining({
-      pythonExe: expect.stringContaining("backend\\.venv")
+      pythonExe: expect.stringContaining(join("backend", ".venv"))
     }));
   });
 

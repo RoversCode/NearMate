@@ -136,6 +136,30 @@ describe("useAvatarInteractionBridge", () => {
     expect(bridge.hoverLeave).not.toHaveBeenCalled();
   });
 
+  it("指针停在角色上直接隐藏再召回，首次移动仍可重新接管点击", () => {
+    const bridge = createBridge();
+    let update: (visible: boolean) => void = () => undefined;
+    bridge.onStageVisibilityChanged = listener => {
+      update = listener;
+      return vi.fn();
+    };
+    const dispatch = vi.fn();
+    act(() => {
+      root.render(createElement(TestHarness, {
+        avatarBridge: bridge, onHookResult: () => undefined, onPointerAction: dispatch
+      }));
+    });
+    const button = container.querySelector(".interactive-button")!;
+    act(() => { button.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); });
+    act(() => { update(false); });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "pointer.leave" });
+    act(() => {
+      update(true);
+      button.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    });
+    expect(bridge.hoverEnter).toHaveBeenCalledTimes(2);
+  });
+
   it("指针从热区回到透明区域时延迟隐藏控制并恢复鼠标穿透", () => {
     vi.useFakeTimers();
     const bridge = createBridge();

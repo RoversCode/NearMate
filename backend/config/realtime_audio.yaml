@@ -4,6 +4,8 @@ wakeword:
   provider: cpu
   device: 0
   num_threads: 2
+  # 常开唤醒时单线程已经远快于音频帧率，避免持续唤醒额外 CPU 核心。
+  macos_num_threads: 1
 
 wake_response:
   # 唤醒命中后，等待多少毫秒再播放唤醒回复音频；0 表示立即播放。
@@ -48,6 +50,8 @@ speaker_verification:
   provider: cpu
   # 说话人嵌入 extractor 的线程数，CPU 推理时可按机器能力调优。
   num_threads: 1
+  # 只在校验说话人时运行，使用两个线程缩短开口到确认的时间。
+  macos_num_threads: 2
   # 单次或 final 检测分数达到该值时，当前 turn 直接放行。
   high_similarity: 0.28
   # 非 final 单次检测分数低于该值时，先累计低分连续次数；连续两次才拒绝当前 turn。

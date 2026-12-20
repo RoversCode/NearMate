@@ -80,6 +80,10 @@ export function createPackagedRuntimeEnvironment(
     "livekit_api_key",
     "livekit_api_secret",
   ]);
+  const macos = paths.profile === "macos";
+  if (macos) {
+    for (const key of ["home", "tmpdir", "user", "logname", "lang", "lc_ctype", "shell"]) allowedKeys.add(key);
+  }
   const environment: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(base)) {
     if (allowedKeys.has(key.toLowerCase()) && value !== undefined) {
@@ -100,7 +104,11 @@ export function createPackagedRuntimeEnvironment(
   if (!paths.manifestPath) {
     throw new Error("安装态 RuntimeLayout 缺少 runtime-manifest.json 路径");
   }
-  const pathEntries = [
+  const pathEntries = macos ? [
+    dirname(paths.pythonExe), join(runtimeRoot, "tools", "ffmpeg", "bin"),
+    join(runtimeRoot, "tools", "livekit"), "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+    "/opt/homebrew/bin", "/usr/local/bin",
+  ] : [
     dirname(paths.pythonExe),
     paths.nativeRoot,
     join(runtimeRoot, "tools", "claude"),
@@ -116,8 +124,11 @@ export function createPackagedRuntimeEnvironment(
 
   return {
     ...environment,
-    SystemDrive: systemDrive,
-    PATH: pathEntries.join(";"),
+    ...(macos ? { NUMBA_CACHE_DIR: join(userDataDir, "cache", "numba") } : {
+      SystemDrive: systemDrive,
+      CLAUDE_CODE_GIT_BASH_PATH: join(runtimeRoot, "tools", "git", "bin", "bash.exe"),
+    }),
+    PATH: pathEntries.join(macos ? ":" : ";"),
     NEARMATE_PACKAGED: "1",
     NEARMATE_RESOURCE_ROOT: resourcesRoot,
     NEARMATE_DATA_ROOT: userDataDir,
@@ -128,6 +139,5 @@ export function createPackagedRuntimeEnvironment(
     PYTHONUTF8: "1",
     PYTHONDONTWRITEBYTECODE: "1",
     PYTHONNOUSERSITE: "1",
-    CLAUDE_CODE_GIT_BASH_PATH: join(runtimeRoot, "tools", "git", "bin", "bash.exe"),
   };
 }

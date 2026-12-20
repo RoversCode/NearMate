@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -22,6 +23,7 @@ from companion.background_agent.cua_integration import (
     CUA_TOOL_PREFIX,
     CuaIntegration,
 )
+from companion.background_agent.executable_paths import macos_agent_path
 from companion.background_agent.interaction_bridge import AgentInteractionAnswer
 from companion.background_agent.material_access import resolve_allowed_task_path
 from companion.background_agent.material_presentation import (
@@ -238,6 +240,8 @@ def build_agent_options(
     system_prompt = system_prompt_path.resolve().read_text(encoding="utf-8")
     mcp_servers: dict[str, object] = {}
     sdk_environment = dict(model_config.to_sdk_environment())
+    if sys.platform == "darwin":
+        sdk_environment["PATH"] = macos_agent_path(cua_enabled=cua_enabled)
     if cua_enabled and cua_integration is not None:
         system_prompt = (
             f"{system_prompt.rstrip()}\n\n"

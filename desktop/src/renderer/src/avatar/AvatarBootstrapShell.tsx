@@ -17,6 +17,7 @@ type BootstrapAvatarBridge = Pick<
   | "hoverLeave"
   | "moveDrag"
   | "moveResize"
+  | "onStageVisibilityChanged"
   | "onVisibleAreaChanged"
   | "openConsole"
   | "reportDiagnostic"
@@ -95,6 +96,13 @@ export function AvatarBootstrapShell({
       }, 1200);
     }
   });
+
+  useEffect(() => avatarBridge?.onStageVisibilityChanged?.(visible => {
+    if (visible) return;
+    petSurface.setBridgeInteractionHeld(false);
+    clearControlsHideTimer();
+    setControlsVisible(false);
+  }), [avatarBridge]);
 
   useEffect(() => {
     /**

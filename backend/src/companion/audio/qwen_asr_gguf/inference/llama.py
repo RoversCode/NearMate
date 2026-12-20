@@ -290,6 +290,8 @@ def _backend_name_from_path(path: Path) -> str | None:
         return "cpu"
     if "cuda" in normalized_name:
         return "cuda"
+    if "metal" in normalized_name:
+        return "metal"
     if "vulkan" in normalized_name:
         return "vulkan"
     return None
@@ -307,7 +309,7 @@ def _is_backend_registered(backend_name: str | None) -> bool:
 
     ggml_backend_reg_by_name.argtypes = [ctypes.c_char_p]
     ggml_backend_reg_by_name.restype = ctypes.c_void_p
-    return bool(ggml_backend_reg_by_name(backend_name.encode("utf-8")))
+    return bool(ggml_backend_reg_by_name(b"MTL" if backend_name == "metal" else backend_name.encode("utf-8")))
 
 
 def _load_backend_file(path: Path) -> bool:
@@ -396,7 +398,7 @@ def bind_llama_lib(
 
     # rehome 后 native DLL 统一放在 RuntimeLayout 的 native 目录，避免推理包内部夹带大体积二进制。
     lib_dir = resolve_backend_bin_dir()
-    if use_gpu and requested_backend in {"cuda", "auto"}:
+    if sys.platform != "darwin" and use_gpu and requested_backend in {"cuda", "auto"}:
         initialize_nvidia_runtime(consumer="llama", required=requested_backend == "cuda")
 
     if llama is not None:
@@ -644,6 +646,11 @@ def init(
     # 当前 ASR / Aligner 都依赖这种“模块导入即完成动态库绑定”的行为。
     global _dll_directory_handle
 
+    if sys.platform == "darwin":
+        # dylib 使用 @loader_path 解析同目录依赖，不改变其它线程的工作目录和 PATH。
+        bind_llama_lib(use_gpu=use_gpu, requested_backend=requested_backend)
+        return True
+
     original_cwd = Path.cwd()
     # 所有 llama.cpp DLL 已复制到 RuntimeLayout 的 native 目录，初始化时只临时切到该目录，方便底层依赖互相解析。
     lib_dir = resolve_backend_bin_dir()
@@ -725,7 +732,7 @@ class LlamaModel:
         )
 
         model_params = llama_model_default_params()
-        model_params.n_gpu_layers = n_gpu_layers
+        model_params.n_gpu_layers = n_gpu_layers if use_gpu else 0
 
         if not use_gpu:
             model_params.devices = (ctypes.c_void_p * 1)(None)
@@ -734,11 +741,9 @@ class LlamaModel:
             model_path.as_posix().encode("utf-8"), model_params
         )
 
-        if model:
-            return model
-        else:
-            logger.error(f"模型加载失败: {model_path}")
-            return None
+        if not model:
+            raise RuntimeError(f"llama.cpp 模型加载失败：{model_path.name}")
+        return model
 
     def finalize_backend_runtime_check(self) -> BackendSelectionSummary:
         """在上下文初始化后核对实际 backend 是否符合请求。"""

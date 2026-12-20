@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,10 @@ def load_shared_default_settings() -> dict[str, Any]:
     payload = json.loads((SHARED_ROOT / "default-settings.json").read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("shared/default-settings.json 根节点必须是 JSON 对象")
+    if sys.platform == "darwin":
+        overrides = SHARED_ROOT / "macos-settings.json"
+        if overrides.is_file():
+            payload.update(json.loads(overrides.read_text(encoding="utf-8")))
     return payload
 
 

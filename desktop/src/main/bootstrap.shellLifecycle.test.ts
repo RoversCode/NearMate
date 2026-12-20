@@ -11,6 +11,36 @@ import {
   setupBootstrapHarness
 } from "./bootstrap.testHarness";
 describe("bootstrap shell lifecycle", () => {
+  it.skipIf(process.platform !== "darwin")("Mac 装配时按需检查屏幕和辅助功能，不走 PowerShell 或并发处理快捷键", async () => {
+    const canCaptureScreen = vi.fn(() => false);
+    const canCaptureSelection = vi.fn(() => false);
+    vi.doMock("./services/macDesktopPermissions", () => ({
+      createMacDesktopPermissions: () => ({ canCaptureScreen, canCaptureSelection, openSettings: vi.fn() })
+    }));
+    const capture = vi.fn();
+    vi.doMock("./services/contextCapture", () => ({
+      createEnvironmentCaptureService: capture
+    }));
+    let captureSelection!: () => Promise<void>;
+    vi.doMock("./services/shortcuts/desktopShortcutRegistry", () => ({
+      createDesktopShortcutRegistryService: (options: { actions: { captureSelection(): Promise<void> } }) => {
+        captureSelection = options.actions.captureSelection;
+        return { start: vi.fn(async () => undefined), stop: vi.fn() };
+      }
+    }));
+    const { createWindowsSelectionCapturePort } = await import("./services/windowsSelectionCapturePort");
+    vi.doUnmock("./services/selectedContentCaptureService");
+    const { avatarWindow } = await setupBootstrapHarness();
+    expect(createWindowsSelectionCapturePort).not.toHaveBeenCalled();
+    expect(canCaptureScreen).not.toHaveBeenCalled();
+    expect(capture.mock.calls[0][0].canCaptureScreen()).toBe(false);
+    await Promise.all([captureSelection(), captureSelection()]);
+    expect(canCaptureSelection).toHaveBeenCalledOnce();
+    expect(avatarWindow.webContents.send).toHaveBeenCalledWith("avatar:material-delivery-feedback",
+      expect.objectContaining({ kind: "warning", text: expect.stringContaining("辅助功能") }));
+    vi.doUnmock("./services/macDesktopPermissions");
+  });
+
   it("跟进快捷键先通知 Avatar 静音，慢 HTTP 完成后发送相同序号的取消名单", async () => {
     let complete!: (value: { interruptedRequestIds: string[] }) => void;
     const request = new Promise<{ interruptedRequestIds: string[] }>(resolve => { complete = resolve; });
@@ -913,22 +943,33 @@ describe("bootstrap shell lifecycle", () => {
     expect(stopAecSidecar).toHaveBeenCalled();
   });
 
-  it("重复 bootstrap 不会累积 activate 监听器", async () => {
+  it.skipIf(process.platform !== "darwin")("Mac 关闭角色面板只收起面板，保留聊天窗和托盘", async () => {
+    const { panelWindow, chatWindow, controllerMock, tray } = await setupBootstrapHarness();
+    panelWindow.requestClose();
+    expect(panelWindow.isDestroyed()).toBe(false);
+    expect(chatWindow.isDestroyed()).toBe(false);
+    expect(controllerMock?.closePanelFromUserRequest).toHaveBeenCalledOnce();
+    expect(tray.destroy).not.toHaveBeenCalled();
+  });
+
+  it("重复 bootstrap 不会累积 activate 监听器，Dock 召回使用角色状态机", async () => {
     const {
       appMock,
       bootstrap,
-      avatarWindow
+      avatarWindow,
+      controllerMock
     } = await setupBootstrapHarness();
 
     await bootstrap();
 
     /**
      * activate 只代表一次 Dock 激活。
-     * 如果 bootstrap 重复注册了 activate 监听器，这里会对同一个角色窗重复 show。
+     * 如果 bootstrap 重复注册了 activate 监听器，这里会对同一个角色窗重复召回。
      */
     appMock.emit("activate");
 
-    expect(avatarWindow.show).toHaveBeenCalledTimes(1);
+    expect(controllerMock?.summonAvatar).toHaveBeenCalledOnce();
+    expect(avatarWindow.show).not.toHaveBeenCalled();
   });
 
 });

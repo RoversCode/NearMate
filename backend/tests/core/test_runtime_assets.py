@@ -539,7 +539,7 @@ def test_native_sdk_missing_is_clear_and_does_not_write(tmp_path: Path, monkeypa
         raise native.PackageNotFoundError("private package location")
 
     monkeypatch.setattr(native, "version", missing)
-    with pytest.raises(RuntimeError, match="StreamVox 2.0.0") as failure:
+    with pytest.raises(RuntimeError, match="StreamVox 2.1.2") as failure:
         native.prepare_native_runtime(tmp_path / "bin")
     assert "private" not in str(failure.value)
     assert list(tmp_path.iterdir()) == []
@@ -551,13 +551,13 @@ def test_native_preparation_repairs_only_sdk_declared_files(tmp_path: Path, monk
     (sdk / "bin").mkdir(parents=True)
     payload = b"fixed native"
     (sdk / "bin/llama.dll").write_bytes(payload)
-    sdk_manifest = {"sdk": "2.0.0"}
+    sdk_manifest = {"sdk": "2.1.2"}
     (sdk / "bin/native-manifest.json").write_text(json.dumps(sdk_manifest), encoding="utf-8")
     assets = SimpleNamespace(__file__=str(sdk / "native_assets.py"),
                              NATIVE_DLL_SHA256={"llama.dll": hashlib.sha256(payload).hexdigest()},
                              native_manifest=lambda: sdk_manifest)
     monkeypatch.setitem(sys.modules, "streamvox", SimpleNamespace(native_assets=assets))
-    monkeypatch.setattr(native, "version", lambda _name: "2.0.0")
+    monkeypatch.setattr(native, "version", lambda _name: "2.1.2")
     destination = tmp_path / "bin"
     destination.mkdir()
     (destination / "llama.dll").write_bytes(b"old")
@@ -578,7 +578,7 @@ def test_native_source_failure_does_not_move_existing_target(tmp_path: Path, mon
     assets = SimpleNamespace(__file__=str(sdk / "native_assets.py"),
                              NATIVE_DLL_SHA256={"llama.dll": "0" * 64}, native_manifest=lambda: {})
     monkeypatch.setitem(sys.modules, "streamvox", SimpleNamespace(native_assets=assets))
-    monkeypatch.setattr(native, "version", lambda _name: "2.0.0")
+    monkeypatch.setattr(native, "version", lambda _name: "2.1.2")
     destination = tmp_path / "bin"
     destination.mkdir()
     (destination / "llama.dll").write_bytes(b"existing")

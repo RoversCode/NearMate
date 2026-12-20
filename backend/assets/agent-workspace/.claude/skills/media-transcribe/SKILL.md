@@ -13,10 +13,8 @@ description: 把本地音频或视频文件离线转写成带时间戳的文字�
 2. 调用本 Skill 的 `scripts/transcribe_media.py`，输出目录指向本次任务说明指定的交付目录。
 3. 命令成功后从 stdout 最后一行的 JSON 里取得产出文件清单，确认文件真实存在，再在最终回复中列出绝对路径。
 
-```powershell
-python "${CLAUDE_SKILL_DIR}/scripts/transcribe_media.py" `
-  --input "<音视频文件绝对路径>" `
-  --output-dir "<任务交付目录>"
+```sh
+python "${CLAUDE_SKILL_DIR}/scripts/transcribe_media.py" --input "<音视频文件绝对路径>" --output-dir "<任务交付目录>"
 ```
 
 ## 参数

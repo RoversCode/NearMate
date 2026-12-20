@@ -19,7 +19,7 @@ export type SettingsSnapshot = Required<ReminderSettings> & {
   user_self_intro: string;
   user_extra_notes: string;
   streamvox_device: "auto" | "cpu" | "gpu";
-  streamvox_llama_backend: "cuda" | "vulkan" | "cpu" | null;
+  streamvox_llama_backend: "cuda" | "vulkan" | "metal" | "cpu" | null;
   speaker_verification_enabled: boolean;
   speaker_whitelist_audio_paths: string[];
   audio_device_mode: "system_default" | "manual";
@@ -100,7 +100,7 @@ export function isSettingsSnapshot(value: unknown): value is SettingsSnapshot {
     || typeof value.user_self_intro !== "string"
     || typeof value.user_extra_notes !== "string"
     || !["auto", "cpu", "gpu"].includes(String(value.streamvox_device))
-    || ![null, "cuda", "vulkan", "cpu"].includes(value.streamvox_llama_backend as null | string)
+    || ![null, "cuda", "vulkan", "metal", "cpu"].includes(value.streamvox_llama_backend as null | string)
     || typeof value.speaker_verification_enabled !== "boolean"
     || !isStringList(value.speaker_whitelist_audio_paths)
     || !["system_default", "manual"].includes(String(value.audio_device_mode))

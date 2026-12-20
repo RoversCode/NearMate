@@ -60,8 +60,15 @@ class SileroVadSession:
         # 保存 numpy 模块引用，避免每帧 infer 重复导入，同时不影响模块级轻量导入。
         self._np = np
         self.config = config
+        # 每帧只有 32ms，单线程避免为小算子唤醒一组线程。状态和采样率在帧间复用。
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        self._rate = np.array(config.sample_rate, dtype=np.int64)
+        self._input = np.empty((1, 64 + config.frame_samples), dtype=np.float32)
         self._session = ort.InferenceSession(
             str(config.model_path),
+            sess_options=options,
             providers=[config.provider],
         )
         self.reset()
@@ -86,19 +93,21 @@ class SileroVadSession:
         # 参考实现把上一帧 context 与当前帧拼接，再把新 state/context 保存回会话。
         pcm_frame = frame.astype(self._np.float32, copy=False).reshape(1, -1)
         started_at = time.perf_counter()
-        model_input = self._np.concatenate([self._context, pcm_frame], axis=1)
+        model_input = self._input
+        model_input[:, :64] = self._context
+        model_input[:, 64:] = pcm_frame
         outputs = self._session.run(
             None,
             {
                 "input": model_input,
                 "state": self._state,
-                "sr": self._np.array(self.config.sample_rate, dtype=self._np.int64),
+                "sr": self._rate,
             },
         )
         elapsed_ms = (time.perf_counter() - started_at) * 1000.0
         out, state = outputs
         self._state = state.astype(self._np.float32, copy=False)
-        self._context = model_input[:, -64:].astype(self._np.float32, copy=False)
+        self._context[:] = model_input[:, -64:]
         return float(out.squeeze()), elapsed_ms
 
 

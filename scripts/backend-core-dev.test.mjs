@@ -40,6 +40,14 @@ test("源码晚于 index.html 时需要构建，否则不重复构建", async ()
     await utimes(index, now, now);
     await utimes(icon, now - 10, now - 10);
     assert.equal(await shouldBuildConsole(root), false);
+    const shared = path.join(root, "shared");
+    await mkdir(shared);
+    const defaults = path.join(shared, "macos-settings.json");
+    await writeFile(defaults, "{}");
+    await utimes(defaults, now + 10, now + 10);
+    assert.equal(await shouldBuildConsole(root), true);
+    await utimes(defaults, now - 10, now - 10);
+    assert.equal(await shouldBuildConsole(root), false);
     await utimes(source, now + 10, now + 10);
     assert.equal(await shouldBuildConsole(root), true);
     assert.equal(await latestFileMtime(sourceDir) > 0, true);

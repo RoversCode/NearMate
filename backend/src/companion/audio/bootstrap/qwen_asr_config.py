@@ -45,7 +45,7 @@ class QwenAsrEngineConfig:
     # LLM 是否使用 GPU 由 ASR 引擎 resolver 最终决定；显式 backend 场景默认允许 GPU。
     llm_use_gpu: bool = True
     # Qwen ASR 的 GGUF LLM backend 策略。
-    llm_backend: Literal["vulkan", "cuda", "cpu", "auto"] = "auto"
+    llm_backend: Literal["vulkan", "cuda", "metal", "cpu", "auto"] = "auto"
     # 是否打印 Qwen ASR 引擎内部日志，默认保持当前工程既有观测行为。
     verbose: bool = True
     # Encoder 单算子线程数，None 表示沿用底层默认。

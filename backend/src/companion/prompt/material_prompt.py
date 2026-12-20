@@ -167,7 +167,7 @@ def render_material_action_policy(
         )
     elif not has_material_inputs:
         application_launch_rule = (
-            "纯粹打开一个 Windows 已安装应用时遵守[已安装应用启动]，不要调用后台工作；"
+            f"纯粹打开一个 {capability_profile.application_platform} 已安装应用时遵守[已安装应用启动]，不要调用后台工作；"
             if capability_profile.supports(INSTALLED_APPLICATION_LAUNCH_CAPABILITY)
             else ""
         )

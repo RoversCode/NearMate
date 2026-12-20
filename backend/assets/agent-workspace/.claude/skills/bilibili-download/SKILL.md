@@ -13,10 +13,8 @@ description: 使用 BBDown 下载 B 站（bilibili）视频或音频到任务交
 2. 调用本 Skill 的 `scripts/download_bilibili.py`，输出目录必须指向本次任务说明指定的交付目录。
 3. 命令成功后从 stdout 最后一行的 JSON 里取得产出文件清单，确认文件真实存在且非空，再在最终回复中列出绝对路径。
 
-```powershell
-python "${CLAUDE_SKILL_DIR}/scripts/download_bilibili.py" `
-  --url "<B站链接或BV号>" `
-  --output-dir "<任务交付目录>"
+```sh
+python "${CLAUDE_SKILL_DIR}/scripts/download_bilibili.py" --url "<B站链接或BV号>" --output-dir "<任务交付目录>"
 ```
 
 ## 参数

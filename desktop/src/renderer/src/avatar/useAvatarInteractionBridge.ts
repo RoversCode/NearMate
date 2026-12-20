@@ -204,10 +204,18 @@ export function useAvatarInteractionBridge({
   };
 
   useEffect(() => {
+    // 隐藏时鼠标可能仍在热区内，系统不会补发 mouseleave。召回后下一次移动必须重新接管点击。
+    const unsubscribe = avatarBridge?.onStageVisibilityChanged?.(visible => {
+      if (visible) return;
+      interactionEngagedRef.current = false;
+      bridgeInteractionHeldRef.current = false;
+      hideAvatarControlsImmediately();
+    });
     return () => {
+      unsubscribe?.();
       clearControlsHideTimer();
     };
-  }, []);
+  }, [avatarBridge, dispatch]);
 
   return {
     hideAvatarControlsImmediately,

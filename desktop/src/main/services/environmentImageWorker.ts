@@ -1,5 +1,6 @@
 import { parentPort } from "node:worker_threads";
 import sharp from "sharp";
+import { MAX_SCREENSHOT_EDGE_PX } from "./environmentImageGeometry";
 
 type EncodeRequest = {
   requestId: number;
@@ -28,7 +29,7 @@ parentPort.on("message", (request: EncodeRequest) => {
 });
 
 /**
- * 把 Windows BGRA 原始位图转换为适合界面文字识别的 PNG。
+ * 把 Electron 的 BGRA 位图转换为适合界面文字识别的 PNG。
  *
  * Args:
  *   request: 请求编号、位图尺寸和可转移的原始像素缓冲区。
@@ -43,7 +44,12 @@ async function encodePng(request: EncodeRequest): Promise<Buffer> {
     rgba[offset] = rgba[offset + 2] ?? 0;
     rgba[offset + 2] = blue ?? 0;
   }
-  return sharp(rgba, {
+  const image = sharp(rgba, {
     raw: { width: request.width, height: request.height, channels: 4 }
-  }).png({ compressionLevel: 4 }).toBuffer();
+  });
+  // desktopCapturer 的尺寸只是请求值。某些 Retina 缩略图仍是高倍像素，编码前再守住上传限制。
+  if (Math.max(request.width, request.height) > MAX_SCREENSHOT_EDGE_PX) {
+    image.resize(MAX_SCREENSHOT_EDGE_PX, MAX_SCREENSHOT_EDGE_PX, { fit: "inside" });
+  }
+  return image.png({ compressionLevel: 4 }).toBuffer();
 }

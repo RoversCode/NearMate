@@ -14,7 +14,8 @@ import { CharacterField, FieldGroup, TextAreaField, TextField, useStableRowKeys 
 const STREAMVOX_EXAMPLE_MODEL_OPTIONS = [
   { value: "generic", label: "通用" },
   { value: "voxcpm2-gguf", label: "VoxCPM2（GGUF）" },
-  { value: "s2-pro-4b-gguf", label: "S2-Pro 4B（GGUF）" }
+  { value: "s2-pro-4b-gguf", label: "S2-Pro 4B（GGUF）" },
+  { value: "breeze-tts-2-gguf", label: "Breeze TTS 2（GGUF）" }
 ];
 
 const EXPECTED_TOOL_LABEL_BY_ID: Record<CharacterCardExpectedTool, string> = {

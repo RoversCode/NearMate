@@ -1,6 +1,7 @@
 # coding=utf-8
 import gc
 import os
+import sys
 import time
 import codecs
 import dataclasses
@@ -43,6 +44,7 @@ class QwenASREngine:
 
     def __init__(self, config: ASREngineConfig):
         self.config = config
+        self._prefill_batch = None
         self.verbose = config.verbose
         logger.info("[QwenASR] 初始化引擎，Provider=%s", config.onnx_provider)
 
@@ -55,7 +57,7 @@ class QwenASREngine:
         self.encoder = QwenAudioEncoder(
             frontend_path=frontend_path,
             backend_path=backend_path,
-            onnx_provider=config.onnx_provider,
+            onnx_provider="cpu" if config.onnx_provider == "auto" and config.llm_backend == "cpu" else config.onnx_provider,
             dml_pad_to=config.dml_pad_to,
             intra_threads=config.encoder_intra_threads,
             inter_threads=config.encoder_inter_threads,
@@ -75,7 +77,7 @@ class QwenASREngine:
         # 这里同时读取 embedding_table，是因为本项目采用“手工拼 embedding 序列”的方式把音频和文本送进 LLM。
         llama_backend_resolution = resolve_llama_backend_policy(
             llama.resolve_backend_bin_dir(),
-            requested_backend=config.llm_backend,
+            requested_backend=config.llm_backend if config.llm_use_gpu else "cpu",
         )
         logger.info(
             "[QwenASR] LLM backend 选择：requested=%s selected=%s use_gpu=%s candidates=%s nvidia=%s reason=%s",
@@ -99,9 +101,8 @@ class QwenASREngine:
             backend=llama_model_backend,
         )
         self.embedding_table = llama.get_token_embeddings_gguf(llm_gguf)
-        self.ctx = llama.LlamaContext(
-            self.model, n_ctx=config.n_ctx, n_batch=4096, embeddings=False
-        )
+        self._ctx_capacity = min(1024, config.n_ctx) if sys.platform == "darwin" else config.n_ctx
+        self.ctx = self._make_context(self._ctx_capacity)
         if getattr(self.model, "actual_backend", None):
             logger.info("[QwenASR] LLM backend 实际命中：%s", self.model.actual_backend)
 
@@ -122,6 +123,12 @@ class QwenASREngine:
         self.ID_AUDIO_START = self.model.token_to_id("<|audio_start|>")
         self.ID_AUDIO_END = self.model.token_to_id("<|audio_end|>")
         self.ID_ASR_TEXT = self.model.token_to_id("<asr_text>")
+
+    def _make_context(self, capacity: int):
+        return llama.LlamaContext(
+            self.model, n_ctx=capacity, n_batch=4096, embeddings=False,
+            n_threads=self.config.llm_threads, n_threads_batch=self.config.llm_threads_batch,
+        )
 
     def shutdown(self):
         """关闭 Qwen ASR 引擎持有的本地推理资源。"""
@@ -152,6 +159,7 @@ class QwenASREngine:
         # 按依赖反向断开引用：热词雷达和 context 可能间接持有 model，必须在 model 前释放。
         self.hotword_radar = None
         self.aligner = None
+        self._prefill_batch = None
         self.ctx = None
         self.model = None
         self.embedding_table = None
@@ -242,7 +250,23 @@ class QwenASREngine:
             [pos_base, pos_base, pos_base, np.zeros(total_len, dtype=np.int32)]
         )  # mrope
         
-        batch = llama.LlamaBatch(max(total_len * 4, 8192), self.model.n_embd, 1)
+        if sys.platform == "darwin":
+            # 每次 prefill 本就清空历史。给生成阶段保留完整的 512 个位置，
+            # 仅在较长音频或热词上下文真正需要时分配原配置的完整窗口。
+            if total_len + 512 > self._ctx_capacity and self._ctx_capacity < self.config.n_ctx:
+                self.ctx = self._make_context(self.config.n_ctx)
+                self._ctx_capacity = self.config.n_ctx
+            # mRoPE 每个位置有 4 个 int32。按实际容量复用短句的原生内存，
+            # 长录音偶尔需要的大块空间不驻留到对话结束。
+            required = pos_arr.size
+            batch = self._prefill_batch
+            if batch is None or batch.n_tokens_max < required:
+                capacity = 1 << (required - 1).bit_length() if required <= 4096 else required
+                batch = llama.LlamaBatch(capacity, self.model.n_embd, 1)
+                if capacity <= 4096:
+                    self._prefill_batch = batch
+        else:
+            batch = llama.LlamaBatch(max(total_len * 4, 8192), self.model.n_embd, 1)
         batch.set_embd(full_embd, pos=pos_arr)
 
         # 1. Prefill
@@ -379,7 +403,7 @@ class QwenASREngine:
         language: Optional[str] = None,
         context: Optional[str] = None,
         start_second: float = 0.0,
-        duration: float = 0.0,
+        duration: Optional[float] = None,
         rollback_num: int = 5,
     ) -> TranscribeResult:
         """运行完整转录流水线 (从文件加载音频)"""

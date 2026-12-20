@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 
 import pytest
 
@@ -30,3 +31,22 @@ def test_ensure_port_available_rejects_existing_listener() -> None:
             ensure_port_available("127.0.0.1", port)
     finally:
         listener.close()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="验证 macOS 的 TCP 快速重启")
+@pytest.mark.parametrize("host, family", [("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)])
+def test_mac_restart_accepts_time_wait_but_not_a_live_uvicorn_listener(host: str, family: int):
+    """上一进程主动关闭连接后，端口预检应与 asyncio 实际监听使用相同的地址复用策略。"""
+    with socket.socket(family, socket.SOCK_STREAM) as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((host, 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        with pytest.raises(OSError):
+            ensure_port_available(host, port)
+        with socket.create_connection((host, port), timeout=2) as client:
+            connection, _ = listener.accept()
+            connection.close()
+            assert client.recv(1) == b""
+
+    ensure_port_available(host, port)

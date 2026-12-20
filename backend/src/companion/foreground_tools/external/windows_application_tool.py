@@ -1,12 +1,19 @@
-"""把 Windows 已安装应用启动能力适配成 Foreground Inline Tool。"""
+"""把系统已安装应用启动能力适配成 Foreground Inline Tool。"""
 
 from __future__ import annotations
 
 from typing import Any
 
+from companion.capabilities.application_platform import (
+    APPLICATION_PLATFORMS,
+    OPEN_INSTALLED_MACOS_APP_TOOL,
+    OPEN_INSTALLED_WINDOWS_APP_TOOL,
+    native_application_tool,
+)
 from companion.capabilities.windows_applications import (
+    ApplicationLaunchService,
+    MacOSApplicationGateway,
     WindowsApplicationGateway,
-    WindowsApplicationLaunchService,
 )
 from companion.foreground_tools.catalog.metadata import (
     ToolFamilyMetadata,
@@ -16,52 +23,65 @@ from companion.foreground_tools.catalog.metadata import (
 from companion.foreground_tools.inline_execution import InlineExecutionContext
 
 
-OPEN_INSTALLED_WINDOWS_APP_TOOL = "open_installed_windows_app"
-WINDOWS_APPLICATION_FAMILY_ID = "windows_application_launch"
-WINDOWS_APPLICATION_FAMILY_DISPLAY_NAME = "应用启动"
-WINDOWS_APPLICATION_TOOL_DESCRIPTION = (
-    "只在用户要求打开一个 Windows 已安装应用本身时调用。"
+APPLICATION_FAMILY_DISPLAY_NAME = "应用启动"
+_APPLICATION_TOOL_DESCRIPTION = (
+    "只在用户要求打开一个 {platform_name} 已安装应用本身时调用。"
     "application_name 只能是应用名称，不能是 URL、网站、文件、目录、项目、设置页面或启动参数。"
     "如果用户还要求进入具体页面、读取或操作应用内容、播放指定媒体，必须把完整目标交给后台工作，"
     "不得先调用本工具预开应用。用户一次只要求打开多个纯应用时，为每个应用分别调用一次。"
-    "用户只说‘浏览器’时会打开 Windows 默认浏览器，但不会打开任何网页。"
+    "用户只说‘浏览器’时会打开 {platform_name} 默认浏览器，但不会打开任何网页。"
 )
 _INLINE_RESULT_MARGIN_SECONDS = 0.2
 
 
-class WindowsApplicationForegroundTool:
-    """声明并执行 Windows 已安装应用同步启动 Tool。"""
+class InstalledApplicationForegroundTool:
+    """声明并执行已安装应用同步启动 Tool。"""
 
-    def __init__(self, service: WindowsApplicationLaunchService | None) -> None:
+    def __init__(
+        self,
+        service: ApplicationLaunchService | None,
+        *,
+        tool_name: str | None = None,
+    ) -> None:
         """初始化 Foreground Adapter。
 
         Args:
             service: 真实应用启动服务；只展示目录元数据时允许为空。
+            tool_name: 当前平台对应的公开入口，历史名称仍可用于结果回放。
         """
 
         self._service = service
+        self._name = tool_name or native_application_tool()
+        self._platform = APPLICATION_PLATFORMS[self._name]
+        self._family = f"{self._platform.lower()}_application_launch"
+        self._description = _APPLICATION_TOOL_DESCRIPTION.format(platform_name=self._platform)
 
     @classmethod
     def from_system(
         cls,
         *,
         prewarm: bool = True,
-    ) -> WindowsApplicationForegroundTool:
-        """使用当前 Windows 系统能力构造生产 Adapter。
+    ) -> InstalledApplicationForegroundTool:
+        """使用当前系统能力构造生产 Adapter。
 
         Args:
             prewarm: 是否在 Assistant Runtime 启动时预热应用目录。
 
         Returns:
-            绑定真实 Windows Gateway 的 Tool Adapter。
+            绑定真实系统 Gateway 的 Tool Adapter。
         """
 
-        service = WindowsApplicationLaunchService(
-            gateway=WindowsApplicationGateway(),
+        tool_name = native_application_tool()
+        service = ApplicationLaunchService(
+            gateway=(
+                MacOSApplicationGateway()
+                if tool_name == OPEN_INSTALLED_MACOS_APP_TOOL
+                else WindowsApplicationGateway()
+            ),
         )
         if prewarm:
             service.prewarm()
-        return cls(service)
+        return cls(service, tool_name=tool_name)
 
     def tool_schemas(self) -> list[dict[str, Any]]:
         """返回稳定的 OpenAI 兼容 Tool Schema。
@@ -74,15 +94,15 @@ class WindowsApplicationForegroundTool:
             {
                 "type": "function",
                 "function": {
-                    "name": OPEN_INSTALLED_WINDOWS_APP_TOOL,
-                    "description": WINDOWS_APPLICATION_TOOL_DESCRIPTION,
+                    "name": self._name,
+                    "description": self._description,
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "application_name": {
                                 "type": "string",
                                 "description": (
-                                    "要打开的单个 Windows 已安装应用名称；"
+                                    f"要打开的单个 {self._platform} 已安装应用名称；"
                                     "可以填写‘浏览器’表示系统默认浏览器。"
                                 ),
                             },
@@ -112,13 +132,13 @@ class WindowsApplicationForegroundTool:
 
         return [
             ToolMetadata(
-                name=OPEN_INSTALLED_WINDOWS_APP_TOOL,
+                name=self._name,
                 display_name="打开已安装应用",
-                family_id=WINDOWS_APPLICATION_FAMILY_ID,
-                family_display_name=WINDOWS_APPLICATION_FAMILY_DISPLAY_NAME,
+                family_id=self._family,
+                family_display_name=APPLICATION_FAMILY_DISPLAY_NAME,
                 latency_class=ToolLatencyClass.INSTANT,
                 capability_description=(
-                    f"{WINDOWS_APPLICATION_TOOL_DESCRIPTION}"
+                    f"{self._description}"
                     "该动作立即生效，不创建 Activity，也不会因后续回复取消而回滚。"
                 ),
                 self_reflection_safe=False,
@@ -134,8 +154,8 @@ class WindowsApplicationForegroundTool:
 
         return [
             ToolFamilyMetadata(
-                family_id=WINDOWS_APPLICATION_FAMILY_ID,
-                display_name=WINDOWS_APPLICATION_FAMILY_DISPLAY_NAME,
+                family_id=self._family,
+                display_name=APPLICATION_FAMILY_DISPLAY_NAME,
                 latency_class=ToolLatencyClass.INSTANT,
                 waiting_feedback_eligible=False,
                 default_waiting_enabled=False,
@@ -150,7 +170,7 @@ class WindowsApplicationForegroundTool:
         *,
         inline_execution_context: InlineExecutionContext | None = None,
     ) -> dict[str, object]:
-        """同步执行单个 Windows 应用启动请求。
+        """同步执行单个应用启动请求。
 
         Args:
             name: Foreground 模型选择的 Tool 名称。
@@ -161,17 +181,17 @@ class WindowsApplicationForegroundTool:
             结构化完成、拒绝或失败结果。
         """
 
-        if name != OPEN_INSTALLED_WINDOWS_APP_TOOL:
+        if name != self._name:
             return {
                 "state": "failed",
-                "reason": "unsupported_windows_application_tool",
+                "reason": f"unsupported_{self._platform.lower()}_application_tool",
                 "safe_message": "不支持这项应用启动操作。",
             }
         if self._service is None:
             return {
                 "state": "failed",
-                "reason": "windows_application_launcher_unavailable",
-                "safe_message": "Windows 应用启动能力当前不可用。",
+                "reason": f"{self._platform.lower()}_application_launcher_unavailable",
+                "safe_message": f"{self._platform} 应用启动能力当前不可用。",
             }
         application_name = arguments.get("application_name")
         launch_mode = arguments.get("launch_mode", "reuse_existing")
@@ -197,7 +217,11 @@ class WindowsApplicationForegroundTool:
         ).to_tool_payload()
 
 
-def is_windows_application_tool(name: str) -> bool:
+# 保持现有 Assistant Runtime 的工厂导入兼容。
+WindowsApplicationForegroundTool = InstalledApplicationForegroundTool
+
+
+def is_application_tool(name: str) -> bool:
     """判断工具名是否是已安装应用同步启动入口。
 
     Args:
@@ -207,4 +231,8 @@ def is_windows_application_tool(name: str) -> bool:
         名称严格匹配时返回真。
     """
 
+    return name in APPLICATION_PLATFORMS
+
+
+def is_windows_application_tool(name: str) -> bool:
     return name == OPEN_INSTALLED_WINDOWS_APP_TOOL

@@ -1,0 +1,22 @@
+[project]
+name = "streamvox"
+version = "2.1.2+macos"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+description = "NearMate macOS build of StreamVox 2.1.2 with llama.cpp b8683"
+dependencies = [
+    "cn2an==0.5.23", "gguf==0.18.0", "hyperpyyaml>=1.2.3", "inflect==7.5.0",
+    "langdetect==1.0.9", "librosa==0.11.0", "modelscope==1.30.0", "munch==4.0.0",
+    "numpy>=2.2.0,<3.0.0", "requests>=2.32,<3", "soundfile==0.13.1", "soxr>=1.1,<2", "psutil>=7,<8",
+    "srt==3.5.3", "sentencepiece>=0.1.99", "tokenizers>=0.22.2",
+]
+
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["audio_io", "streaming_context"]
+
+[tool.uv]
+cache-keys = [{file = "pyproject.toml"}, {file = "setup.py"}, {file = "*.patch"}, {file = "*.py"}, {file = "*.cpp"}]

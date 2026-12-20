@@ -324,13 +324,19 @@ def test_no_material_delivery_uses_background_agent_with_deliverable() -> None:
     assert "task_result" not in rendered
 
 
-def test_installed_application_protocol_routes_only_pure_launch_inline() -> None:
+@pytest.mark.parametrize(("tool_name", "platform_name"), [
+    ("open_installed_windows_app", "Windows"),
+    ("open_installed_macos_app", "macOS"),
+])
+def test_installed_application_protocol_routes_only_pure_launch_inline(
+    tool_name: str, platform_name: str,
+) -> None:
     """纯应用启动与网页、文件及应用内操作必须保持明确分流。"""
 
     rendered = _build_prompt(
         current_user_text="打开 QQ",
         available_tool_names=frozenset(
-            {"start_background_work", "open_installed_windows_app"}
+            {"start_background_work", tool_name}
         ),
         foreground_context={"has_material_inputs": False},
     )
@@ -338,13 +344,15 @@ def test_installed_application_protocol_routes_only_pure_launch_inline() -> None
     assert "[已安装应用启动]" in rendered
     assert "打开 QQ" in rendered
     assert "打开浏览器" in rendered
-    assert "open_installed_windows_app" in rendered
+    assert tool_name in rendered
+    if platform_name == "macOS":
+        assert "open_installed_windows_app" not in rendered
     assert "一次调用只处理一个应用" in rendered
     assert "打开 Bilibili 网页" in rendered
     assert "打开网易云音乐并从喜欢的歌单随机播放一首" in rendered
     assert "必须把完整目标一次性交给后台工作" in rendered
     assert "不得先调用纯应用启动工具预开应用" in rendered
-    assert "纯粹打开一个 Windows 已安装应用时遵守[已安装应用启动]" in rendered
+    assert f"纯粹打开一个 {platform_name} 已安装应用时遵守[已安装应用启动]" in rendered
 
 
 def test_background_protocol_without_inline_tool_does_not_name_unavailable_tool() -> None:

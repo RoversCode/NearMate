@@ -1,8 +1,36 @@
-# Windows AEC PoC
+# NearMate 回声消除与音频采集
 
-这个工具用于验证：电脑扬声器播放出来的声音被麦克风收进去后，能否通过 WASAPI loopback reference + LiveKit APM AEC 从麦克风流里压下去。
+Windows 使用 WASAPI 回采，macOS 使用 Core Audio。两者都将扬声器和麦克风的同步音频帧送入 LiveKit APM，消除播放回声后发布单声道 `clean-mic`。助手的 `assistant-audio` 仍由桌面角色窗口播放。
 
-## 运行
+## macOS
+
+需要 macOS 14.2 或更高版本。开发环境需安装 Xcode Command Line Tools。首次读取音频设备时，会用系统 clang 编译原生采集库，并按源文件内容和 CPU 架构缓存到 `~/Library/Caches/NearMate/audio/`。安装包自带编译好的库。
+
+- 在控制台刷新设备仅查询设备清单与现有麦克风授权。点击「开始 3 秒测试」只录制选中的麦克风，返回 48 kHz 单声道 WAV。
+- 对话需要麦克风权限。若之前拒绝过，请到「系统设置 → 隐私与安全性 → 麦克风」允许 NearMate，按系统提示重新打开应用。
+- 若要消除来自其他应用的回声，可在「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中允许系统音频录制。系统参考不可用或一直为静音时，桌面语音进程使用房间里的助手音轨作参考，仍可对话。此时其他应用的播放声可能会被麦克风收进来。开发版 Electron 缺少系统音频用途说明时也走这条路径。
+- 手动模式以设备 UID 匹配麦克风和扬声器参考。扬声器参考只影响消回声，播放设备仍由 macOS 控制。默认模式会跟随系统切换设备，打开失败时尝试备用麦克风。
+- Core Audio 在应用内临时组合麦克风与所选输出参考，以麦克风时钟对齐两路输入。实时回调只向有界缓存写入数据。采样率不一致时两路共用连续重采样器，默认每帧 10 ms。48 kHz 到 16 kHz 的输出滤波器跨帧保留历史，固定群延迟为 2 ms。
+
+在仓库根目录执行以下测试即可用模拟缓冲、合成波形和只读设备清单验证采集链路。测试不会请求麦克风或系统音频授权。
+
+```sh
+.venv/bin/python -m pytest tools/audio-aec-poc/tests backend/tests/core/test_macos_audio_devices.py
+```
+
+手动验收时，以下命令会真实录制麦克风和系统播放音频并写到本机。独立 PoC 没有加入实时房间，需允许系统音频录制才能得到扬声器参考。文件可能包含私密内容。
+
+```sh
+.venv/bin/python -m audio_aec_poc.main --duration-seconds 10
+```
+
+构建安装包时，将下方的目录替换为随包 Python 的 `audio_aec_poc` 目录，在签名前编译 `libnearmate_audio.dylib`。宿主应用应包含 `NSMicrophoneUsageDescription`、`NSAudioCaptureUsageDescription` 和音频输入 entitlement。参见 [Apple Core Audio Tap 说明](https://developer.apple.com/documentation/CoreAudio/capturing-system-audio-with-core-audio-taps)。
+
+```sh
+.venv/bin/python tools/audio-aec-poc/src/audio_aec_poc/macos_audio.py --build /path/to/runtime/audio_aec_poc
+```
+
+## Windows
 
 ```powershell
 .venv\Scripts\python.exe -m audio_aec_poc.main --duration-seconds 10

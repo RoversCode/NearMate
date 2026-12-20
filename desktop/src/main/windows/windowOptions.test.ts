@@ -9,6 +9,21 @@ import {
 } from "./windowOptions";
 
 describe("window options", () => {
+  it("Mac 角色窗可跨空间并接收首次单击，只有聊天和面板获取键盘焦点", () => {
+    expect(buildAvatarWindowOptions("preload", "avatar", "darwin")).toMatchObject({
+      type: "panel", focusable: false, acceptFirstMouse: true,
+      roundedCorners: false, transparent: true, frame: false, hasShadow: false
+    });
+    expect(buildPanelWindowOptions("preload", "panel", "darwin")).toMatchObject({
+      type: "panel", focusable: true, acceptFirstMouse: true
+    });
+    expect(buildChatWindowOptions("preload", "chat", "darwin")).toMatchObject({
+      focusable: true, acceptFirstMouse: true, transparent: true
+    });
+    expect(buildChatWindowOptions("preload", "chat", "darwin").type).toBeUndefined();
+    expect(buildAvatarWindowOptions("preload", "avatar", "win32").type).toBeUndefined();
+  });
+
   it("角色窗继续使用安全默认窗口尺寸，并保持透明、无边框、跳过任务栏", () => {
     const options = buildAvatarWindowOptions(
       "/tmp/avatar-preload.mjs",

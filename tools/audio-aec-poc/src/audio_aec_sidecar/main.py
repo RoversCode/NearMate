@@ -8,6 +8,7 @@ from pathlib import Path
 from livekit import rtc
 
 from audio_aec_poc.session_transport import CaptureProfile, detect_capture_profile
+from audio_aec_sidecar.assistant_reference import AssistantReference
 from audio_aec_sidecar.config import SidecarConfig
 from audio_aec_sidecar.livekit_publisher import CleanMicPublisher
 from audio_aec_sidecar.parent_watchdog import ParentWatchdog
@@ -109,7 +110,7 @@ def _config_from_args(args: argparse.Namespace) -> SidecarConfig:
 async def run_from_config(config: SidecarConfig) -> SidecarPipelineResult:
     """从已组装配置启动真实 LiveKit sidecar runtime。
 
-    功能：校验配置并选择一次采集策略，连接 LiveKit room，发布 clean-mic 本地音轨，再启动采集与 AEC 管线；本地路径保持发布后立即 ready，RDP 路径在预缓冲完成后 ready。
+    功能：校验配置并选择一次采集策略，连接 LiveKit room，发布 clean-mic 本地音轨，再启动采集与 AEC 管线；WASAPI 发布后立即 ready，Core Audio 在首帧后、RDP 在预缓冲完成后 ready。
     核心入参：config 包含 LiveKit 连接、父进程、采样率、预热和调试目录配置。
     预期输出：返回 run_sidecar_pipeline_once 的结果摘要；真实运行通常由父进程退出触发停止。
     边界异常：LiveKit 连接、track 发布、设备采集、AEC 处理或音频发布失败会透传给调用方；finally 始终尝试 disconnect。
@@ -121,6 +122,7 @@ async def run_from_config(config: SidecarConfig) -> SidecarPipelineResult:
 
     # Room 生命周期只存在于 CLI runtime 层，pipeline 不直接依赖 LiveKit SDK，便于单元测试隔离网络。
     room = rtc.Room()
+    assistant_reference = None
     # primary_exception 记录连接、发布或 pipeline 的原始失败，finally 中 disconnect 失败不得覆盖它。
     primary_exception: BaseException | None = None
     try:
@@ -136,6 +138,9 @@ async def run_from_config(config: SidecarConfig) -> SidecarPipelineResult:
             # 本地协议沿用原契约：音轨发布成功后立即放行，不让 RDP 预缓冲改变协议 0 的启动语义。
             emit_ready_event(identity=config.identity, track_name="clean-mic")
 
+        if capture_profile is CaptureProfile.MACOS_CORE_AUDIO:
+            assistant_reference = AssistantReference(room, sample_rate=config.sample_rate)
+
         # watchdog 只暴露布尔探活接口，pipeline 每帧调用它决定是否继续运行。
         parent_watchdog = ParentWatchdog(config.parent_pid)
         # CleanMicPublisher 负责把 PCM16 包装成 LiveKit AudioFrame 并交给 AudioSource。
@@ -150,13 +155,14 @@ async def run_from_config(config: SidecarConfig) -> SidecarPipelineResult:
             frame_count=None,
             capture_factory=selected_capture_factory,
             parent_alive=parent_watchdog.is_parent_alive,
-            use_aec=capture_profile is CaptureProfile.LOCAL_LOW_LATENCY,
+            use_aec=capture_profile is not CaptureProfile.RDP_BUFFERED,
+            assistant_reference=assistant_reference,
             on_capture_ready=(
                 lambda: emit_ready_event(
                     identity=config.identity,
                     track_name="clean-mic",
                 )
-                if capture_profile is CaptureProfile.RDP_BUFFERED
+                if capture_profile is not CaptureProfile.LOCAL_LOW_LATENCY
                 else None
             ),
         )
@@ -167,7 +173,11 @@ async def run_from_config(config: SidecarConfig) -> SidecarPipelineResult:
     finally:
         # 无论运行管线如何退出，都断开 LiveKit room，避免 sidecar 留下悬挂 participant。
         try:
-            await room.disconnect()
+            try:
+                if assistant_reference is not None:
+                    await assistant_reference.aclose()
+            finally:
+                await room.disconnect()
         except BaseException:
             # 如果已经有原始异常正在传播，disconnect 失败只能作为清理噪声处理，不能掩盖真正故障。
             if primary_exception is not None:
@@ -179,7 +189,7 @@ async def run_from_config(config: SidecarConfig) -> SidecarPipelineResult:
 def emit_ready_event(*, identity: str, track_name: str) -> None:
     """向 stdout 输出机器可解析的 sidecar ready 事件。
 
-    功能：在当前采集策略达到启动边界后通知 desktop supervisor；本地路径以 clean-mic 发布为边界，RDP 路径还要求采集预缓冲完成。
+    功能：在当前采集策略达到启动边界后通知 desktop supervisor；WASAPI 在发布后就绪，Core Audio 要求首帧可读，RDP 要求预缓冲完成。
     核心入参：identity 是后端签发并传给 sidecar 的显式身份，track_name 是已发布的本地音轨名。
     预期输出：标准输出写入单行 JSON，并立即 flush，便于 Node supervisor 按行解析。
     边界异常：不包含 token、命令行参数或设备路径，避免敏感信息进入主进程日志。

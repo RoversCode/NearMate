@@ -35,6 +35,15 @@ def _load_module():
 download_bilibili = _load_module()
 
 
+@pytest.fixture(autouse=True)
+def _isolated_platform(monkeypatch):
+    """原测试按 Windows 发行包构造数据，各平台均禁止误用宿主缓存。"""
+
+    monkeypatch.setattr(download_bilibili, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.delenv("NEARMATE_DATA_ROOT", raising=False)
+    monkeypatch.delenv("NEARMATE_PACKAGED", raising=False)
+
+
 def _arguments(**overrides) -> SimpleNamespace:
     defaults = {
         "url": "https://www.bilibili.com/video/BV1xx411c7mD",
@@ -180,3 +189,42 @@ def test_collect_deliverables_refuses_to_overwrite(tmp_path) -> None:
 
     with pytest.raises(FileExistsError):
         download_bilibili._collect_deliverables(work_dir, output_dir)
+
+
+@pytest.mark.parametrize(("machine", "target"), [("arm64", "osx-arm64"), ("x86_64", "osx-x64")])
+def test_macos_bbdown_download_uses_native_asset_and_writable_data_root(
+    monkeypatch, tmp_path, machine: str, target: str,
+) -> None:
+    import os
+
+    data_root = tmp_path / "Library" / "Application Support" / "NearMate"
+    monkeypatch.setenv("NEARMATE_DATA_ROOT", str(data_root))
+    monkeypatch.setenv("NEARMATE_PACKAGED", "1")
+    monkeypatch.setattr(download_bilibili, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(download_bilibili.platform, "machine", lambda: machine)
+    monkeypatch.setattr(download_bilibili.shutil, "which", lambda _: None)
+    monkeypatch.setattr(download_bilibili, "_find_repo_root", lambda: pytest.fail("安装版不读取源码树"))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("BBDown", b"macos-fixture")
+    data = buffer.getvalue()
+    downloads = []
+
+    def retrieve(url, dest):
+        downloads.append(url)
+        Path(dest).write_bytes(data)
+
+    monkeypatch.setattr(download_bilibili.urllib.request, "urlretrieve", retrieve)
+    with pytest.raises(RuntimeError, match="校验和不匹配"):
+        download_bilibili.ensure_bbdown_executable()
+    monkeypatch.setitem(
+        download_bilibili._BBDOWN_MACOS_ARCHIVES, machine,
+        (target, hashlib.sha256(data).hexdigest()),
+    )
+    binary = download_bilibili.ensure_bbdown_executable()
+    assert binary == data_root / "agent-tools" / "bbdown" / target / "BBDown"
+    assert binary.read_bytes() == b"macos-fixture"
+    assert os.access(binary, os.X_OK)
+    assert download_bilibili.ensure_bbdown_executable() == binary
+    assert len(downloads) == 2
+    assert all(url.endswith(f"_{target}.zip") for url in downloads)

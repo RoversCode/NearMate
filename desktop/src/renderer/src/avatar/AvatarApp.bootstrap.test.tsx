@@ -10,6 +10,11 @@ const useBootstrapStatusMock = vi.fn();
 const useAvatarRuntimeMock = vi.fn();
 const avatarStageRenderSpy = vi.fn();
 const avatarResizeFrameRenderSpy = vi.fn();
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock("../../../../../shared/platformDefaults", async importOriginal => ({
+  ...await importOriginal<typeof import("../../../../../shared/platformDefaults")>(),
+  get isMac() { return platform.mac; }
+}));
 
 vi.mock("../bootstrap/useBootstrapStatus", () => ({
   useBootstrapStatus: (...args: unknown[]) => useBootstrapStatusMock(...args)
@@ -50,6 +55,23 @@ import { AvatarApp } from "./AvatarApp";
 describe("AvatarApp bootstrap gate", () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
+
+  it("Mac 首次设置用紧凑气泡保留角色脸部，并保留控制台入口", () => {
+    platform.mac = true;
+    try {
+      const openConsole = vi.fn();
+      (window as Window & { companionAvatar?: { openConsole(): void } }).companionAvatar!.openConsole = openConsole;
+      useBootstrapStatusMock.mockReturnValue({ status: "blocked", reason: "uninitialized", retry: vi.fn() });
+      act(() => root.render(<AvatarApp />));
+      const card = container.querySelector('.avatar-bootstrap-bubble[data-compact="true"]');
+      expect(card?.textContent).toContain("开始使用 NearMate");
+      expect(card?.textContent).toContain("确认角色声音");
+      act(() => { card?.querySelector("button")?.click(); });
+      expect(openConsole).toHaveBeenCalledOnce();
+    } finally {
+      platform.mac = false;
+    }
+  });
 
   it("输入资源准备时显示后端进度，并继续阻断桌宠业务", () => {
     useBootstrapStatusMock.mockReturnValue({ status: "blocked", reason: "uninitialized",
@@ -333,6 +355,27 @@ describe("AvatarApp bootstrap gate", () => {
 
     expect(hoverEnter).toHaveBeenCalledOnce();
     expect(hoverLeave).toHaveBeenCalledOnce();
+  });
+
+  it("初始引导阶段在控制台按钮上方隐藏并召回后仍可重新点击", () => {
+    let update: (visible: boolean) => void = () => undefined;
+    const bridge = window.companionAvatar!;
+    bridge.onStageVisibilityChanged = listener => {
+      update = listener;
+      return vi.fn();
+    };
+    bridge.hoverEnter = vi.fn();
+    bridge.openConsole = vi.fn();
+    useBootstrapStatusMock.mockReturnValue({ status: "blocked", reason: "uninitialized", retry: vi.fn() });
+    act(() => { root.render(<AvatarApp />); });
+    const button = Array.from(container.querySelectorAll("button")).find(item => item.textContent === "打开控制台")!;
+    act(() => { button.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); });
+    act(() => { update(false); });
+    act(() => {
+      update(true);
+      button.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    });
+    expect(bridge.hoverEnter).toHaveBeenCalledTimes(2);
   });
 
   it("bootstrap 鼠标移动到人物小热区内时会收回穿透，保证桌宠可以拖动", () => {

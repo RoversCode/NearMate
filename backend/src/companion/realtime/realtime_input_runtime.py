@@ -278,6 +278,7 @@ class RealtimeInputRuntime:
             ),
             smart_turn_provider=RealSmartTurnProvider(
                 config=SmartTurnProviderConfig(
+                    ambiguous_probability=realtime_audio_config.smart_turn.ambiguous_probability,
                     runtime_config=build_smart_turn_runtime_config(
                         settings,
                         provider=realtime_audio_config.smart_turn.provider,

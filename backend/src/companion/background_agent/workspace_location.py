@@ -23,7 +23,8 @@ def resolve_default_workspace_root() -> Path:
     """
 
     documents_root = _resolve_user_documents_directory()
-    return (documents_root / DEFAULT_WORKSPACE_NAME).resolve()
+    # 只解析系统给出的文档目录，保留工作区节点自身，供 WorkspaceManager 拒绝软链接。
+    return documents_root.resolve() / DEFAULT_WORKSPACE_NAME
 
 
 def _resolve_user_documents_directory() -> Path:
@@ -33,6 +34,11 @@ def _resolve_user_documents_directory() -> Path:
         Windows Known Folder 或其它平台约定的文档目录。
     """
 
+    if sys.platform == "darwin":
+        try:
+            return _resolve_macos_documents_directory()
+        except (ImportError, OSError):
+            return Path.home() / "Documents"
     if sys.platform != "win32":
         return Path.home() / "Documents"
 
@@ -42,6 +48,21 @@ def _resolve_user_documents_directory() -> Path:
         # Known Folder API 极少数情况下会因用户档案尚未就绪而失败；此时仍给出
         # 可预测的后备位置，避免整个助手子进程因为工作区路径无法启动。
         return Path.home() / "Documents"
+
+
+def _resolve_macos_documents_directory() -> Path:
+    """由 Foundation 解析当前用户的文档目录，不创建目录、不枚举内容。"""
+
+    import objc
+    from Foundation import NSDocumentDirectory, NSFileManager, NSUserDomainMask
+
+    with objc.autorelease_pool():
+        urls = NSFileManager.defaultManager().URLsForDirectory_inDomains_(
+            NSDocumentDirectory, NSUserDomainMask,
+        )
+        if not urls or not urls[0].isFileURL():
+            raise OSError("macOS 无法解析用户文档目录")
+        return Path(urls[0].path())
 
 
 def _resolve_windows_documents_directory() -> Path:

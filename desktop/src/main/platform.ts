@@ -7,6 +7,14 @@ import {
 } from "electron";
 import { join } from "node:path";
 import type { AvatarSummonMode } from "./shell/shellTypes";
+import { formatTrayShortcut } from "./services/shortcuts/accelerator";
+
+type PlatformOptions = {
+  appResourceRoot: string;
+  platform?: NodeJS.Platform;
+  requestQuit?(): void;
+  macPermissions?: { openSettings(permission: "screen" | "accessibility"): Promise<void> } | null;
+};
 
 /**
  * 支持的平台快照只暴露 UI 真正需要的能力，不把 Electron 细节散到 renderer。
@@ -54,25 +62,6 @@ export type PlatformBridge = {
 };
 
 /**
- * 把 Electron accelerator 转成普通用户一眼看懂的快捷键提示。
- *
- * Args:
- *   accelerator: 设置里保存的组合键字符串，如 `CommandOrControl+Alt+P`。
- * Returns:
- *   人类可读的快捷键标签；为空时返回空串。
- */
-function formatShortcutHintForTray(accelerator?: string | null): string {
-  const normalized = accelerator?.trim();
-  if (!normalized) {
-    return "";
-  }
-  const modifier = process.platform === "darwin" ? "⌘" : "Ctrl";
-  return normalized
-    .replace(/CommandOrControl/gi, modifier)
-    .replace(/Control/gi, "Ctrl");
-}
-
-/**
  * 构造托盘右键菜单模板：随状态切换文案、显示真实快捷键、隐藏未就绪功能并用分隔线保护退出入口。
  *
  * Args:
@@ -81,10 +70,12 @@ function formatShortcutHintForTray(accelerator?: string | null): string {
  *   可供 `Menu.buildFromTemplate` 消费的菜单模板数组。
  */
 function buildTrayContextMenuTemplate(
-  input: TrayAttachmentInput
+  input: TrayAttachmentInput,
+  platform: NodeJS.Platform,
+  permissions: PlatformOptions["macPermissions"]
 ): MenuItemConstructorOptions[] {
   const state = input.state ?? {};
-  const shortcutHint = formatShortcutHintForTray(state.avatarVisibilityShortcut);
+  const shortcutHint = formatTrayShortcut(state.avatarVisibilityShortcut, platform);
   const avatarLabelBase = state.avatarSummonMode === "hidden"
     ? "显示虚拟形象"
     : state.avatarSummonMode === "summoned_topmost"
@@ -126,6 +117,15 @@ function buildTrayContextMenuTemplate(
     label: "打开控制台",
     click: () => input.openConsole()
   });
+  if (platform === "darwin" && permissions) {
+    items.push({
+      label: "macOS 隐私权限",
+      submenu: [
+        { label: "屏幕与系统音频录制…", click: () => { void permissions.openSettings("screen"); } },
+        { label: "辅助功能…", click: () => { void permissions.openSettings("accessibility"); } }
+      ]
+    });
+  }
 
   // 破坏性退出动作必须与日常入口隔开，避免误点中止后台任务与运行期记忆。
   items.push({ type: "separator" });
@@ -163,11 +163,28 @@ function formatTrayToolTip(state: TrayMenuState = {}): string {
  * 根据当前运行平台构建统一能力对象。
  * 如果未来新增 Linux 或者更细的窗口策略，只需要在这一处扩展。
  */
-export function createPlatformBridge(input: { appResourceRoot: string }): PlatformBridge {
+export function createPlatformBridge(input: PlatformOptions): PlatformBridge {
   /**
    * 平台信息在应用生命周期内稳定不变，因此直接初始化成常量即可。
    */
-  const snapshot = createPlatformSnapshot();
+  const platform = input.platform ?? process.platform;
+  const snapshot = createPlatformSnapshot(platform);
+  const lastTrayState = new WeakMap<Tray, string>();
+  if (platform === "darwin" && input.requestQuit) {
+    // 保留原生编辑命令，让透明聊天窗也能响应 ⌘C / ⌘V / ⌘Z。⌘Q 复用后台任务退出确认。
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: app.name,
+        submenu: [
+          { role: "about" }, { type: "separator" }, { role: "services" },
+          { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" },
+          { type: "separator" }, { label: "退出 NearMate", accelerator: "Command+Q", click: input.requestQuit }
+        ]
+      },
+      { role: "editMenu" },
+      { role: "windowMenu" }
+    ]));
+  }
 
   /**
    * 托盘图标需要在不同平台下尽量保持可见。
@@ -180,15 +197,24 @@ export function createPlatformBridge(input: { appResourceRoot: string }): Platfo
       throw new Error(`NearMate 托盘图标资源无效：${trayIconPath}`);
     }
 
-    return trayIcon.resize({
+    const icon = trayIcon.resize({
       width: 16,
       height: 16
     });
+    if (platform === "darwin") {
+      const retina = trayIcon.resize({ width: 32, height: 32 });
+      icon.addRepresentation({ scaleFactor: 2, buffer: retina.toPNG() });
+    }
+    return icon;
   }
 
   function applyTrayMenuAndTooltip(tray: Tray, trayInput: TrayAttachmentInput): void {
+    // 指针反复跨越角色透明边界时状态机也会同步，避免重建内容相同的原生菜单。
+    const state = JSON.stringify(trayInput.state ?? {});
+    if (lastTrayState.get(tray) === state) return;
     tray.setToolTip(formatTrayToolTip(trayInput.state));
-    tray.setContextMenu(Menu.buildFromTemplate(buildTrayContextMenuTemplate(trayInput)));
+    tray.setContextMenu(Menu.buildFromTemplate(buildTrayContextMenuTemplate(trayInput, platform, input.macPermissions)));
+    lastTrayState.set(tray, state);
   }
 
   return {
@@ -205,16 +231,9 @@ export function createPlatformBridge(input: { appResourceRoot: string }): Platfo
       const trayIcon = createTrayIcon();
       const tray = new Tray(trayIcon);
 
-      /**
-       * macOS 在个别开发环境下即便图标素材可用，也可能因为系统渲染策略显得过淡。
-       * 这里给开发阶段补一个极短标题兜底，确保用户至少能一眼识别菜单栏里有应用常驻。
-       */
-      if (process.platform === "darwin" && process.env["NODE_ENV"] !== "production") {
-        tray.setTitle("伴");
-      }
-
       applyTrayMenuAndTooltip(tray, trayInput);
-      tray.on("click", () => trayInput.toggleAvatarVisibility());
+      // macOS 的单击用于展开菜单，不能同时隐藏角色或聊天窗口。
+      if (platform !== "darwin") tray.on("click", () => trayInput.toggleAvatarVisibility());
 
       return tray;
     },
@@ -232,19 +251,19 @@ export function createPlatformBridge(input: { appResourceRoot: string }): Platfo
  * 平台快照只暴露跨层真正需要的信息。
  * renderer 只应该看到“这是什么平台、支持什么能力”，而不该直接依赖 Electron API。
  */
-function createPlatformSnapshot(): PlatformSnapshot {
-  if (process.platform === "darwin") {
+function createPlatformSnapshot(platform: NodeJS.Platform): PlatformSnapshot {
+  if (platform === "darwin") {
     return {
-      id: process.platform,
+      id: platform,
       label: "macOS",
       supportsTray: true,
       supportsVibrancy: true
     };
   }
 
-  if (process.platform === "win32") {
+  if (platform === "win32") {
     return {
-      id: process.platform,
+      id: platform,
       label: "Windows",
       supportsTray: true,
       supportsVibrancy: false
@@ -252,8 +271,8 @@ function createPlatformSnapshot(): PlatformSnapshot {
   }
 
   return {
-    id: process.platform,
-    label: process.platform,
+    id: platform,
+    label: platform,
     supportsTray: true,
     supportsVibrancy: false
   };

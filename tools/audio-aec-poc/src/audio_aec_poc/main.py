@@ -11,7 +11,7 @@ DEFAULT_OUTPUT_DIR = Path("tools/audio-aec-poc/output")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """构建 Windows AEC PoC 的命令行参数解析器。
+    """构建 AEC PoC 的命令行参数解析器。
 
     功能：定义采集时长、输出目录、AEC 内部采样率、clean 输出采样率和 AEC 预热时长参数，供 main 解析后组装 PipelineConfig。
     核心入参：无显式入参，默认值来自当前 PoC 运行约定。
@@ -21,7 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
     # 解析器说明保持简短，避免 --help 输出干扰用户定位关键运行参数。
     parser = argparse.ArgumentParser(
         prog="audio-aec-poc",
-        description="运行 Windows 扬声器 loopback reference AEC 采集验证。",
+        description="运行 Windows WASAPI 或 macOS Core Audio 回声消除采集验证。",
     )
 
     # 采集时长允许小数，便于开发阶段用很短时间快速验证管线和文件落盘。
@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
-    """解析命令行参数并运行一次 Windows AEC PoC 采集管线。
+    """解析命令行参数并运行一次 AEC PoC 采集管线。
 
     功能：读取 CLI 参数，创建单声道 PipelineConfig，调用 run_capture_pipeline，并打印运行目录和处理帧数。
     核心入参：通过命令行传入 duration_seconds、output_dir、sample_rate、clean_output_sample_rate 和 warmup_seconds。

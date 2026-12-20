@@ -20,6 +20,7 @@ from companion.materials.type_registry import (
     IGNORED_DIRECTORY_NAMES,
     IMAGE_SUFFIXES,
     MATERIAL_TYPES,
+    is_macos_package_directory,
     VIDEO_SUFFIXES,
 )
 from companion.materials.web_selection import WebSelectionError, read_web_selection
@@ -185,6 +186,8 @@ def _inspect_item(
         )
     # 目录入口会递归聚合其子文件；普通文件则走单文件轻量检查。
     if node_snapshot.node_kind == "directory":
+        if is_macos_package_directory(path):
+            raise _PreflightFailure("unsupported_extension")
         return _inspect_folder(path, deadline=deadline, cancelled=cancelled)
     if node_snapshot.node_kind != "file":
         raise _PreflightFailure("unreadable_file")
@@ -225,6 +228,7 @@ def _inspect_folder(
             if (
                 directory_name.startswith(".")
                 or directory_name.casefold() in IGNORED_DIRECTORY_NAMES
+                or is_macos_package_directory(Path(directory_name))
             ):
                 continue
             directory_path = Path(current_root) / directory_name

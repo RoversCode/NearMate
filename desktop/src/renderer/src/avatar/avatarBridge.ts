@@ -20,6 +20,7 @@ export type CompanionAvatarBridge = {
   getPanelOpen?(): Promise<boolean>;
   onPanelModeChanged?(listener: (open: boolean) => void): () => void;
   onShortcutFeedback?(listener: (feedback: ShortcutFeedback) => void): () => void;
+  onStageVisibilityChanged?(listener: (visible: boolean) => void): () => void;
   openBackgroundAgentInteraction?(requestId: string, options?: { autoTriggered?: boolean }): void;
   openChat?(): void;
   toggleChat?(): void;

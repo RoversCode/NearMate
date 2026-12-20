@@ -117,6 +117,11 @@ class LiveKitSessionService:
             ),
         )
 
+    async def prepare_assistant_shutdown(self) -> None:
+        """在助手进程退出前停止当前媒体会话的桥接线程。"""
+        if self.media_session_controller is not None:
+            await self.media_session_controller.prepare_assistant_shutdown()
+
     async def shutdown(self) -> None:
         """关闭 LiveKit 会话服务托管的 Backend 媒体资源。"""
 

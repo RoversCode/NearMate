@@ -193,6 +193,7 @@ class RecordingAssistantProcessSupervisor:
         self.events = events
         self.candidate = candidate
         self.old_process = old_process
+        self.has_published_target = old_process is not None
         self.current_target: object | None = None
         self.pending_replacement: AssistantProcessReplacement | None = None
 
@@ -666,6 +667,20 @@ async def test_commit_transfers_candidates_then_retires_previous_epoch() -> None
     assert result.previous_runtime_epoch == 1
     assert result.current_runtime_epoch == 2
     assert transaction.state == "committed"
+
+
+@pytest.mark.asyncio
+async def test_first_voice_confirmation_only_connects_media_to_published_assistant() -> None:
+    """首次试听确认前没有可用的进程句柄，媒体工厂只能在首次发布后取用。"""
+    events: list[str] = []
+    candidate = object()
+    runtime = object()
+    transaction = _prepared_transaction(
+        events=events, input_candidate=runtime, assistant_candidate=candidate, old_process=None,
+    )
+    await transaction.commit()
+    assert events.index(f"assistant:publish:{id(candidate)}") < events.index(f"media:restart:{id(runtime)}")
+    assert events.count(f"media:restart:{id(runtime)}") == 1
 
 
 @pytest.mark.asyncio

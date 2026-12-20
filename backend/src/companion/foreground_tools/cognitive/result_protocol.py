@@ -66,7 +66,7 @@ _UNSAFE_FAILURE_REASON_PATTERNS = (
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"(?i)\bsk-[A-Za-z0-9_-]{4,}"),
     re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]"),
-    re.compile(r"(?<![:A-Za-z0-9])/(?:home|users?|var|etc|opt|root|tmp)/"),
+    re.compile(r"(?i)(?<![:A-Za-z0-9])/(?:home|users?|var|etc|opt|root|tmp|private|volumes|library|applications)/"),
 )
 
 

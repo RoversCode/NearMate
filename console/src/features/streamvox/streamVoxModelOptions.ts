@@ -3,13 +3,14 @@ export type StreamVoxModelOption = {
   label: string;
 };
 
-/** 固定五个本地语音模型的友好展示名，与 Backend 发行目录保持一致。 */
+/** 本地语音模型的友好展示名，与 Backend 发行目录保持一致。 */
 export const streamVoxModelOptions: StreamVoxModelOption[] = [
   { value: "qwen3-tts-clone-0.6b-gguf", label: "Qwen3-TTS 0.6B" },
   { value: "qwen3-tts-clone-1.7b-gguf", label: "Qwen3-TTS 1.7B" },
   { value: "s2-pro-4b-gguf", label: "S2-Pro" },
   { value: "voxcpm2-gguf", label: "VoxCPM2" },
-  { value: "moss-tts-nano-onnx", label: "MOSS" }
+  { value: "moss-tts-nano-onnx", label: "MOSS" },
+  { value: "breeze-tts-2-gguf", label: "Breeze TTS 2" }
 ];
 
 const MODEL_LABEL_BY_ID = new Map(

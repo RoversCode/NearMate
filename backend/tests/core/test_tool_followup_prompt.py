@@ -1387,3 +1387,41 @@ def _executed_call(
         reply_requirement=reply_requirement,
         channel=mode,
     )
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected", "fallback"),
+    [
+        (
+            "launch_requested",
+            "macOS 已接受 Safari 的启动请求，但尚未验证应用窗口已经出现。",
+            "macOS 已接受 Safari 的启动请求。",
+        ),
+        (
+            "focused_existing",
+            "已确认把正在运行的 Safari 切到前台。",
+            "已将正在运行的 Safari 切到前台。",
+        ),
+    ],
+)
+def test_macos_application_reports_precise_launch_evidence(
+    outcome: str, expected: str, fallback: str,
+) -> None:
+    call = _executed_call(
+        call_id="application-macos",
+        mode="inline",
+        state="completed",
+        name="open_installed_macos_app",
+        arguments={"application_name": "Safari"},
+        result={"state": "completed", "outcome": outcome, "application_name": "Safari"},
+    )
+    messages = _build_messages(call, current_user_text="打开 Safari")
+    assert _tool_contents(messages) == [expected]
+    assert "只能说明 macOS 已接受启动请求" in json.dumps(messages, ensure_ascii=False)
+    assert render_tool_followup_fallback(
+        ToolFollowupPlan(
+            mode=ToolFollowupMode.RESULT_ONLY,
+            visible_transition_kind=VisibleTransitionKind.NONE,
+        ),
+        (call,),
+    ) == fallback

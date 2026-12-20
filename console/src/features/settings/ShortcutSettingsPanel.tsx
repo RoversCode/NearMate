@@ -1,4 +1,4 @@
-import defaultSettings from "../../../../shared/default-settings.json";
+import defaultSettings from "../../../../shared/platformDefaults";
 import type { ConsoleSettings } from "../../api/contracts/settings";
 import type { ShortcutId, ShortcutStatusItem, ShortcutStatusPayload } from "../../api/contracts/shortcutStatus";
 import { KeyboardShortcutSettingsForm } from "./KeyboardShortcutSettingsForm";

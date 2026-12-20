@@ -38,16 +38,16 @@ class StreamVoxConfigRequest(BaseModel):
     @field_validator("llama_backend")
     @classmethod
     def trim_llama_backend_or_default(cls, value: str | None) -> str | None:
-        """裁剪 llama.cpp 后端字段并允许 cuda、vulkan、cpu 或留空。"""
+        """裁剪 llama.cpp 后端字段并允许 cuda、vulkan、metal、cpu 或留空。"""
 
-        # None 表示不显式传参，用户或纯 CPU 执行配置明确选择时允许传入 cuda、vulkan 或 cpu。
+        # None 表示不显式传参，用户或纯 CPU 执行配置明确选择时允许传入 cuda、vulkan、metal 或 cpu。
         if value is None:
             return None
         normalized_value = value.strip().lower()
         if not normalized_value:
             return None
-        if normalized_value not in {"cuda", "vulkan", "cpu"}:
-            raise ValueError("语音计算后端仅支持 cuda、vulkan、cpu 或留空")
+        if normalized_value not in {"cuda", "vulkan", "metal", "cpu"}:
+            raise ValueError("语音计算后端仅支持 cuda、vulkan、metal、cpu 或留空")
         return normalized_value
 
     @field_validator("streamvox_seed")

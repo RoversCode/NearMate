@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -389,6 +390,10 @@ class RealtimeInputWorker:
 
         # 缓存尚未凑满固定 VAD 窗口的原始 PCM16 字节。
         self._vad_buffer = b""
+        # 较轻的起音可能在 VAD 稳定命中前约 160ms 出现。仅在 Mac 已唤醒会话中
+        # 保留最近六个 32ms 窗口，不计入声纹或有效人声时长。
+        self._onset_limit = 6 * self.vad_window_bytes if sys.platform == "darwin" else 0
+        self._onset_history = b""
         # 保存尚未达到开口确认阈值的候选语音，确认后一次性并入当前 turn，避免丢失首帧。
         self._speech_start_candidate_pcm16 = b""
         # 记录候选语音已连续命中的 VAD 窗口数，遇到静音会清零。
@@ -687,6 +692,8 @@ class RealtimeInputWorker:
 
         requies_wake_word = self.realtime_input_runtime.interaction_state.requires_wake_word()
         if requies_wake_word:
+            if self._onset_history:
+                self._onset_history = b""
             started_at = self.now()
             detected = self.realtime_input_runtime.detect_wakeword(item.pcm16)
             if not detected:
@@ -698,13 +705,15 @@ class RealtimeInputWorker:
                 self._enqueue_runtime_events(wake_events, produced_at=now)
                 # 唤醒前遗留的不足窗口尾巴属于旧 dormant 上下文，必须在追加当前唤醒帧前清掉，避免污染 VAD 判断。
                 self._vad_buffer = b""
+                if self._onset_limit:
+                    self._reset_speech_start_candidate()
                 # VAD provider 可能持有跨窗口历史，唤醒后清理它可避免唤醒前静音或语音影响当前 turn 判断。
                 reset_vad = getattr(self.vad_provider, "reset", None)
                 if callable(reset_vad):
                     reset_vad()
 
-        # 前置静音跳过
-        if not self._current_turn_has_speech and is_silence_fast(item.pcm16):
+        # Silero 需要连续的输入才能区分安静背景和较轻的首音，跟进期间保留 Mac 的安静帧。
+        if not self._onset_limit and not self._current_turn_has_speech and is_silence_fast(item.pcm16):
             return
 
         self._vad_buffer += item.pcm16
@@ -722,9 +731,18 @@ class RealtimeInputWorker:
             confirmed_pcm16 = self._observe_speech_window_for_start_confirmation(pcm16)
             if confirmed_pcm16 is None:
                 return
+            if self._onset_history and not self._current_turn_has_speech and self._finalizing_turn_id is None:
+                self._current_turn_pcm16 = self._onset_history
+                # 转写可以看见起音，但 partial 仍需满足原来的新增语音时长。
+                self._last_partial_submitted_byte_count = len(self._onset_history)
+                self._onset_history = b""
             await self._handle_speech_window(confirmed_pcm16)
             return
 
+        if self._onset_limit and not self._current_turn_has_speech and self._finalizing_turn_id is None:
+            self._onset_history = (
+                self._onset_history + self._speech_start_candidate_pcm16 + pcm16
+            )[-self._onset_limit:]
         # 静音会打断尚未确认的开口候选，避免单次误判残留到下一段真实语音。
         self._reset_speech_start_candidate()
         # VAD 判定为静音时进入静音累计逻辑，只有当前 turn 已有语音才可能收束。
@@ -2306,6 +2324,7 @@ class RealtimeInputWorker:
         self._clear_endpoint_eou_pending_state(reason="turn_buffers_reset")
         # 当前 turn PCM 已经完成 final ASR，必须清空以免下一轮用户语音混入旧上下文。
         self._current_turn_pcm16 = b""
+        self._onset_history = b""
         # 语音标记清零后，下一段静音会再次被视为环境静音而不是旧 turn 尾音。
         self._current_turn_has_speech = False
         # 有效人声长度随 turn 生命周期清零，避免短误触判断继承上一轮语音。

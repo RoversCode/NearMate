@@ -96,8 +96,8 @@ def probe_native_audio_runtime(model_catalog_path: Path) -> dict[str, object]:
         asr_evidence = {
             "transcript": transcript,
             "llama_backend": engine.model.actual_backend,
-            "frontend_providers": engine.encoder.sess_fe.get_providers(),
-            "backend_providers": engine.encoder.sess_be.get_providers(),
+            "frontend_providers": ["MLX"] if engine.encoder.onnx_provider == "mlx" else engine.encoder.sess_fe.get_providers(),
+            "backend_providers": ["MLX"] if engine.encoder.onnx_provider == "mlx" else engine.encoder.sess_be.get_providers(),
         }
     finally:
         engine.shutdown()
@@ -105,9 +105,9 @@ def probe_native_audio_runtime(model_catalog_path: Path) -> dict[str, object]:
     # 空白 Bootstrap 不会装配助手，必须单独确认可选系统目录预热不会卡住启动线程。
     # 这里只读取应用目录，不打开任何应用；系统 COM 挂起时也应立即交还主线程。
     print("NEARMATE_NATIVE_AUDIO_STAGE=starting_application_catalog_prewarm", flush=True)
-    from companion.foreground_tools.external.windows_application_tool import WindowsApplicationForegroundTool
+    from companion.foreground_tools.external.windows_application_tool import InstalledApplicationForegroundTool
 
-    WindowsApplicationForegroundTool.from_system()
+    InstalledApplicationForegroundTool.from_system()
 
     catalog = read_model_catalog(model_catalog_path)
     return {

@@ -6,7 +6,7 @@ import { buildSpawnSpec } from "./dev-process.mjs";
 
 const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PNPM_COMMAND = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-// Console 目前唯一位于 console 目录之外、会被 Vite 直接打包的输入。
+// Console 位于 console 目录之外的必需静态资产。
 // 用相对路径声明，测试和实际仓库都能共享同一套过期判断规则。
 const CONSOLE_EXTERNAL_BUILD_INPUTS = ["assets/icon.png"];
 
@@ -94,6 +94,10 @@ export async function shouldBuildConsole(repositoryRoot = REPOSITORY_ROOT) {
   const sourceMtime = Math.max(
     await latestFileMtime(path.join(consoleRoot, "src")),
     await latestFileMtime(path.join(consoleRoot, "public")),
+    // 平台快捷键会内联到控制台的 JavaScript，变更也必须刷新托管页面。
+    ...await Promise.all(["platformDefaults.ts", "accelerators.ts", "default-settings.json", "macos-settings.json"].map(
+      fileName => latestFileMtime(path.join(repositoryRoot, "shared", fileName))
+    )),
     // 这些文件会改变 Vite 的入口、依赖或生成结果，也必须纳入过期判断。
     ...await Promise.all([
       "index.html", "package.json", "vite.config.ts", "postcss.config.js",

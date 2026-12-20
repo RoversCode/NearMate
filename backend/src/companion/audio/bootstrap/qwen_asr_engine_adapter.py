@@ -43,7 +43,7 @@ def create_qwen_asr_engine(config: QwenAsrConfig | None = None):
     missing_files = [str(path) for path in runtime_config.required_files() if not path.exists()]
     llama_backend_resolution = resolve_llama_backend_policy(
         NATIVE_ROOT,
-        requested_backend=runtime_config.engine.llm_backend,
+        requested_backend=runtime_config.engine.llm_backend if runtime_config.engine.llm_use_gpu else "cpu",
     )
     required_llama_backend = (
         llama_backend_resolution.backend

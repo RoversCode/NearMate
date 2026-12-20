@@ -50,9 +50,21 @@ describe("applyAvatarWindowPresentationMode", () => {
 
     applyAvatarWindowPresentationMode(window, "hidden");
 
-    expect(window.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true });
+    expect(window.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: process.platform !== "darwin" });
     expect(window.setAlwaysOnTop).toHaveBeenCalledWith(false);
     expect(window.hide).toHaveBeenCalledOnce();
+  });
+
+  it("隐藏和重新召回分别只同步一次舞台绘制状态，不依赖原生窗口事件", () => {
+    const send = vi.fn();
+    const window = { ...createFakeAvatarWindow(), webContents: { send, isDestroyed: () => false } };
+    for (const mode of ["passive", "interactive", "hidden", "hidden", "summoned", "summoned"] as const) {
+      applyAvatarWindowPresentationMode(window, mode);
+    }
+    expect(send.mock.calls).toEqual([
+      ["avatar:stage-visibility-changed", false],
+      ["avatar:stage-visibility-changed", true]
+    ]);
   });
 
   it("面板共存交互模式只收回穿透，不把角色窗提升到侧边板上方", () => {

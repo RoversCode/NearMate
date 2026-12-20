@@ -177,6 +177,7 @@ class RecordingHub:
         self.events: list[dict[str, object]] = []
         self.published_domains: list[tuple[str, str]] = []
         self.publish_failures: dict[str, int] = {}
+        self.transcript_published = asyncio.Event()
         self.broadcast_gate: asyncio.Event | None = None
 
     def publisher(self, domain: str) -> SimpleNamespace:
@@ -207,6 +208,8 @@ class RecordingHub:
             self.publish_failures[domain] = remaining_failures - 1
             raise RuntimeError(f"injected {domain} publish failure")
         self.events.append(event)
+        if event.get("type") == "user.final_transcript":
+            self.transcript_published.set()
         self.published_domains.append((domain, str(event["type"])))
         if self.broadcast_gate is not None:
             await self.broadcast_gate.wait()
@@ -461,12 +464,8 @@ async def test_diverted_text_retries_transcript_and_always_releases_material() -
         submission_id="submission-retryable-transcript",
         message_text="这条话已经属于反思片段",
     )
-    await wait_until(
-        lambda: any(
-            event.get("type") == "user.final_transcript"
-            for event in hub.events
-        )
-    )
+    # 真实重试有 10ms 退避。等待发布完成，不能以事件循环轮数替代时间。
+    await asyncio.wait_for(hub.transcript_published.wait(), timeout=1.0)
 
     assert snapshot["items"] == []
     assert dispatcher.dispatched == []

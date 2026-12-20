@@ -33,6 +33,52 @@ async function flushMicrotasks(rounds = 4): Promise<void> {
 }
 
 describe("appLifecycle before-quit 兜底", () => {
+  it("Dock 激活不会跨过启动门闩，重复激活只重建一次，退出时不再重建", async () => {
+    const appMock = createLifecycleAppMock();
+    vi.doMock("electron", () => ({
+      app: appMock, BrowserWindow: { getAllWindows: () => [] }
+    }));
+    const { registerAppLifecycleHandlers } = await import("./appLifecycle");
+    const recreateRuntime = vi.fn(async () => undefined);
+    let ready = false;
+    registerAppLifecycleHandlers({
+      getRuntime: () => null, recreateRuntime, canActivate: () => ready, teardownBeforeQuit: vi.fn()
+    });
+    appMock.emit("activate");
+    expect(recreateRuntime).not.toHaveBeenCalled();
+    ready = true;
+    appMock.emit("activate");
+    appMock.emit("activate");
+    expect(recreateRuntime).toHaveBeenCalledOnce();
+    await flushMicrotasks();
+    appMock.emit("before-quit", { preventDefault: vi.fn() });
+    appMock.emit("activate");
+    expect(recreateRuntime).toHaveBeenCalledOnce();
+  });
+
+  it("Dock 激活时优先唤起已展开的聊天，避免置顶角色遮挡输入", async () => {
+    const appMock = createLifecycleAppMock();
+    vi.doMock("electron", () => ({
+      app: appMock, BrowserWindow: { getAllWindows: () => [{}] }
+    }));
+    const { registerAppLifecycleHandlers } = await import("./appLifecycle");
+    const chatWindow = { isDestroyed: () => false, show: vi.fn(), focus: vi.fn() };
+    const runtime = {
+      chatWindow, chatLifecycle: { currentMode: () => "expanded" },
+      avatarWindow: { show: vi.fn() },
+      companionSummonController: { summonCompanionEntry: vi.fn() }
+    };
+    registerAppLifecycleHandlers({
+      getRuntime: () => runtime as unknown as import("./shellRuntime").ShellRuntime,
+      recreateRuntime: vi.fn(), teardownBeforeQuit: vi.fn()
+    });
+    appMock.emit("activate");
+    expect(chatWindow.show).toHaveBeenCalledOnce();
+    expect(chatWindow.focus).toHaveBeenCalledOnce();
+    expect(runtime.avatarWindow.show).not.toHaveBeenCalled();
+    expect(runtime.companionSummonController.summonCompanionEntry).not.toHaveBeenCalled();
+  });
+
   it("退出清理同步抛错时不拦截 Electron 退出流程", async () => {
     const appMock = createLifecycleAppMock();
     vi.doMock("electron", () => ({

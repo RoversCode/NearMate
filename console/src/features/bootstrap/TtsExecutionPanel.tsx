@@ -10,6 +10,7 @@ const BACKEND_LABELS: Record<string, string> = {
   cuda: "NVIDIA CUDA 显卡加速",
   directml: "Windows DirectML 显卡加速",
   vulkan: "Vulkan 显卡加速",
+  metal: "Apple Metal 显卡加速",
   cpu: "处理器（CPU）"
 };
 
@@ -43,6 +44,7 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
     configuration,
     selection,
     configurationMatches,
+    macDirectory,
     isAbsoluteDirectory,
     busy,
     probing,
@@ -79,6 +81,7 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
   const saveBlockedReason = (() => {
     if (anyTaskRunning) return "当前有语音或下载任务正在运行，请等待结束或取消后再修改。";
     if (directoryInvalid || controller.modelDirectory.trim().length === 0) {
+      if (macDirectory) return "请输入以 / 开头的完整路径，且不能放在 NearMate 应用包内。";
       return "请输入完整的 Windows 绝对路径（例如 D:\\NearMate\\models），且不能放在 NearMate 安装目录内。";
     }
     if (selectionUnavailable) {
@@ -127,7 +130,7 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
               onChange={(event) =>
                 controller.setSelection({
                   onnx_provider: selection?.onnx_provider ?? capabilities.recommendation.onnx_provider,
-                  llama_backend: event.target.value as "cuda" | "vulkan" | "cpu"
+                  llama_backend: event.target.value as "cuda" | "vulkan" | "metal" | "cpu"
                 })
               }
               value={selection?.llama_backend ?? ""}
@@ -157,17 +160,17 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
           aria-label="模型保存目录"
           disabled={disabled}
           onChange={(event) => controller.setModelDirectory(event.target.value)}
-          placeholder="D:\NearMate\models"
+          placeholder={macDirectory ? "/Users/name/Library/Application Support/NearMate/streamvox/ckpts" : "D:\\NearMate\\models"}
           value={controller.modelDirectory}
         />
       </label>
       {directoryInvalid ? (
         <p role="alert" className="text-xs font-medium text-destructive">
-          路径格式无效：请填写完整的 Windows 绝对路径（如 D:\NearMate\models）。
+          {macDirectory ? "路径格式无效，请填写以 / 开头的完整路径。" : "路径格式无效：请填写完整的 Windows 绝对路径（如 D:\\NearMate\\models）。"}
         </p>
       ) : (
         <p className="text-xs text-muted-foreground">
-          填写完整的 Windows 绝对路径，且不能放在 NearMate 安装目录内。更换目录或执行方式后，需要重新准备并试听语音。
+          {macDirectory ? "请将模型保存在 NearMate 应用包以外的目录。" : "填写完整的 Windows 绝对路径，且不能放在 NearMate 安装目录内。"}更换目录或执行方式后，需要重新准备并试听语音。
         </p>
       )}
     </>
@@ -187,7 +190,9 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
             {probing
               ? "正在检测这台电脑的加速能力…"
               : selection
-                ? selection.onnx_provider === "cpu" && selection.llama_backend === "cpu"
+                ? selection.llama_backend === "metal"
+                  ? "将使用 Apple Metal 加速语音"
+                  : selection.onnx_provider === "cpu" && selection.llama_backend === "cpu"
                   ? "将使用处理器（CPU）运行语音"
                   : `已选用显卡加速方案（${formatTtsBackendLabel(selection.onnx_provider)} / ${formatTtsBackendLabel(selection.llama_backend)}）`
                 : "尚未完成电脑检测"}
@@ -195,7 +200,9 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
           <p className="mt-2 text-sm text-muted-foreground">
             {probing
               ? "检测不会下载模型或修改系统设置，通常几秒内完成。"
-              : selection
+              : selection?.llama_backend === "metal"
+                ? "支持加速的模型将使用 Mac 的图形处理器。其余模型使用 CPU。确认后可以准备音色并试听。"
+                : selection
                 ? "检测建议已填入草稿，点击下方按钮确认后才保存；下一步会实际准备并试听。"
                 : "点击下方按钮检测这台电脑可用的显卡或处理器加速方式。"}
           </p>
@@ -221,7 +228,7 @@ export function TtsExecutionPanel({ controller, guided = false, active = true, o
             {controller.modelDirectory || "正在读取默认位置…"}
           </p>
           <p className="text-muted-foreground">
-            模型需要数 GB 空间；下一步会显示准确下载大小。空间不足时，可以在下方换到其他磁盘。
+            已下载的模型可以直接复用。下一步会显示文件大小，空间不足时可以在下方更换保存位置。
           </p>
         </div>
         <details className="rounded-lg border p-4" open={directoryInvalid || selectionUnavailable || undefined}>

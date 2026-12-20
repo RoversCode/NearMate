@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-type NearMateRuntimeProfile = "cuda" | "universal";
+type NearMateRuntimeProfile = "cuda" | "universal" | "macos";
 
 type RuntimeManifestPaths = {
   python: string;
@@ -25,7 +25,7 @@ export type RuntimeManifestFileRecord = {
 export type RuntimeManifest = {
   schema_version: 3;
   product: "NearMate";
-  platform: "windows-x64";
+  platform: "windows-x64" | "macos-arm64" | "macos-x64";
   python_version: "3.12.13";
   profile: NearMateRuntimeProfile;
   paths: RuntimeManifestPaths;
@@ -51,7 +51,7 @@ export type NearMateRuntimeLayout = {
   liveKitServerExe: string | null;
 };
 
-const VALID_PROFILES = new Set<NearMateRuntimeProfile>(["cuda", "universal"]);
+const VALID_PROFILES = new Set<NearMateRuntimeProfile>(["cuda", "universal", "macos"]);
 
 /**
  * 读取并验证安装包的唯一 RuntimeLayout 清单。
@@ -82,7 +82,10 @@ export function readRuntimeManifest(manifestPath: string): RuntimeManifest {
   }
   const candidate = payload as Partial<RuntimeManifest>;
   if (candidate.schema_version !== 3 || candidate.product !== "NearMate" ||
-      candidate.platform !== "windows-x64" || candidate.python_version !== "3.12.13" ||
+      (candidate.profile === "macos"
+        ? candidate.platform !== "macos-arm64" && candidate.platform !== "macos-x64"
+        : candidate.platform !== "windows-x64") ||
+      candidate.python_version !== "3.12.13" ||
       !VALID_PROFILES.has(candidate.profile as NearMateRuntimeProfile)) {
     throw new Error(`安装包 runtime-manifest.json 基础字段无效：${manifestPath}`);
   }
@@ -201,25 +204,25 @@ export function resolveNearMateRuntimeLayout(input: {
  *   value: 环境变量或开发启动参数。
  *
  * Returns:
- *   规范化的 cuda 或 universal。
+ *   规范化的 cuda、universal 或 macos。
  */
 function normalizeRuntimeProfile(value: string | null | undefined): NearMateRuntimeProfile {
-  const normalized = (value ?? "cuda").trim().toLowerCase() as NearMateRuntimeProfile;
+  const normalized = (value ?? (process.platform === "darwin" ? "macos" : "cuda")).trim().toLowerCase() as NearMateRuntimeProfile;
   if (!VALID_PROFILES.has(normalized)) {
-    throw new Error("NEARMATE_RUNTIME_PROFILE 只能是 cuda 或 universal");
+    throw new Error("NEARMATE_RUNTIME_PROFILE 只能是 cuda、universal 或 macos");
   }
   return normalized;
 }
 
 function developmentPaths(): RuntimeManifestPaths {
   return {
-    python: ".venv/Scripts/python.exe",
+    python: process.platform === "darwin" ? ".venv/bin/python" : ".venv/Scripts/python.exe",
     backend: ".",
     native: "backend/bin",
     shared: "shared",
     console: "console/dist",
     aec_package: "tools/audio-aec-poc/src/audio_aec_sidecar",
-    model_catalog: "dist/installers/manifests/model-catalog.json",
+    model_catalog: "installer/model-catalog.json",
     seed_character_cards: "backend/data/character-cards",
     assets: "assets"
   };

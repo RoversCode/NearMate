@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { isMac } from "../../../../../shared/platformDefaults";
 
 export type AvatarBootstrapBubbleMode = "loading" | "uninitialized" | "backend_unavailable";
 
@@ -50,7 +51,10 @@ export function AvatarBootstrapBubble({
   onHeightChange,
   style
 }: AvatarBootstrapBubbleProps) {
-  const copy = AVATAR_BOOTSTRAP_COPY[mode];
+  const compact = isMac && mode === "uninitialized" && !message;
+  const copy = compact
+    ? { title: "开始使用 NearMate", description: "连接对话模型，\n试听并确认角色声音。" }
+    : AVATAR_BOOTSTRAP_COPY[mode];
   const bubbleRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const bubble = bubbleRef.current;
@@ -77,6 +81,7 @@ export function AvatarBootstrapBubble({
     <div
       ref={bubbleRef}
       className="avatar-bootstrap-bubble"
+      data-compact={compact || undefined}
       data-avatar-interactive="true"
       role="dialog"
       aria-label="虚拟形象初始化提示"

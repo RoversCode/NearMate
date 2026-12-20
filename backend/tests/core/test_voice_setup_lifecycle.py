@@ -218,6 +218,7 @@ def test_sparse_progress_and_failure_remain_pollable_until_process_release(voice
     monkeypatch.setattr(service, '_persist', capture_persisted_snapshot)
     service.start(pin['model_id'])
     service._future.result(timeout=12)
+    assert service._cancel_event is None and service._process is None
     verification = next(item for item in snapshots if item['phase'] == 'verify')
     assert verification['progress'] == {'phase': 'verify', 'current_file': 'weights.data', 'completed_bytes': 0, 'total_bytes': None}
     releasing = [item for item in snapshots if item['error'] == '测试语音组件失败']
@@ -267,6 +268,7 @@ def test_cancel_terminates_unresponsive_owned_process(voice_fixture):
     service.shutdown()
     assert not status['is_ready']
     assert service._future.done()
+    assert service._cancel_event is None and service._process is None
 
 
 
@@ -351,6 +353,7 @@ def test_downloading_another_model_keeps_confirmed_voice_and_bootstrap_ready(voi
     assert service.status_payload()['has_confirmed_voice'] is True
     assert service.status_payload()['model_id'] == pin['model_id']
     service._future.result(timeout=12)
+    assert service._cancel_event is None and service._process is None
     assert service.download_status_payload()['phase'] == 'completed'
     assert service.download_status_payload()['task_id'] == download['task_id']
     assert not service.download_status_payload()['can_confirm']

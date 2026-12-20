@@ -41,7 +41,20 @@ type AvatarResizeStartPayload = {
  * 这样 renderer 可以先独立启动，同时把更高风险的 Electron API 隔离在 preload。
  */
 if (bootstrap) {
+// 舞台在首次加载或 React 切换引导壳时可能晚于显隐操作完成挂载，保留最后一次布尔状态。
+let stageVisible = true;
+const stageListeners = new Set<(visible: boolean) => void>();
+ipcRenderer.on("avatar:stage-visibility-changed", (_event, visible: unknown) => {
+  if (typeof visible !== "boolean" || stageVisible === visible) return;
+  stageVisible = visible;
+  for (const listener of stageListeners) listener(visible);
+});
 contextBridge.exposeInMainWorld("companionAvatar", {
+  onStageVisibilityChanged(listener: (visible: boolean) => void): () => void {
+    stageListeners.add(listener);
+    listener(stageVisible);
+    return () => { stageListeners.delete(listener); };
+  },
   runtime: {
     /**
      * 控制网关地址暴露给头像窗口运行时，用于订阅气泡事件与提交权限决策。

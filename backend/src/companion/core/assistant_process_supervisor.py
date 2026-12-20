@@ -135,6 +135,11 @@ class AssistantProcessSupervisor:
         return client
 
     @property
+    def has_published_target(self) -> bool:
+        """只观察稳定句柄，避免首次配置过程中为媒体预热另建一个进程。"""
+        return self._target is not None
+
+    @property
     def is_ready(self) -> bool:
         """判断当前助手世代是否已经完成装配并可以接收输出命令。"""
 

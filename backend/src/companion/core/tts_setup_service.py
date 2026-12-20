@@ -24,7 +24,7 @@ from companion.core.execution_config import (
     read_execution_configuration,
 )
 from companion.core.execution_probe import probe_execution_capabilities
-from companion.core.runtime_profile import normalize_execution_selection
+from companion.core.runtime_profile import has_fixed_runtime_profile, normalize_execution_selection, runtime_profile_defaults
 from companion.core.settings import Settings
 from companion.core.tts_setup_worker import run_tts_setup_job, run_tts_model_download_job
 from companion.core.voice_caption_calibration import invalidate_changed_voice_caption_timing
@@ -36,6 +36,18 @@ logger = get_backend_logger(__name__)
 RUNNING_PHASES = frozenset({'queued', 'download', 'copy', 'verify', 'publish', 'load', 'prepare_voice', 'preview', 'release'})
 RETRYABLE_PHASES = frozenset({'failed', 'cancelled', 'interrupted', 'repair_required'})
 PREVIEW_TEXT = '我在这里，听见你说话了。'
+
+
+def _model_backend_note(model_id: str) -> str | None:
+    if runtime_profile_defaults().name == "macos":
+        if model_id == "moss-tts-nano-onnx":
+            return "MOSS 使用 CPU，适合在 Mac 上进行低延迟语音对话。"
+        if model_id == "s2-pro-4b-gguf":
+            return "Apple Silicon 推荐 Metal 实时合成。仅用 CPU 时可能需要等待完整句子。"
+        if model_id == "breeze-tts-2-gguf":
+            return "支持中英文和语气指令。Apple Silicon 推荐 Metal，使用完整的 16 个声码本。"
+        return None
+    return "DirectML 模式下音频解码固定使用 CPU" if model_id == "moss-tts-nano-onnx" else None
 
 
 def _format_tts_user_error(error: Exception) -> str:
@@ -237,7 +249,7 @@ class TtsSetupService:
                            'manifest_sha256': pin['manifest_sha256'] if pin else None,
                            'download_available': pin is not None,
                            'verification_status': '已绑定官方发行校验清单，下载后会自动校验文件完整性。' if pin else '当前安装缺少该模型清单，请修复或重新安装 NearMate 资源。',
-                           'backend_note': 'DirectML 模式下音频解码固定使用 CPU' if model_id == 'moss-tts-nano-onnx' else None,
+                           'backend_note': _model_backend_note(model_id),
                            'is_current': model_id == current_model, **installation})
             return {'provider': 'local_streamvox', 'models': models, 'configured_model': self._state.get('model_id'),
                     'download_task': self.download_status_payload()}
@@ -342,6 +354,8 @@ class TtsSetupService:
             except BaseException:
                 receiver.close()
                 sender.close()
+                self._process = None
+                self._cancel_event = None
                 self._state.update(phase='failed', error='语音配置进程启动失败')
                 self._persist()
                 raise
@@ -411,6 +425,8 @@ class TtsSetupService:
             except BaseException:
                 receiver.close()
                 sender.close()
+                self._process = None
+                self._cancel_event = None
                 self._download_state.update(phase='failed', error='模型下载进程启动失败')
                 self._persist_download()
                 raise
@@ -521,7 +537,8 @@ class TtsSetupService:
             self._closing = True
             if self._cancel_event is not None:
                 self._cancel_event.set()
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        # 已经启动子进程后，排队中的监控任务也必须执行，才能收回它的管道和进程句柄。
+        self._executor.shutdown(wait=True, cancel_futures=False)
 
     def cancel_for_runtime_transition(self) -> None:
         """替换运行时前取消任务，下载缓存保留供下次配置使用。
@@ -620,6 +637,13 @@ class TtsSetupService:
                 self._terminate_process_tree(process)
             receiver.close()
             process.close()
+            with self._lock:
+                # macOS spawn.Event 持有五个命名信号量。任务结束就释放引用，
+                # 不等持有整个容器的服务被回收或进程收到 SIGTERM。
+                if self._process is process:
+                    self._process = None
+                    self._cancel_event = None
+                    self._future_owner = None
 
     def _terminate_process_tree(self, process) -> None:
         """只终止当前服务创建的进程树，避免 SDK 的派生解码进程遗留。"""
@@ -735,7 +759,7 @@ class TtsSetupService:
     def _effective_selection(selection: ExecutionSelection) -> ExecutionSelection:
         """返回当前安装 profile 可以实际加载的执行选择。"""
 
-        if os.environ.get('NEARMATE_PACKAGED') != '1' and not os.environ.get('NEARMATE_RUNTIME_PROFILE'):
+        if not has_fixed_runtime_profile():
             return selection
         onnx_provider, llama_backend = normalize_execution_selection(
             selection.onnx_provider,

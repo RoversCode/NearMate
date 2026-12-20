@@ -266,7 +266,7 @@ function readOutputPathPayload(payload: unknown): string {
   if (typeof payload !== "string") {
     throw new Error("output path payload is invalid");
   }
-  const outputPath = payload.trim();
+  const outputPath = process.platform === "win32" ? payload.trim() : payload;
   if (!outputPath || outputPath.includes("\0") || !isAbsolute(outputPath)) {
     throw new Error("output path must be an absolute local path");
   }

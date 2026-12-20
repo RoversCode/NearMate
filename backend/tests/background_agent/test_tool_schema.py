@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+
 from companion.foreground_tools.catalog.service import ForegroundToolService
 from companion.foreground_tools.activity_correction.policy import (
     CorrectableActivityContext,
@@ -32,7 +34,8 @@ def test_start_background_work_declares_stable_v1_contract() -> None:
         "based_on_activity_id",
     }
     description = schema["function"]["description"]
-    assert "只打开一个 Windows 已安装应用本身" in description
+    platform_name = "macOS" if sys.platform == "darwin" else "Windows"
+    assert f"只打开一个 {platform_name} 已安装应用本身" in description
     assert "不能先预开应用" in description
 
 

@@ -2,16 +2,18 @@ from __future__ import annotations
 
 from enum import Enum
 import os
+import sys
 from typing import Any
 
 
 class CaptureProfile(str, Enum):
-    """描述当前 Windows 会话需要使用的音频采集策略。
+    """描述本机音频采集策略。
 
     Returns:
         LOCAL_LOW_LATENCY 表示本地控制台低延迟路径，RDP_BUFFERED 表示远程桌面抗抖动路径。
     """
 
+    MACOS_CORE_AUDIO = "macos_core_audio"
     LOCAL_LOW_LATENCY = "local_low_latency"
     RDP_BUFFERED = "rdp_buffered"
 
@@ -21,7 +23,7 @@ def detect_capture_profile(
     win32ts_module: Any | None = None,
     process_id: int | None = None,
 ) -> CaptureProfile:
-    """根据当前进程所在的 Windows 会话选择采集策略。
+    """根据当前平台和 Windows 会话选择采集策略。
 
     Args:
         win32ts_module: 可选的 win32ts 模块替身，主要供单元测试注入。
@@ -30,6 +32,9 @@ def detect_capture_profile(
     Returns:
         只有协议 2 返回 RDP 缓冲策略；其它协议或查询失败保留本地低延迟策略。
     """
+
+    if sys.platform == "darwin" and win32ts_module is None:
+        return CaptureProfile.MACOS_CORE_AUDIO
 
     try:
         if win32ts_module is None:

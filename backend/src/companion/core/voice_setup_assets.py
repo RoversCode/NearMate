@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable
 
@@ -19,6 +20,7 @@ MODEL_NAMES = {
     "s2-pro-4b-gguf": "S2-Pro",
     "voxcpm2-gguf": "VoxCPM2",
     "moss-tts-nano-onnx": "MOSS",
+    "breeze-tts-2-gguf": "Breeze TTS 2",
 }
 
 
@@ -33,7 +35,7 @@ def sha256_file(path: Path) -> str:
 
 
 def read_model_catalog(path: Path) -> dict[str, dict]:
-    """读取发行固定的五个模型提交和文件摘要；缺少清单时禁止下载。"""
+    """读取发行固定的各个模型提交和文件摘要；缺少清单时禁止下载。"""
 
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -126,10 +128,23 @@ def published_model_matches(root: Path, model: dict, check_cancelled: Callable[[
     try:
         if sha256_file(directory / 'manifest.json') != model['manifest_sha256']:
             return False
+        files = []
         for item in model['files']:
             path = (directory / item['path']).resolve()
             if not path.is_relative_to(directory) or path.stat().st_size != item['size_bytes']:
                 return False
+            files.append(path)
+        if sys.platform == "darwin":
+            # 校验结果可由同一配置进程中紧接着启动的 SDK 复用，不落盘，不跨进程继承。
+            from companion.audio.apple.model_files import file_digests
+
+            verified = file_digests(
+                files,
+                check_cancelled=check_cancelled,
+                report=lambda path: report(path.relative_to(directory).as_posix()),
+            )
+            return verified == [item['sha256'] for item in model['files']]
+        for item, path in zip(model['files'], files, strict=True):
             report(item['path'])
             digest = hashlib.sha256()
             with path.open('rb') as stream:
@@ -142,6 +157,8 @@ def published_model_matches(root: Path, model: dict, check_cancelled: Callable[[
             if digest.hexdigest() != item['sha256']:
                 return False
         return True
+    except InterruptedError:
+        raise
     except OSError:
         return False
 

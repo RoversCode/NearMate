@@ -150,6 +150,7 @@ def _write_runtime(tmp_path: Path, *, schema_version: int = 3) -> Path:
             {"model": "s2-pro-4b-gguf"},
             {"model": "voxcpm2-gguf"},
             {"model": "moss-tts-nano-onnx"},
+            {"model": "breeze-tts-2-gguf"},
         ],
     }
     (runtime / "runtime-manifest.json").write_text(
@@ -397,8 +398,8 @@ def test_backend_snapshot_checks_isolated_bootstrap_contract(tmp_path: Path) -> 
     )
 
 
-def test_runtime_probe_requires_profile_provider_and_five_models(tmp_path: Path) -> None:
-    """Python 运行时探测必须覆盖 profile、ONNX provider 和五个固定模型。"""
+def test_runtime_probe_requires_profile_provider_and_six_models(tmp_path: Path) -> None:
+    """Python 运行时探测必须覆盖 profile、ONNX provider 和六个固定模型。"""
 
     contract = load_runtime_contract(_write_runtime(tmp_path))
     probe = {
@@ -413,6 +414,7 @@ def test_runtime_probe_requires_profile_provider_and_five_models(tmp_path: Path)
             "s2-pro-4b-gguf",
             "voxcpm2-gguf",
             "moss-tts-nano-onnx",
+            "breeze-tts-2-gguf",
         }),
         "declared_model_ids": sorted({
             "qwen3-tts-clone-0.6b-gguf",
@@ -420,6 +422,7 @@ def test_runtime_probe_requires_profile_provider_and_five_models(tmp_path: Path)
             "s2-pro-4b-gguf",
             "voxcpm2-gguf",
             "moss-tts-nano-onnx",
+            "breeze-tts-2-gguf",
         }),
         "missing_realtime_assets": [],
         "application_catalog_prewarm_returned": True,

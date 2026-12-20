@@ -58,6 +58,7 @@
     "console/dist/index.html",
     "model-catalog.json",
     "backend/data/streamvox_model/s2-pro-4b-gguf.md",
+    "backend/data/streamvox_model/breeze-tts-2-gguf.md",
     "backend/data/streamvox_model/voxcpm2-gguf.md",
     "backend/seed-character-cards/huohua/card.yaml",
     "assets/icon.png"

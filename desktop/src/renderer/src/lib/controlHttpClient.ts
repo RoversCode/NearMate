@@ -1,4 +1,4 @@
-import sharedDefaultSettings from "../../../../../shared/default-settings.json";
+import sharedDefaultSettings from "../../../../../shared/platformDefaults";
 import type { ReminderSettings } from "../types/events";
 import {
   isSettingsSnapshot,

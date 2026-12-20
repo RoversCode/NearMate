@@ -20,6 +20,21 @@ def normalize_streamvox_inference_options(model: str, inference_options: dict[st
 
     raw_options = inference_options or {}
     family = resolve_streamvox_model_profile(model).family
+    if family == "breeze":
+        # 角色切换模型时保留其它模型的配置，但不向 Breeze 透传。seed 由角色卡单独提供。
+        from streamvox.models.breeze import BreezeTTS2GGUFAdapter
+
+        allowed = {
+            "instruction", "cfg_scale", "temperature", "top_k", "top_p", "depth_temperature",
+            "depth_top_k", "depth_top_p", "repetition_penalty", "do_sample", "chunk_frames",
+            "max_new_tokens",
+        }
+        requested = {k: v for k, v in raw_options.items() if k in allowed}
+        normalized = BreezeTTS2GGUFAdapter().normalize_synthesize_kwargs(**requested)
+        if normalized["cfg_scale"] != 1.0 and not normalized["instruction"].strip():
+            raise ValueError("Breeze TTS 2 调整 cfg_scale 时需同时提供 instruction")
+        return {k: normalized[k] for k in requested}
+
     if family == "qwen3":
         language = str(raw_options.get("language", "chinese")).strip().lower() or "chinese"
         icl = raw_options.get("icl", False)

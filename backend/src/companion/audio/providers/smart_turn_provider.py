@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import sys
 
 import numpy as np
 
@@ -34,6 +35,8 @@ class SmartTurnProviderConfig:
     finish_threshold: float = 0.7
     # 真实 ONNX 推理所需配置；测试可通过注入 predictor 绕过真实模型加载。
     runtime_config: SmartTurnRuntimeConfig | None = None
+    # 实际用于选择补说、等待或结束的另一条边界。
+    ambiguous_probability: float = 0.5
 
 
 def prepare_smart_turn_input(audio: np.ndarray, *, sample_rate: int, max_seconds: int) -> np.ndarray:
@@ -90,9 +93,33 @@ class RealSmartTurnProvider:
         # 初始化模型
         self._onnx_session = None
         self._feature_extractor = None
+        self._apple = None
+        self._fast_features = None
         if self._predict_turn_finished_probability is None:
-            self._onnx_session = create_onnx_session(self._runtime_config)
-            self._feature_extractor = create_feature_extractor(self._runtime_config)
+            if sys.platform == "darwin" and self.config.max_seconds == SMART_TURN_WINDOW_SECONDS:
+                from companion.audio.apple.whisper_features import SmartTurnFeatures
+
+                self._fast_features = SmartTurnFeatures()
+            else:
+                self._feature_extractor = create_feature_extractor(self._runtime_config)
+            if self._runtime_config.provider == "mlx":
+                try:
+                    from companion.audio.apple.smart_turn import AppleSmartTurn
+
+                    self._apple = AppleSmartTurn(self._runtime_config.model_path)
+                    self._apple.predict(np.zeros((1, 80, 800), dtype=np.float32))
+                except (ImportError, OSError, RuntimeError, ValueError, MemoryError):
+                    self._apple = None
+                    logger.exception("Smart Turn 的 Metal 路径不可用，改用原始 CPU 模型")
+            if self._apple is None:
+                self._ensure_onnx_session()
+
+    def _ensure_onnx_session(self) -> None:
+        if self._onnx_session is None:
+            config = self._runtime_config
+            if config.provider == "mlx":
+                config = replace(config, provider="CPUExecutionProvider")
+            self._onnx_session = create_onnx_session(config)
 
     def decide_turn_end(self, pcm16: bytes) -> SmartTurnDecision:
         """判断当前用户 turn 是否已经说完。"""
@@ -120,12 +147,19 @@ class RealSmartTurnProvider:
         if self._predict_turn_finished_probability is not None:
             return self._predict_turn_finished_probability(prepared_audio)
 
-        # 构造期已经完成真实模型依赖加载；若这里缺失，说明初始化路径被破坏。
-        if self._onnx_session is None or self._feature_extractor is None:
-            raise RuntimeError("Smart Turn provider 未初始化真实模型依赖，无法执行推理")
-
-        # 构建 Whisper 特征并执行推理；输出解释集中在这里，避免泄露到底层 runtime session。
         input_features = self._build_input_features(prepared_audio)
+        if self._apple is not None:
+            try:
+                score = self._apple.predict(input_features)
+                # 靠近任意判定边界时回到原图复核，避免浮点归约差异触发打断或提前结束。
+                thresholds = (self.config.finish_threshold, self.config.ambiguous_probability)
+                if all(abs(score - threshold) > 0.001 for threshold in thresholds):
+                    return score
+            except (RuntimeError, ValueError, MemoryError):
+                self._apple = None
+                logger.exception("Smart Turn 的 Metal 推理失败，改用原始 CPU 模型")
+
+        self._ensure_onnx_session()
         outputs = self._onnx_session.run(None, {"input_features": input_features})
         return extract_smart_turn_probability(outputs)
 
@@ -146,6 +180,9 @@ class RealSmartTurnProvider:
 
     def _build_input_features(self, prepared_audio: np.ndarray) -> np.ndarray:
         """使用构造期创建的 Whisper 特征提取器构建 ONNX 输入。"""
+
+        if self._fast_features is not None:
+            return self._fast_features.extract(prepared_audio)
 
         # 特征提取器在构造期创建，推理阶段只复用对象，避免首次静音边界才加载 transformers 依赖。
         inputs = self._feature_extractor(

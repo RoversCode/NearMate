@@ -1,6 +1,8 @@
 # NearMate Windows 安装构建
 
-构建机需要 uv、pnpm 9.12.2 与 Inno Setup 6。Python 3.12.13、PortableGit、CPU 输入模型、ASR 模型和原生库都由固定公开来源准备。StreamVox 2.0.0 使用公开 GitHub Release wheel，依赖锁文件固定下载地址与摘要，首次构建会自动下载并校验。先用 `prepare_python_runtime.ps1` 冻结随包 Python，再用 `build_profile.ps1` 复制已经完成验证的 staging 资源；两个脚本都不会下载 TTS 权重，也不会复制用户数据。NearMate 与内置 StreamVox 免费使用，构建不需要激活材料或授权服务。业务 Python 源码保留在随包的 `site-packages` 中。
+macOS 使用独立的 [本机应用构建流程](../MACOS.md)，入口为 `pnpm macos:build`。
+
+构建机需要 uv、pnpm 9.12.2 与 Inno Setup 6。Python 3.12.13、PortableGit、CPU 输入模型、ASR 模型和原生库都由固定公开来源准备。StreamVox 2.1.2 使用公开 GitHub Release wheel，依赖锁文件固定下载地址与摘要，首次构建会自动下载并校验。先用 `prepare_python_runtime.ps1` 冻结随包 Python，再用 `build_profile.ps1` 复制已经完成验证的 staging 资源；两个脚本都不会下载 TTS 权重，也不会复制用户数据。NearMate 与内置 StreamVox 免费使用，构建不需要激活材料或授权服务。业务 Python 源码保留在随包的 `site-packages` 中。
 
 两版冻结 Python 都通过 `prepare_msvc_runtime.ps1` 携带 Microsoft Visual C++ 2015-2022 x64 Runtime 14.42.34433.0 的完整 10 个 DLL，放在解释器同级的 `python/Scripts`。固定清单 `installer/msvc-runtime.json` 校验每个 DLL 的 SHA256、文件版本及 Microsoft 签名；构建可复用 Visual Studio 2022 的固定 `VC/Redist/MSVC/14.42.34433/x64/Microsoft.VC143.CRT` 目录；缺失时由 `prepare_msvc_download.ps1` 从固定 Microsoft 地址下载同版本归档并核对摘要。自定义构建机位置可设置 `NEARMATE_MSVC_RUNTIME_DIRECTORY`，单独准备 Python 时也可传 `-MsvcRuntimeDirectory`；不能从 `System32` 收集运行库。来源说明和未改动的官方中英文 RTF 许可保存在 `python/licenses/msvc-runtime`，安装器不写 Windows 系统目录、不要求客户预装全局 VC Redistributable。
 
@@ -78,11 +80,11 @@ pnpm installer:build:universal
 
 本版 Inno Setup 的目标文件仍受 Windows 传统路径长度限制，请使用默认安装目录或较短目录。深层临时目录的实测安装出现 `MoveFile failed; code 3`，记录在构建报告中；较短目录的验证不能代表超长路径受支持。
 
-脚本默认复用 `.artifacts\wheels\streamvox-2.0.0-cp312-none-win_amd64.whl`；缺失时从[公开 Release](https://github.com/RoversCode/StreamVox/releases/tag/v2.0.0) 下载，不需要 StreamVox 源码或内部 wheel。固定下载输入如下：
+脚本默认复用 `.artifacts\wheels\streamvox-2.1.2-cp312-none-win_amd64.whl`；缺失时从[公开 Release](https://github.com/RoversCode/StreamVox/releases/tag/v2.1.2) 下载，不需要 StreamVox 源码或内部 wheel。固定下载输入如下：
 
-- URL：`https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl`
-- 文件大小：`242814050` 字节
-- SHA256：`e6d52851088de43b08e6f9a000dbedbc15259089031022e8dfbcd789636b4ba3`
+- URL：`https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl`
+- 文件大小：`242868095` 字节
+- SHA256：`34ee8813e1ccf090bbf646ba00300aae386cbbdaa50ae7aa1fef3f88bfe6fd26`
 
 脚本先把下载写入临时文件，验证后才放入固定缓存；大小或摘要不符会停止构建。缓存和输入路径经过重解析点检查。`uv sync --locked` 从同一公开 URL 安装依赖，并再次使用锁文件摘要验证。CUDA 选择 `streamvox[llama-cuda,onnx-cuda]`，Universal 选择 `streamvox[directml]`。
 
@@ -91,7 +93,7 @@ pnpm installer:build:universal
 ```powershell
 pwsh -NoProfile -File installer/build_all.ps1 `
   -Profile all `
-  -StreamVoxWheel 'D:\releases\streamvox-2.0.0-cp312-none-win_amd64.whl'
+  -StreamVoxWheel 'D:\releases\streamvox-2.1.2-cp312-none-win_amd64.whl'
 ```
 
 TTS 权重不进入安装包，首次启动时下载到 `%APPDATA%\NearMate\streamvox\ckpts`。

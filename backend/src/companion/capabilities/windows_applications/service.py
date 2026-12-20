@@ -1,4 +1,4 @@
-"""实现与 Windows API 解耦的应用匹配和同步启动业务。"""
+"""实现与平台 API 解耦的应用匹配和同步启动业务。"""
 
 from __future__ import annotations
 
@@ -47,21 +47,21 @@ class _CatalogRefresh:
     applications: tuple[InstalledApplication, ...] | None = None
 
 
-class WindowsApplicationGatewayPort(Protocol):
-    """声明业务服务需要的最小 Windows 能力端口。"""
+class ApplicationGatewayPort(Protocol):
+    """声明业务服务需要的最小系统能力端口。"""
 
     @property
     def is_supported(self) -> bool:
-        """返回当前运行平台是否支持真实 Windows 应用启动。"""
+        """返回当前运行平台是否支持真实应用启动。"""
 
     def list_installed_applications(self) -> tuple[InstalledApplication, ...]:
-        """返回当前 Windows AppsFolder 中可安全启动的应用。"""
+        """返回当前系统中可安全启动的应用。"""
 
     def resolve_default_browser(
         self,
         applications: Sequence[InstalledApplication],
     ) -> InstalledApplication | None:
-        """把 Windows 默认 HTTP 浏览器解析成应用描述。"""
+        """把系统默认 HTTP 浏览器解析成应用描述。"""
 
     def snapshot(self, application: InstalledApplication) -> ApplicationRuntimeSnapshot:
         """返回应用当前普通窗口和进程快照。"""
@@ -69,17 +69,17 @@ class WindowsApplicationGatewayPort(Protocol):
     def focus_window(self, window_handle: int) -> bool:
         """恢复并置前指定普通窗口，随后验证真实前台身份。"""
 
-    def launch(self, application: InstalledApplication) -> bool:
-        """通过 Windows Shell 提交应用的注册启动目标。"""
+    def launch(self, application: InstalledApplication, *, new_instance: bool = False) -> bool:
+        """通过系统提交应用的注册启动目标。"""
 
 
-class WindowsApplicationLaunchService:
+class ApplicationLaunchService:
     """按用户意图匹配已安装应用并同步执行启动动作。"""
 
     def __init__(
         self,
         *,
-        gateway: WindowsApplicationGatewayPort,
+        gateway: ApplicationGatewayPort,
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         total_budget_seconds: float = 3.8,
@@ -89,7 +89,7 @@ class WindowsApplicationLaunchService:
         """初始化应用启动服务。
 
         Args:
-            gateway: 隔离 Windows COM、Shell、窗口和进程调用的端口。
+            gateway: 隔离系统应用目录、窗口和进程调用的端口。
             monotonic: 可注入的单调时钟。
             sleep: 可注入的等待函数。
             total_budget_seconds: 单次业务调用的内部总预算。
@@ -98,6 +98,8 @@ class WindowsApplicationLaunchService:
         """
 
         self._gateway = gateway
+        self._platform_name = getattr(gateway, "platform_name", "Windows")
+        self._minimum_name_score = getattr(gateway, "minimum_name_score", 0.0)
         self._monotonic = monotonic
         self._sleep = sleep
         self._total_budget_seconds = max(0.1, float(total_budget_seconds))
@@ -125,7 +127,7 @@ class WindowsApplicationLaunchService:
         try:
             self._start_catalog_refresh()
         except Exception:
-            logger.exception("Windows 应用目录预热失败")
+            logger.exception("应用目录预热失败")
 
     def open_application(
         self,
@@ -135,7 +137,7 @@ class WindowsApplicationLaunchService:
         side_effect_deadline: float | None = None,
         cancellation_requested: Callable[[], bool] | None = None,
     ) -> ApplicationLaunchResult:
-        """匹配并打开一个 Windows 已安装应用。
+        """匹配并打开一个已安装应用。
 
         Args:
             application_name: 用户希望打开的单个应用名称。
@@ -171,7 +173,7 @@ class WindowsApplicationLaunchService:
         if not self._gateway.is_supported:
             return ApplicationLaunchResult.failed(
                 reason="unsupported_platform",
-                safe_message="当前系统不支持 Windows 应用同步启动。",
+                safe_message=f"当前系统不支持 {self._platform_name} 应用同步启动。",
             )
 
         stopped = self._execution_stop_result(
@@ -197,10 +199,10 @@ class WindowsApplicationLaunchService:
             )
             if stopped is not None:
                 return stopped
-            logger.exception("读取 Windows 已安装应用目录失败")
+            logger.exception("读取已安装应用目录失败")
             return ApplicationLaunchResult.failed(
                 reason="application_catalog_unavailable",
-                safe_message="当前无法读取 Windows 已安装应用。",
+                safe_message=f"当前无法读取 {self._platform_name} 已安装应用。",
             )
         stopped = self._execution_stop_result(
             application=(
@@ -260,7 +262,7 @@ class WindowsApplicationLaunchService:
                         cancellation_requested=is_cancelled,
                     )
         except Exception:
-            logger.exception("Windows 应用同步启动失败")
+            logger.exception("应用同步启动失败")
             result = ApplicationLaunchResult.failed(
                 reason="application_launch_failed",
                 safe_message=f"没有成功打开{resolved.display_name}。",
@@ -270,7 +272,7 @@ class WindowsApplicationLaunchService:
         log_event(
             logger,
             logging.INFO if result.state == "completed" else logging.WARNING,
-            "windows_application_launch_finished",
+            f"{self._platform_name.lower()}_application_launch_finished",
             state=result.state,
             outcome=result.outcome or "",
             reason=result.reason or "",
@@ -314,7 +316,7 @@ class WindowsApplicationLaunchService:
             if force_refresh:
                 return ApplicationLaunchResult.rejected(
                     reason="default_browser_unavailable",
-                    safe_message="没有找到 Windows 当前的默认浏览器。",
+                    safe_message=f"没有找到 {self._platform_name} 当前的默认浏览器。",
                 )
             applications = self._catalog_snapshot(
                 force_refresh=True,
@@ -328,10 +330,10 @@ class WindowsApplicationLaunchService:
                 return browser
             return ApplicationLaunchResult.rejected(
                 reason="default_browser_unavailable",
-                safe_message="没有找到 Windows 当前的默认浏览器。",
+                safe_message=f"没有找到 {self._platform_name} 当前的默认浏览器。",
             )
 
-        matches = match_installed_applications(application_name, applications)
+        matches = self._match_application(application_name, applications)
         if not matches and not force_refresh:
             applications = self._catalog_snapshot(
                 force_refresh=True,
@@ -340,7 +342,7 @@ class WindowsApplicationLaunchService:
             )
             if isinstance(applications, ApplicationLaunchResult):
                 return applications
-            matches = match_installed_applications(application_name, applications)
+            matches = self._match_application(application_name, applications)
         if not matches:
             return ApplicationLaunchResult.rejected(
                 reason="application_not_found",
@@ -355,6 +357,14 @@ class WindowsApplicationLaunchService:
             )
         return matches[0]
 
+    def _match_application(
+        self, name: str, applications: Sequence[InstalledApplication]
+    ) -> tuple[InstalledApplication, ...]:
+        # 包标识绝大部分包含 com 或 apple。不能只因这些公共字符重合就打开无关应用。
+        return match_installed_applications(
+            name, applications, minimum_score=self._minimum_name_score,
+        )
+
     def _catalog_snapshot(
         self,
         *,
@@ -367,7 +377,7 @@ class WindowsApplicationLaunchService:
         Args:
             deadline: 本次调用允许等待目录的绝对截止时间。
             cancellation_requested: 返回当前调用是否已经取消的无参函数。
-            force_refresh: 是否忽略现有快照并重新枚举 AppsFolder。
+            force_refresh: 是否忽略现有快照并重新枚举应用目录。
 
         Returns:
             不可变应用描述，或目录不可用、取消、超时的结构化失败结果。
@@ -381,7 +391,7 @@ class WindowsApplicationLaunchService:
         if stopped is not None:
             return stopped
         with self._catalog_lock:
-            # 刷新可能卡在 Windows 系统调用里，已有缓存仍应随时可读。
+            # 刷新可能卡在系统调用里，已有缓存仍应随时可读。
             if self._catalog_initialized and not force_refresh:
                 return self._applications
             refresh = self._start_catalog_refresh()
@@ -406,7 +416,7 @@ class WindowsApplicationLaunchService:
             return refresh.applications
         return ApplicationLaunchResult.failed(
             reason="application_catalog_unavailable",
-            safe_message="当前无法读取 Windows 已安装应用。",
+            safe_message=f"当前无法读取 {self._platform_name} 已安装应用。",
         )
 
     def _start_catalog_refresh(self) -> _CatalogRefresh:
@@ -424,17 +434,17 @@ class WindowsApplicationLaunchService:
                 threading.Thread(
                     target=self._refresh_catalog,
                     args=(refresh,),
-                    name="windows-application-catalog",
+                    name=f"{self._platform_name.lower()}-application-catalog",
                     daemon=True,
                 ).start()
             except Exception:
                 # 线程没有启动也必须结束本次扫描，让下一次调用仍有机会重试。
                 refresh.completed.set()
-                logger.exception("启动 Windows 应用目录后台扫描失败")
+                logger.exception("启动应用目录后台扫描失败")
             return refresh
 
     def _refresh_catalog(self, refresh: _CatalogRefresh) -> None:
-        """在锁外枚举 Windows 目录，再用短锁发布纯数据快照。"""
+        """在锁外枚举应用目录，再用短锁发布纯数据快照。"""
 
         try:
             # COM 调用可能永不返回，绝不能持有缓存锁或占用助手启动线程。
@@ -446,11 +456,11 @@ class WindowsApplicationLaunchService:
             log_event(
                 logger,
                 logging.INFO,
-                "windows_application_catalog_refreshed",
+                f"{self._platform_name.lower()}_application_catalog_refreshed",
                 application_count=len(applications),
             )
         except Exception:
-            logger.exception("读取 Windows 已安装应用目录失败")
+            logger.exception("读取已安装应用目录失败")
         finally:
             # 每个等待者保留自己的扫描结果，后续重试不能覆盖这次失败或成功。
             refresh.completed.set()
@@ -508,13 +518,22 @@ class WindowsApplicationLaunchService:
         if stopped is not None:
             return stopped
         if self._gateway.launch(application):
+            # Launch Services 默认复用进程。只有确认原主进程处于激活状态时才报告已置前。
+            focused = False
+            if current.main_processes_only and current.process_ids:
+                try:
+                    active = self._gateway.snapshot(application).active_process_id
+                    focused = active in current.process_ids
+                except Exception:
+                    # 已接受的请求不能因追加观察失败变成失败或被再次提交。
+                    logger.warning("应用启动后未能确认前台进程")
             return ApplicationLaunchResult.completed(
-                outcome="launch_requested",
+                outcome="focused_existing" if focused else "launch_requested",
                 application_name=application.display_name,
             )
         return ApplicationLaunchResult.failed(
             reason="application_launch_failed",
-            safe_message=f"Windows 没有接受{application.display_name}的启动请求。",
+            safe_message=f"{self._platform_name} 没有接受{application.display_name}的启动请求。",
             application_name=application.display_name,
         )
 
@@ -551,10 +570,10 @@ class WindowsApplicationLaunchService:
         )
         if stopped is not None:
             return stopped
-        if not self._gateway.launch(application):
+        if not self._gateway.launch(application, new_instance=True):
             return ApplicationLaunchResult.failed(
                 reason="application_launch_failed",
-                safe_message=f"Windows 没有接受{application.display_name}的新实例启动请求。",
+                safe_message=f"{self._platform_name} 没有接受{application.display_name}的新实例启动请求。",
                 application_name=application.display_name,
             )
 
@@ -578,7 +597,7 @@ class WindowsApplicationLaunchService:
                 )
 
             # 已有实例时，辅助进程可能因为一次普通激活而出现，不能把它误报成新实例。
-            if not had_existing_instance:
+            if not had_existing_instance or (before.main_processes_only and current.main_processes_only):
                 new_processes = current.process_ids - before.process_ids
                 if new_processes and new_processes == previous_new_processes:
                     return ApplicationLaunchResult.completed(
@@ -642,12 +661,15 @@ def normalize_application_name(value: str) -> str:
 def match_installed_applications(
     query: str,
     applications: Sequence[InstalledApplication],
+    *,
+    minimum_score: float = 0.0,
 ) -> tuple[InstalledApplication, ...]:
     """按唯一最高名称重合率筛选已安装应用。
 
     Args:
         query: 用户希望打开的应用名称。
         applications: 当前不可变应用目录快照。
+        minimum_score: 允许自动启动的最低名称匹配分数。
 
     Returns:
         零项表示没有正分匹配；一项表示唯一最高分；多项表示最高分并列。
@@ -664,7 +686,7 @@ def match_installed_applications(
             (_overlap_score(normalized_query, alias) for alias in aliases),
             default=0.0,
         )
-        if score > 0.0:
+        if score > 0.0 and score >= minimum_score:
             scored.append((score, application))
     if not scored:
         return ()
@@ -724,7 +746,11 @@ def _looks_like_forbidden_target(value: str) -> bool:
 
     if not isinstance(value, str):
         return True
-    return _FORBIDDEN_TARGET_PATTERN.search(value.strip()) is not None
+    return (
+        not value.isprintable()
+        or re.search(r"(?:^|\s)-{1,2}\w", value) is not None
+        or _FORBIDDEN_TARGET_PATTERN.search(value.strip()) is not None
+    )
 
 
 def _launch_budget_exhausted(
@@ -757,3 +783,7 @@ def _launch_cancelled(
             application.display_name if application is not None else None
         ),
     )
+
+
+# 兼容既有 Windows 集成和扩展。
+WindowsApplicationLaunchService = ApplicationLaunchService

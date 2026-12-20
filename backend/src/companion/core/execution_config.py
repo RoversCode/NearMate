@@ -19,7 +19,7 @@ class ExecutionSelection(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     onnx_provider: Literal["cuda", "directml", "cpu"]
-    llama_backend: Literal["cuda", "vulkan", "cpu"]
+    llama_backend: Literal["cuda", "vulkan", "metal", "cpu"]
 
     @property
     def ort_provider(self) -> str:
@@ -79,7 +79,9 @@ def resolve_user_model_directory(directory: str) -> Path:
     if os.environ.get("NEARMATE_PACKAGED") == "1":
         resource_root = runtime_paths.RESOURCE_ROOT.resolve()
         installation_root = resource_root.parent
-        if path.is_relative_to(resource_root) or path.is_relative_to(installation_root):
+        if installation_root.name == "Contents" and installation_root.parent.suffix == ".app":
+            installation_root = installation_root.parent
+        if path.is_relative_to(installation_root):
             raise ValueError("模型不能保存到 NearMate 安装目录，请选择用户目录或其他磁盘")
     return path
 

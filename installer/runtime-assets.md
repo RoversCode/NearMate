@@ -4,7 +4,7 @@ NearMate 构建不依赖私有目录或上游源码。`build_profile.ps1` 使用
 
 | 输入 | 固定来源与版本 | 许可与处理 |
 | --- | --- | --- |
-| StreamVox | `RoversCode/StreamVox` v2.0.0 公开 wheel；URL、大小与摘要见 [安装构建](README.md) 和 `uv.lock` | Apache-2.0；CUDA 使用 `llama-cuda,onnx-cuda`，Universal 使用 `directml` |
+| StreamVox | `RoversCode/StreamVox` v2.1.2 公开 wheel；URL、大小与摘要见 [安装构建](README.md) 和 `uv.lock` | Apache-2.0；CUDA 使用 `llama-cuda,onnx-cuda`，Universal 使用 `directml` |
 | ASR native | 公开 wheel 的 `streamvox/bin` 与 `native-manifest.json` | llama.cpp b8683（commit `d0a6dfeb28a09831d904fc4d910ddb740da82834`）DLL 与既有 ASR 相同；OpenMP 使用 SDK 固定 LLVM 15.0.5 运行库，保留其 Apache-2.0 WITH LLVM-exception 来源 |
 | 唤醒 | k2-fsa/sherpa-onnx `kws-models` 中 `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2` | Apache-2.0；只提取原有 chunk-16 模型、tokens 和公开测试关键词基准，不提取归档其它内容；角色关键词仍由运行配置生成 |
 | 声纹 | k2-fsa/sherpa-onnx `speaker-recongition-models` 中 `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` | Apache-2.0；固定原有模型与摘要 |

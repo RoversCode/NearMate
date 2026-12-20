@@ -8,11 +8,27 @@ ASR 和 StreamVox TTS 按安装 profile 选择后端；Text EOU 固定 CPU，避
 from __future__ import annotations
 
 import os
+import platform
+import sys
 from dataclasses import dataclass
 from typing import Literal
 
 
-RuntimeProfile = Literal["cuda", "universal"]
+RuntimeProfile = Literal["cuda", "universal", "macos"]
+
+
+def default_runtime_profile() -> RuntimeProfile:
+    """源码直接运行时也使用本机执行环境。"""
+    return "macos" if sys.platform == "darwin" else "cuda"
+
+
+def has_fixed_runtime_profile() -> bool:
+    """macOS 只安装原生加速组件，不能沿用 Windows 的 CUDA / DirectML 选择。"""
+    return (
+        default_runtime_profile() == "macos"
+        or os.environ.get("NEARMATE_PACKAGED") == "1"
+        or bool(os.environ.get("NEARMATE_RUNTIME_PROFILE", "").strip())
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,10 +39,17 @@ class RuntimeProfileDefaults:
     asr_onnx_provider: str
     streamvox_onnx_provider: str
     text_eou_provider: str
-    llama_backend: Literal["cuda", "vulkan"]
+    llama_backend: Literal["cuda", "vulkan", "metal", "cpu"]
 
 
 _PROFILE_DEFAULTS: dict[RuntimeProfile, RuntimeProfileDefaults] = {
+    "macos": RuntimeProfileDefaults(
+        name="macos",
+        asr_onnx_provider="mlx",
+        streamvox_onnx_provider="cpu",
+        text_eou_provider="CPUExecutionProvider",
+        llama_backend="metal",
+    ),
     "cuda": RuntimeProfileDefaults(
         name="cuda",
         asr_onnx_provider="cuda",
@@ -51,16 +74,16 @@ def resolve_runtime_profile(value: str | None = None) -> RuntimeProfile:
         value: 可选的显式 profile；为空时读取 ``NEARMATE_RUNTIME_PROFILE``。
 
     Returns:
-        ``cuda`` 或 ``universal``。未设置时保留现有 CUDA 开发环境默认值。
+        macOS 默认选择 metal，其它环境沿用原有默认值。
 
     Raises:
         ValueError: profile 不是受支持的值时抛出。
     """
 
-    raw_value = value if value is not None else os.environ.get("NEARMATE_RUNTIME_PROFILE", "cuda")
+    raw_value = value if value is not None else os.environ.get("NEARMATE_RUNTIME_PROFILE", default_runtime_profile())
     normalized = raw_value.strip().lower()
     if normalized not in _PROFILE_DEFAULTS:
-        raise ValueError("NEARMATE_RUNTIME_PROFILE 只能是 cuda 或 universal")
+        raise ValueError("NEARMATE_RUNTIME_PROFILE 只能是 cuda、universal 或 macos")
     return normalized  # type: ignore[return-value]
 
 
@@ -74,7 +97,14 @@ def runtime_profile_defaults(value: str | None = None) -> RuntimeProfileDefaults
         不可变的 profile 默认值快照。
     """
 
-    return _PROFILE_DEFAULTS[resolve_runtime_profile(value)]
+    profile = resolve_runtime_profile(value)
+    if profile == "macos" and platform.machine() == "x86_64":
+        # b8683 的 Intel 包不含 Metal，MLX 也只在 Apple Silicon 上安装。
+        return RuntimeProfileDefaults(
+            name=profile, asr_onnx_provider="cpu", streamvox_onnx_provider="cpu",
+            text_eou_provider="CPUExecutionProvider", llama_backend="cpu",
+        )
+    return _PROFILE_DEFAULTS[profile]
 
 
 def normalize_execution_selection(
@@ -95,7 +125,7 @@ def normalize_execution_selection(
     """
 
     defaults = runtime_profile_defaults(value)
-    profile_onnx_provider = "cuda" if defaults.name == "cuda" else "directml"
+    profile_onnx_provider = defaults.streamvox_onnx_provider
     if onnx_provider in {profile_onnx_provider, "cpu"} and llama_backend in {
         defaults.llama_backend,
         "cpu",

@@ -1,4 +1,4 @@
-"""定义 Windows 已安装应用同步启动所需的稳定领域模型。"""
+"""定义已安装应用同步启动所需的稳定领域模型。"""
 
 from __future__ import annotations
 
@@ -24,12 +24,12 @@ LaunchOutcome = Literal[
 
 @dataclass(frozen=True, slots=True)
 class InstalledApplication:
-    """保存一个可以交给 Windows Shell 启动的应用描述。
+    """保存一个可以交给系统 启动的应用描述。
 
     Args:
         display_name: 面向用户展示的应用名称。
-        application_id: Windows AppsFolder 中的稳定应用身份。
-        launch_target: 交给 Windows Shell 的规范启动目标。
+        application_id: 系统注册的应用身份或 Bundle ID。
+        launch_target: 交给系统 的规范启动目标。
         executable_path: 能确认时保存主程序路径，用于识别进程和窗口。
         aliases: 除展示名之外可参与匹配的应用别名。
     """
@@ -76,10 +76,14 @@ class ApplicationRuntimeSnapshot:
     Args:
         window_handles: 按 Windows Z 序排列的普通顶层窗口句柄。
         process_ids: 当前确认属于该应用的进程编号。
+        main_processes_only: 进程集合只含已完成启动的主应用，可用于识别追加的实例。
+        active_process_id: macOS 确认激活的应用进程编号。
     """
 
     window_handles: tuple[int, ...] = ()
     process_ids: frozenset[int] = frozenset()
+    main_processes_only: bool = False
+    active_process_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

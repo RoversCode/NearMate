@@ -644,6 +644,29 @@ wheels = [
 ]
 
 [[package]]
+name = "mlx"
+version = "0.33.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "mlx-metal", marker = "sys_platform == 'darwin'" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8a/c0/3a36d97dac560ffd1fb7d36d4ffd702c1808881fb0a2b9dedeede2f2aadb/mlx-0.33.0-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:974ab0b9e187299e15bae3d12faf7978d6980e062e4df0bceb66fdb7981144ce", size = 688576, upload-time = "2026-12-18T07:27:23.401Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/1d/07fa0b9571a0514e7894c35db0ee01c5ff86bad408fa923d9b962e2258d5/mlx-0.33.0-cp312-cp312-macosx_26_0_arm64.whl", hash = "sha256:ee09bb5d64c33fac8fbd19dbe3ce5af2f97eedd9bf1402ad0fda36cf6dc887f5", size = 688611, upload-time = "2026-12-18T07:27:24.964Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/6e/ecc57f56a3fa9f0426c63aaa1def2e02d27a26fb43c24fec349ea479f48e/mlx-0.33.0-cp312-cp312-macosx_27_0_arm64.whl", hash = "sha256:a5bfc218a80489e212fbb80759775671f40faf520176df9369ee72070ef03b6f", size = 688610, upload-time = "2026-12-18T07:27:26.681Z" },
+]
+
+[[package]]
+name = "mlx-metal"
+version = "0.33.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/40/38/cf323af2368b4475c7d61fec941e39c7d70f5c0f1d2908abbb3ee32209a7/mlx_metal-0.33.0-py3-none-macosx_15_0_arm64.whl", hash = "sha256:fa23fed91f314ab5582aafc3aef731d16b4f0ac311322363fa604817cdbaa193", size = 46719870, upload-time = "2026-12-18T07:26:58.334Z" },
+    { url = "https://files.pythonhosted.org/packages/ca/61/cf1053951a27d0026b634f4ad46b860ff082404c44836e24a6af7ea80d0e/mlx_metal-0.33.0-py3-none-macosx_26_0_arm64.whl", hash = "sha256:a9d7fdb8586e99280ab25e3d9b978a00951f8147e8f23e2cec54c85bbd299fb7", size = 82398488, upload-time = "2026-12-18T07:27:01.706Z" },
+    { url = "https://files.pythonhosted.org/packages/e6/a0/07d860dc4c2a7502c8620a454975095e5423c3fa5686d9cbf69cb9698a11/mlx_metal-0.33.0-py3-none-macosx_27_0_arm64.whl", hash = "sha256:badd3decd5bbd9ddd905a6f35e5ac6111a72a43294acd0679b5414ab9dafc6e0", size = 83275527, upload-time = "2026-12-18T07:27:05.074Z" },
+]
+
+[[package]]
 name = "modelscope"
 version = "1.30.0"
 source = { registry = "https://pypi.org/simple" }
@@ -965,6 +988,16 @@ wheels = [
 ]
 
 [[package]]
+name = "psutil"
+version = "7.2.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/c6/d1ddf4abb55e93cebc4f2ed8b5d6dbad109ecb8d63748dd2b20ab5e57ebe/psutil-7.2.2.tar.gz", hash = "sha256:0746f5f8d406af344fd547f1c8daa5f5c33dbc293bb8d6a16d80b4bb88f59372", size = 493740, upload-time = "2026-01-28T18:14:54.428Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/36/5ee6e05c9bd427237b11b3937ad82bb8ad2752d72c6969314590dd0c2f6e/psutil-7.2.2-cp36-abi3-macosx_10_9_x86_64.whl", hash = "sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486", size = 129090, upload-time = "2026-01-28T18:15:22.168Z" },
+    { url = "https://files.pythonhosted.org/packages/80/c4/f5af4c1ca8c1eeb2e92ccca14ce8effdeec651d5ab6053c589b074eda6e1/psutil-7.2.2-cp36-abi3-macosx_11_0_arm64.whl", hash = "sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979", size = 129859, upload-time = "2026-01-28T18:15:23.795Z" },
+]
+
+[[package]]
 name = "pycparser"
 version = "3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1069,6 +1102,27 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/06/86/f831fef09013f33b3c9c09fb3923f2ff53e1e437f6ace14b8ae46392f558/pymupdf-1.28.0-cp310-abi3-win32.whl", hash = "sha256:caea2b3b67347fd79e5d15ed7929b0e886aac594ea228073b6d39de0078189da", size = 18489703, upload-time = "2026-06-29T20:50:30.599Z" },
     { url = "https://files.pythonhosted.org/packages/2e/5d/1a03f53eb0449900469335fcfc742ca28e3ba159b7d650e0921d50b8b308/pymupdf-1.28.0-cp310-abi3-win_amd64.whl", hash = "sha256:e01e90fd86abfeb37ceb921eddb951f988a11d45ff6ce6b7664f2039849068ec", size = 19773102, upload-time = "2026-06-29T09:04:49.773Z" },
     { url = "https://files.pythonhosted.org/packages/72/f6/1e52ce243ca792254f6223b4017c5667194c146ce9b88baf37bc5eb3d1c9/pymupdf-1.28.0-cp313-abi3-pyemscripten_2025_0_wasm32.whl", hash = "sha256:74c6d00ba2a9aad3a635db73b07c15db462b480741d831a34a75a56535ebc22b", size = 18357011, upload-time = "2026-06-29T20:50:50.353Z" },
+]
+
+[[package]]
+name = "pyobjc-core"
+version = "13.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/5f/b14b6b66a38f628af7a0983728f8d7360f17b68075bcd86631872aa7bb71/pyobjc_core-13.1.tar.gz", hash = "sha256:fd73c9020389c325d2045992134a8d89f8f554b46084c8ff36fe05a54bc9996e", size = 1084546, upload-time = "2026-11-24T20:24:42.003Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/52/f8e991a89c6795045a608dcb04486efb1a0bb5b6ac7440b3d6be9414d746/pyobjc_core-13.1-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:0882594c79adee620a30dcb9ef370dcc2d40c43d5039aa44432b2d36b5af00ff", size = 770376, upload-time = "2026-11-24T20:13:09.121Z" },
+]
+
+[[package]]
+name = "pyobjc-framework-cocoa"
+version = "12.2.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyobjc-core" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/75/76/49c6da2c6a831020b4854ba20079d5a1030474bffc776b7b73c2eeff8c15/pyobjc_framework_cocoa-12.2.2.tar.gz", hash = "sha256:c96c0ef69a71afbbb0e6a7d594b455c5fe47d62e0db376ee7a2b4b828c16ace9", size = 3132831, upload-time = "2026-08-11T19:44:02.288Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/fd/2f/b67e73d8bc367e03fe7861cd9c49fff9dcfa6db83bc0630c0adcfb25b7fa/pyobjc_framework_cocoa-12.2.2-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:e106f395531e67694376b0f1184612cbeea3ec8b9bf56b55ef41d026171d2a2d", size = 388117, upload-time = "2026-08-11T19:32:43.161Z" },
 ]
 
 [[package]]
@@ -1362,10 +1416,24 @@ name = "sherpa-onnx"
 version = "1.12.20"
 source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }
 dependencies = [
-    { name = "sherpa-onnx-core" },
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" } },
 ]
 wheels = [
     { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl", hash = "sha256:da97ade4fcc7708ad874b3f095c97bba7ea7aefd2f2560336d195c9b81a92922" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "sherpa-onnx-core", specifier = "==1.12.20" }]
+
+[[package]]
+name = "sherpa-onnx"
+version = "1.12.20"
+source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" }
+dependencies = [
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" } },
+]
+wheels = [
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl", hash = "sha256:06d9d2d7ec558ab2394fdfe879d9397588f7211d199f92a512f93790b9e9612f" },
 ]
 
 [package.metadata]
@@ -1377,6 +1445,14 @@ version = "1.12.20"
 source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }
 wheels = [
     { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl", hash = "sha256:1661d049a2a9083ce6a19da816a0bac6e72cc0a9d24e33367dab545be8fbaee5" },
+]
+
+[[package]]
+name = "sherpa-onnx-core"
+version = "1.12.20"
+source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" }
+wheels = [
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl", hash = "sha256:4278ecc1783771e6b47683d1f255997132667cc145290735fa1e3a8f412a117e" },
 ]
 
 [[package]]
@@ -1495,8 +1571,8 @@ wheels = [
 
 [[package]]
 name = "streamvox"
-version = "2.0.0"
-source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl" }
+version = "2.1.2"
+source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }
 dependencies = [
     { name = "cn2an" },
     { name = "gguf" },
@@ -1514,7 +1590,7 @@ dependencies = [
     { name = "tokenizers" },
 ]
 wheels = [
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl", hash = "sha256:e6d52851088de43b08e6f9a000dbedbc15259089031022e8dfbcd789636b4ba3" },
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl", hash = "sha256:34ee8813e1ccf090bbf646ba00300aae386cbbdaa50ae7aa1fef3f88bfe6fd26" },
 ]
 
 [package.optional-dependencies]
@@ -1564,6 +1640,49 @@ requires-dist = [
     { name = "tokenizers", specifier = ">=0.22.2" },
 ]
 provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu"]
+
+[[package]]
+name = "streamvox"
+version = "2.1.2+macos"
+source = { directory = "installer/macos/streamvox" }
+dependencies = [
+    { name = "cn2an" },
+    { name = "gguf" },
+    { name = "hyperpyyaml" },
+    { name = "inflect" },
+    { name = "langdetect" },
+    { name = "librosa" },
+    { name = "modelscope" },
+    { name = "munch" },
+    { name = "numpy" },
+    { name = "psutil" },
+    { name = "requests" },
+    { name = "sentencepiece" },
+    { name = "soundfile" },
+    { name = "soxr" },
+    { name = "srt" },
+    { name = "tokenizers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "cn2an", specifier = "==0.5.23" },
+    { name = "gguf", specifier = "==0.18.0" },
+    { name = "hyperpyyaml", specifier = ">=1.2.3" },
+    { name = "inflect", specifier = "==7.5.0" },
+    { name = "langdetect", specifier = "==1.0.9" },
+    { name = "librosa", specifier = "==0.11.0" },
+    { name = "modelscope", specifier = "==1.30.0" },
+    { name = "munch", specifier = "==4.0.0" },
+    { name = "numpy", specifier = ">=2.2.0,<3.0.0" },
+    { name = "psutil", specifier = ">=7,<8" },
+    { name = "requests", specifier = ">=2.32,<3" },
+    { name = "sentencepiece", specifier = ">=0.1.99" },
+    { name = "soundfile", specifier = "==0.13.1" },
+    { name = "soxr", specifier = ">=1.1,<2" },
+    { name = "srt", specifier = "==3.5.3" },
+    { name = "tokenizers", specifier = ">=0.22.2" },
+]
 
 [[package]]
 name = "sympy"
@@ -1752,6 +1871,7 @@ dependencies = [
     { name = "langdetect" },
     { name = "librosa" },
     { name = "livekit" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
     { name = "modelscope" },
     { name = "munch" },
     { name = "numpy" },
@@ -1761,17 +1881,21 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pymupdf" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
     { name = "pypinyin" },
     { name = "python-multipart" },
     { name = "pywin32", marker = "sys_platform == 'win32' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "pyyaml" },
     { name = "sentencepiece" },
+    { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin'" },
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin'" },
     { name = "soundcard" },
     { name = "sounddevice" },
     { name = "soundfile" },
     { name = "soxr" },
     { name = "srt" },
-    { name = "streamvox" },
+    { name = "streamvox", version = "2.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }, marker = "sys_platform != 'darwin'" },
+    { name = "streamvox", version = "2.1.2+macos", source = { directory = "installer/macos/streamvox" }, marker = "sys_platform == 'darwin'" },
     { name = "tokenizers" },
     { name = "transformers" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1789,14 +1913,14 @@ dev = [
     { name = "pytest-asyncio" },
 ]
 windows-cuda = [
-    { name = "sherpa-onnx", marker = "sys_platform == 'win32'" },
-    { name = "sherpa-onnx-core", marker = "sys_platform == 'win32'" },
-    { name = "streamvox", extra = ["llama-cuda", "onnx-cuda"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
+    { name = "streamvox", version = "2.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }, extra = ["llama-cuda", "onnx-cuda"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 windows-universal = [
-    { name = "sherpa-onnx", marker = "sys_platform == 'win32'" },
-    { name = "sherpa-onnx-core", marker = "sys_platform == 'win32'" },
-    { name = "streamvox", extra = ["directml"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-universal') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
+    { name = "streamvox", version = "2.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }, extra = ["directml"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-universal') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 
 [package.metadata]
@@ -1814,6 +1938,7 @@ requires-dist = [
     { name = "langdetect", specifier = "==1.0.9" },
     { name = "librosa", specifier = "==0.11.0" },
     { name = "livekit", specifier = "==1.0.23" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.33.0" },
     { name = "modelscope", specifier = "==1.30.0" },
     { name = "munch", specifier = "==4.0.0" },
     { name = "numpy", specifier = ">=2.2.0,<3.0.0" },
@@ -1823,6 +1948,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7,<3.0" },
     { name = "pydantic-settings", specifier = ">=2.2,<3.0" },
     { name = "pymupdf", specifier = ">=1.24,<2.0" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'", specifier = "==12.2.2" },
     { name = "pypinyin", specifier = ">=0.55.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0,<9.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23,<1.0" },
@@ -1830,8 +1956,10 @@ requires-dist = [
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = "==312" },
     { name = "pyyaml", specifier = ">=6.0,<7.0" },
     { name = "sentencepiece", specifier = ">=0.2.2" },
+    { name = "sherpa-onnx", marker = "sys_platform == 'darwin'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" },
     { name = "sherpa-onnx", marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" },
     { name = "sherpa-onnx", marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" },
+    { name = "sherpa-onnx-core", marker = "sys_platform == 'darwin'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" },
     { name = "sherpa-onnx-core", marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" },
     { name = "sherpa-onnx-core", marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" },
     { name = "soundcard", specifier = ">=0.4.3,<0.5" },
@@ -1839,9 +1967,10 @@ requires-dist = [
     { name = "soundfile", specifier = "==0.13.1" },
     { name = "soxr", specifier = ">=1.1.0,<2.0" },
     { name = "srt", specifier = "==3.5.3" },
-    { name = "streamvox", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl" },
-    { name = "streamvox", extras = ["directml"], marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl" },
-    { name = "streamvox", extras = ["llama-cuda", "onnx-cuda"], marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl" },
+    { name = "streamvox", extras = ["directml"], marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" },
+    { name = "streamvox", extras = ["llama-cuda", "onnx-cuda"], marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" },
+    { name = "streamvox", marker = "sys_platform != 'darwin'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" },
+    { name = "streamvox", marker = "sys_platform == 'darwin'", directory = "installer/macos/streamvox" },
     { name = "tokenizers", specifier = ">=0.22.2" },
     { name = "transformers", specifier = "==4.57.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30,<1.0" },

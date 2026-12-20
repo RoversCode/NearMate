@@ -1,4 +1,4 @@
-import { win32 } from "node:path";
+import { posix, win32 } from "node:path";
 
 import type { MaterialItemPayload } from "./materialsClient";
 import type { CapturedClipboardContent } from "./selectionClipboardTransaction";
@@ -53,7 +53,7 @@ export function classifyCapturedMaterial(
         items: filePaths.map(path => ({
           kind: directoryPaths.has(path) ? "dragged_folder" : "dragged_file",
           source: "selection_capture",
-          display_name: win32.basename(path) || path,
+          display_name: (path.startsWith("/") ? posix : win32).basename(path) || path,
           path
         }))
       },
@@ -183,8 +183,10 @@ function visibleHtmlText(selection: SelectedWebSelection): string {
 function normalizeFilePaths(filePaths: string[]): string[] {
   const seen = new Set<string>();
   return filePaths.flatMap(path => {
-    const normalized = path.trim();
-    const key = normalized.toLowerCase();
+    // POSIX 文件名可以包含反斜线和尾随空格，也可能位于区分大小写的卷上。
+    const isPosix = path.startsWith("/");
+    const normalized = isPosix ? path : path.trim();
+    const key = isPosix ? normalized : normalized.toLowerCase();
     if (!normalized || seen.has(key)) return [];
     seen.add(key);
     return [normalized];

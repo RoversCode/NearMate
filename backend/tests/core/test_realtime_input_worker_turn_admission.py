@@ -541,3 +541,62 @@ def test_final_asr_diversion_failure_does_not_fall_through_to_normal_request() -
     assert settled == ["finished"]
     assert released == [("voice-turn-failure", False)]
     assert resolved == [("voice-turn-failure", None)]
+
+
+async def test_macos_followup_feeds_continuous_windows_and_preserves_quiet_onset(monkeypatch):
+    """Core Audio 的安静帧参与 VAD 状态更新，开头弱音只进入转写，不计入有效语音。"""
+    monkeypatch.setattr("sys.platform", "darwin")
+    worker, runtime, _scheduler = build_takeover_worker()
+    runtime.apply_timeouts = lambda **_: []
+    runtime.interaction_state.requires_wake_word = lambda: False
+    runtime.interaction_state.assistant_output_state = SimpleNamespace(playout_active=False)
+    worker._apply_user_turn_started = lambda **_: None
+    observed = []
+
+    def detect(pcm):
+        observed.append(pcm)
+        # 模拟首字很轻，第一帧短暂命中后再次低于阈值，150ms 后才稳定命中。
+        return len(observed) == 3 or len(observed) >= 9
+
+    worker.vad_provider.is_speech_frame = detect
+    size = worker.vad_window_bytes
+    frames = [bytes([n, 0]) * (size // 2) for n in range(8)]
+    frames.extend([b"\x00\x10" * (size // 2)] * worker.vad_speech_start_window_count)
+    for n, frame in enumerate(frames):
+        worker.audio_queue.put_nowait(AudioInputItem(
+            pcm16=frame, received_at=worker.now(), input_frame_sequence_no=n,
+            input_track_generation=worker.active_input_track_generation,
+            sample_rate=16000, num_channels=1, duration_ms=32,
+        ))
+        await worker._process_next_audio_item()
+    assert observed == frames
+    assert worker._current_turn_pcm16 == b"".join(frames[2:])
+    assert worker._current_turn_speaker_pcm16 == b"".join(frames[8:])
+    assert worker._current_turn_speech_pcm16_length == worker.vad_speech_start_window_count * size
+    assert not worker._should_run_partial_asr(now_ms=2000)
+    worker._reset_input_buffers(reason="timed_reminder_takeover")
+    assert not worker._current_turn_pcm16
+    assert not worker._onset_history
+
+
+async def test_macos_quiet_onset_does_not_survive_input_reset_or_wake(monkeypatch):
+    monkeypatch.setattr("sys.platform", "darwin")
+    worker, runtime, _scheduler = build_takeover_worker()
+    runtime.apply_timeouts = lambda **_: []
+    worker.vad_provider.is_speech_frame = lambda _: False
+    await worker._process_vad_window(b"\x01\x00" * 512, duration_ms=32)
+    assert worker._onset_history
+    worker._reset_input_buffers(reason="timed_reminder_takeover")
+    assert not worker._onset_history
+
+    await worker._process_vad_window(b"\x07\x00" * 512, duration_ms=32)
+    runtime.interaction_state.requires_wake_word = lambda: True
+    runtime.detect_wakeword = lambda _: True
+    runtime.apply_wake_detected = lambda **_: []
+    worker.audio_queue.put_nowait(AudioInputItem(
+        pcm16=bytes(320), received_at=worker.now(), input_frame_sequence_no=42,
+        input_track_generation=worker.active_input_track_generation,
+        sample_rate=16000, num_channels=1, duration_ms=10,
+    ))
+    await worker._process_next_audio_item()
+    assert not worker._onset_history

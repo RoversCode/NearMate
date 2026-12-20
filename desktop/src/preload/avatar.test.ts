@@ -39,10 +39,30 @@ type ExposedBridge = {
   getChatMode(): Promise<"collapsed" | "expanded" | null>;
   onChatModeChanged(listener: (mode: "collapsed" | "expanded") => void): () => void;
   onShortcutFeedback(listener: (feedback: ShortcutFeedback) => void): () => void;
+  onStageVisibilityChanged(listener: (visible: boolean) => void): () => void;
   openBackgroundAgentInteraction(requestId: string): void;
 };
 
 describe("avatar preload bridge", () => {
+  it("模型异步就绪后可立即得到主进程最后一次显隐状态，解绑后不再回调", async () => {
+    let bridge!: ExposedBridge;
+    const on = vi.fn();
+    vi.doMock("electron", () => ({
+      contextBridge: { exposeInMainWorld: (_name: string, exposed: ExposedBridge) => { bridge = exposed; } },
+      ipcRenderer: { on }, webUtils: {}
+    }));
+    await import("./avatar");
+    expect(on).toHaveBeenCalledWith("avatar:stage-visibility-changed", expect.any(Function));
+    const received = on.mock.calls.find(([name]) => name === "avatar:stage-visibility-changed")![1];
+    received(null, false);
+    const listener = vi.fn();
+    const dispose = bridge.onStageVisibilityChanged(listener);
+    received(null, { visible: true });
+    received(null, true);
+    dispose();
+    received(null, false);
+    expect(listener.mock.calls).toEqual([[false], [true]]);
+  });
   it("快捷键只转发合法反馈并在卸载时移除同一 IPC 监听", async () => {
     let bridge!: ExposedBridge;
     let received!: (_event: unknown, payload: unknown) => void;
@@ -331,7 +351,7 @@ describe("avatar preload bridge", () => {
     await import("./avatar");
 
     const unsubscribe = exposedBridge!.onMaterialDeliveryFeedback(listener);
-    const wrappedListener = on.mock.calls[0]?.[1] as (_event: unknown, payload: unknown) => void;
+    const wrappedListener = on.mock.calls.find(([channel]) => channel === "avatar:material-delivery-feedback")?.[1] as (_event: unknown, payload: unknown) => void;
     wrappedListener({}, {
       itemCount: 2,
       text: "已加入本轮材料 2 项",

@@ -18,6 +18,7 @@ from companion.materials.type_registry import (
     IGNORED_DIRECTORY_NAMES,
     IMAGE_SUFFIXES,
     MATERIAL_TYPES,
+    is_macos_package_directory,
     VIDEO_SUFFIXES,
 )
 
@@ -53,6 +54,8 @@ class MaterialReaderRegistry:
         if node_snapshot.is_linked_or_reparse:
             return ReadMaterialResult(ignored_file_count=1, ignored_reasons={"missing_or_symlink": 1})
         if node_snapshot.node_kind == "directory":
+            if is_macos_package_directory(path):
+                return ReadMaterialResult(ignored_file_count=1, ignored_reasons={"unsupported_extension": 1})
             return self._read_folder(path)
         if node_snapshot.node_kind != "file" or not MATERIAL_TYPES.is_supported_path(path):
             return ReadMaterialResult(ignored_file_count=1, ignored_reasons={"unsupported_extension": 1})
@@ -70,6 +73,9 @@ class MaterialReaderRegistry:
             kept_directories: list[str] = []
             for directory_name in sorted(directory_names, key=str.casefold):
                 directory_path = current_path / directory_name
+                if is_macos_package_directory(directory_path):
+                    _bump(ignored_reasons, "unsupported_extension")
+                    continue
                 if directory_name.casefold() in IGNORED_DIRECTORY_NAMES or directory_name.startswith("."):
                     _bump(ignored_reasons, "hidden_or_build_path")
                     continue

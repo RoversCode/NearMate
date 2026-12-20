@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import os
+import sys
 from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -643,6 +644,10 @@ def _build_assistant_child_runtime(
         assembly_cleanup.callback(foreground_role_client.close)
         # 预热
         _warmup_foreground_role_client(foreground_role_client)
+        if sys.platform == "darwin":
+            from companion.realtime.text_tokenizer import prewarm_text_tokenizer
+
+            prewarm_text_tokenizer()
 
         self_reflection_coordinator = ForegroundSelfReflectionCoordinator(
             foreground_tools=foreground_tools,

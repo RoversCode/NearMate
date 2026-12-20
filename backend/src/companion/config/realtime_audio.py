@@ -3,15 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 import os
 from pathlib import Path
+import sys
 from typing import Any, Literal
 
 import yaml
 
 from companion.core.runtime_paths import BACKEND_ROOT, USER_DATA_ROOT
-from companion.core.runtime_profile import normalize_execution_selection, runtime_profile_defaults
+from companion.core.runtime_profile import has_fixed_runtime_profile, normalize_execution_selection, runtime_profile_defaults
 
 
 DEFAULT_REALTIME_AUDIO_CONFIG_PATH = BACKEND_ROOT / "config" / "realtime_audio.yaml"
+
+
+def _thread_setting(section: dict, default: int) -> int:
+    """使用配置中的 macOS 调优值，旧配置继续沿用 num_threads。"""
+    if sys.platform == "darwin" and "macos_num_threads" in section:
+        return section["macos_num_threads"]
+    return section.get("num_threads", default)
 
 
 @dataclass(frozen=True)
@@ -51,7 +59,7 @@ class AsrEngineYamlConfig:
     # Qwen ASR encoder 的 ONNX provider 策略；auto 会按 CUDA、DML、CPU 顺序自动选择。
     onnx_provider: str = "auto"
     # Qwen ASR 的 GGUF LLM backend 策略；auto 会根据显卡和 DLL 自动选择，也允许纯 CPU 机器显式选 cpu。
-    llm_backend: Literal["vulkan", "cuda", "cpu", "auto"] = "auto"
+    llm_backend: Literal["vulkan", "cuda", "metal", "cpu", "auto"] = "auto"
     # 是否打印 Qwen ASR 内部推理日志，便于排查编码、解码和热词后处理链路。
     verbose: bool = True
 
@@ -257,10 +265,7 @@ def apply_execution_configuration(
     # 这里保留 CPU 占位配置，避免配置页面为了展示状态而触发底层 GPU 加载。
     onnx_provider = saved.selection.ort_provider if saved else "CPUExecutionProvider"
     llama_backend = saved.selection.llama_backend if saved else "auto"
-    if saved is not None and (
-        os.environ.get("NEARMATE_PACKAGED") == "1"
-        or os.environ.get("NEARMATE_RUNTIME_PROFILE")
-    ):
+    if saved is not None and has_fixed_runtime_profile():
         # 用户数据会跨安装包升级保留；旧 CUDA 包留下的选择不能覆盖当前 Universal 包的 Vulkan/DirectML 组合。
         normalized_onnx_provider, llama_backend = normalize_execution_selection(
             saved.selection.onnx_provider,
@@ -271,20 +276,22 @@ def apply_execution_configuration(
             "directml": "DmlExecutionProvider",
             "cpu": "CPUExecutionProvider",
         }[normalized_onnx_provider]
-    # 按用户确认的 ONNX 提供方映射 ASR 编码器策略；Text EOU、VAD 和 Smart Turn 固定留在 CPU，
-    # 与 runtime_profile 声明和 ADR-0087 对齐，避免 GPU 浮点差异破坏轮次结束判断。
+    # Text EOU 和 VAD 使用原始 CPU 实现。Mac 的 Smart Turn 在决策边界用 CPU 原图复核。
     onnx_policy = {
         "CUDAExecutionProvider": "cuda",
         "DmlExecutionProvider": "dml",
         "CPUExecutionProvider": "cpu",
     }.get(onnx_provider, "cpu")
+    # Metal 同时驱动 GGUF 和配套的 ASR 编码图。显式 CPU 选择仍走原始 ONNX。
+    if llama_backend == "metal":
+        onnx_policy = "mlx"
     return replace(
         config,
         wakeword=replace(config.wakeword, provider="cpu"),
         vad=replace(config.vad, provider="CPUExecutionProvider"),
         asr=replace(config.asr, engine=replace(config.asr.engine, onnx_provider=onnx_policy, llm_backend=llama_backend)),
         speaker_verification=replace(config.speaker_verification, provider="cpu"),
-        smart_turn=replace(config.smart_turn, provider="CPUExecutionProvider"),
+        smart_turn=replace(config.smart_turn, provider="mlx" if llama_backend == "metal" else "CPUExecutionProvider"),
         text_eou=replace(config.text_eou, provider="CPUExecutionProvider"),
     )
 
@@ -329,7 +336,7 @@ def load_realtime_audio_config(
     if wakeword_device < 0:
         raise ValueError("wakeword.device 必须是非负整数")
     wakeword_num_threads = _read_optional_int(
-        wakeword_section.get("num_threads", 2),
+        _thread_setting(wakeword_section, 2),
         field_name="wakeword.num_threads",
     )
     if wakeword_num_threads <= 0:
@@ -416,7 +423,7 @@ def load_realtime_audio_config(
         field_name="speaker_verification.provider",
     ).lower()
     speaker_verification_num_threads = _read_optional_int(
-        speaker_verification_section.get("num_threads", SpeakerVerificationYamlConfig.num_threads),
+        _thread_setting(speaker_verification_section, SpeakerVerificationYamlConfig.num_threads),
         field_name="speaker_verification.num_threads",
     )
     if speaker_verification_num_threads <= 0:
@@ -521,11 +528,13 @@ def load_realtime_audio_config(
     )
     # 安装包 profile 是 GPU 组件的唯一事实源；源码开发没有显式 profile 时，
     # 必须尊重 YAML 中的 auto/CPU 安全值，避免把开发机强制拉到 CUDA。
-    if os.environ.get("NEARMATE_PACKAGED") == "1" or os.environ.get("NEARMATE_RUNTIME_PROFILE"):
+    if has_fixed_runtime_profile():
         profile_defaults = runtime_profile_defaults()
         asr_onnx_provider = profile_defaults.asr_onnx_provider
         asr_llm_backend = profile_defaults.llama_backend
         text_eou_provider = profile_defaults.text_eou_provider
+        if profile_defaults.name == "macos":
+            smart_turn_provider = "mlx" if asr_llm_backend == "metal" else "CPUExecutionProvider"
     text_eou_high_finish_probability = _read_probability(
         text_eou_section.get(
             "high_finish_probability",
@@ -773,12 +782,12 @@ def _read_optional_llm_backend(
     value: Any,
     *,
     field_name: str,
-) -> Literal["vulkan", "cuda", "cpu", "auto"]:
+) -> Literal["vulkan", "cuda", "metal", "cpu", "auto"]:
     """读取 YAML 中的 LLM backend 配置字段。"""
 
     normalized = _read_optional_string(value, field_name=field_name)
-    if normalized not in {"vulkan", "cuda", "cpu", "auto"}:
-        raise ValueError(f"{field_name} 只能是 vulkan、cuda、cpu 或 auto")
+    if normalized not in {"vulkan", "cuda", "metal", "cpu", "auto"}:
+        raise ValueError(f"{field_name} 只能是 vulkan、cuda、metal、cpu 或 auto")
     return normalized
 
 
@@ -786,8 +795,8 @@ def _read_optional_asr_onnx_provider(value: Any, *, field_name: str) -> str:
     """读取 ASR ONNX provider 策略字段。"""
 
     normalized = _read_optional_string(value, field_name=field_name).lower()
-    if normalized not in {"auto", "cpu", "cuda", "dml"}:
-        raise ValueError(f"{field_name} 只能是 auto、cpu、cuda 或 dml")
+    if normalized not in {"auto", "cpu", "cuda", "dml", "mlx"}:
+        raise ValueError(f"{field_name} 只能是 auto、cpu、cuda、dml 或 mlx")
     return normalized
 
 

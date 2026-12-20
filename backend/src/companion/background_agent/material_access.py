@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import RLock
 
 from companion.background_agent.contracts import AgentMaterial
+from companion.materials.type_registry import is_macos_package_directory
 from companion.filesystem.safety import (
     FileSystemNodeInspectionError,
     UnsafeFileSystemPathError,
@@ -37,6 +38,7 @@ def readable_material_path(material: AgentMaterial) -> str | None:
         if (
             snapshot.node_kind != material.node_kind
             or snapshot.is_linked_or_reparse
+            or (snapshot.node_kind == "directory" and is_macos_package_directory(candidate))
         ):
             return None
         ensure_filesystem_node_readable(
@@ -97,7 +99,10 @@ def resolve_allowed_task_path(
     """
 
     try:
-        normalized_workspace_root = Path(workspace_root).resolve(strict=False)
+        lexical_workspace = lexical_absolute_path(Path(workspace_root))
+        if lexical_workspace.is_symlink() or lexical_workspace.is_junction():
+            return None
+        normalized_workspace_root = lexical_workspace.resolve(strict=False)
         lexical_candidate = _resolve_task_path(candidate, normalized_workspace_root)
         resolved_candidate = lexical_candidate.resolve(strict=False)
         if (
@@ -108,7 +113,7 @@ def resolve_allowed_task_path(
                 ensure_directory_tree_without_links(lexical_candidate)
             return lexical_candidate
 
-        # Claude Code 需要读取 Skill 引用的 WINDOWS.md/BROWSER.md 等伴随文件。
+        # Claude Code 需要读取 Skill 引用的平台指南与 BROWSER.md 等伴随文件。
         # 这些文件属于当前 Activity 私有配置，不是用户工作区材料；只给读类工具
         # 额外根目录，调用方不会把它传给 Write/Edit。
         for read_only_root in read_only_roots:
@@ -171,7 +176,11 @@ def _resolve_task_path(candidate: str, workspace_root: Path) -> Path:
     candidate_path = Path(candidate).expanduser()
     if not candidate_path.is_absolute():
         candidate_path = workspace_root / candidate_path
-    return lexical_absolute_path(candidate_path)
+    normalized_path = lexical_absolute_path(candidate_path)
+    if ".." in candidate_path.parts and candidate_path.resolve(strict=False) != normalized_path.resolve(strict=False):
+        # POSIX 按先展开链接、再处理 .. 的顺序打开文件；不能只校验折叠后的字符串。
+        raise UnsafeFileSystemPathError("路径的实际父目录与授权目录不一致")
+    return normalized_path
 
 
 class AgentSessionMaterialCapability:

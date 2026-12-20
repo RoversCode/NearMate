@@ -36,6 +36,7 @@ export type AudioDeviceApplyResult = {
 };
 
 export type AudioDevicesPayload = {
+  capture_backend?: string;
   microphones: AudioDevice[];
   speaker_loopbacks: AudioDevice[];
   selected: AudioDeviceSelectionPayload;
@@ -66,6 +67,7 @@ export function isAudioDevicesPayload(payload: unknown): payload is AudioDevices
   }
 
   return (
+    (payload.capture_backend === undefined || typeof payload.capture_backend === "string") &&
     Array.isArray(payload.microphones) &&
     payload.microphones.every(isAudioDevice) &&
     Array.isArray(payload.speaker_loopbacks) &&

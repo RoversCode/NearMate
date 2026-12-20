@@ -1,5 +1,7 @@
 # coding=utf-8
 import os
+import platform
+import sys
 import time
 from streamvox_runtime import ensure_single_onnxruntime_distribution, initialize_nvidia_runtime
 from dataclasses import dataclass
@@ -108,7 +110,7 @@ def _build_onnx_selection(
 
 class FastWhisperMel:
     """基于 NumPy 的纯净版 Mel 提取器 (彻底干掉 librosa 的 numba JIT 启动延时)"""
-    def __init__(self, filter_path: str = None, n_mels=128, sr=16000, n_fft=400, f_min=0, f_max=8000, norm="slaney", mel_scale="slaney"):
+    def __init__(self, filter_path: str = None, n_mels=128, sr=16000, n_fft=400, f_min=0, f_max=8000, norm="slaney", mel_scale="slaney", filter_dtype=np.float32):
         self.n_fft = n_fft
         self.hop_length = 160
         self.n_mels = n_mels
@@ -116,7 +118,7 @@ class FastWhisperMel:
         if filter_path and os.path.exists(filter_path):
             self.filters = np.load(filter_path)
         else:
-            self.filters = self._generate_filters(sr, n_fft, n_mels, f_min, f_max, norm, mel_scale)
+            self.filters = self._generate_filters(sr, n_fft, n_mels, f_min, f_max, norm, mel_scale).astype(filter_dtype, copy=False)
             
         # 提前计算并缓存好汉明窗 (Qwen3/Whisper/Librosa 使用 Hann 窗)
         self.window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(self.n_fft) / self.n_fft)
@@ -172,7 +174,7 @@ class FastWhisperMel:
             enorm = 2.0 / (f_pts[2 : n_mels + 2] - f_pts[:n_mels])
             fb *= enorm[np.newaxis, :]
             
-        return fb.astype(np.float32)
+        return fb
         
     def __call__(self, audio: np.ndarray, dtype=np.float32) -> np.ndarray:
         # 1. Padding (与 librosa 的 center=True 行为保持一致)
@@ -235,7 +237,38 @@ class QwenAudioEncoder:
         # 预计算目标长度：每 1 秒对应 13 帧 hidden_states
         self.h_target_len = self.dml_pad_to * 13
         
-        # 初始化 ONNX Session Options
+        self._apple = None
+        self._cpu_paths = (frontend_path, backend_path, intra_threads, inter_threads)
+        if (
+            sys.platform == "darwin" and platform.machine() == "arm64"
+            and onnx_provider in {"auto", "mlx"}
+        ):
+            try:
+                from companion.audio.apple.qwen_encoder import AppleQwenEncoder
+
+                self.mel_extractor = FastWhisperMel()
+                self.input_dtype = np.float16
+                self._apple = AppleQwenEncoder(frontend_path, backend_path)
+                self._apple.encode(np.zeros((128, 200), dtype=np.float16))
+                self.onnx_provider = "mlx"
+                logger.info("[Encoder] MLX Metal 已执行 Qwen3-ASR FP16 编码器")
+                return
+            except (ImportError, OSError, RuntimeError, ValueError, MemoryError):
+                logger.exception("[Encoder] MLX 编码器不可用，改用原始 CPU ONNX 模型")
+                self.shutdown()
+                self.onnx_provider = "cpu"
+        elif onnx_provider == "mlx":
+            self.onnx_provider = "cpu"
+        self._init_onnx(frontend_path, backend_path, intra_threads, inter_threads)
+
+    def shutdown(self) -> None:
+        """释放 MLX 的编译图和设备内存，可重复调用。"""
+        apple, self._apple = self._apple, None
+        if apple is not None:
+            apple.close()
+
+    def _init_onnx(self, frontend_path, backend_path, intra_threads, inter_threads):
+        dml_pad_to = self.dml_pad_to
         sess_opts = ort.SessionOptions()
         sess_opts.log_severity_level = 3
         sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
@@ -386,6 +419,15 @@ class QwenAudioEncoder:
         # audio: (N_samples,) -> mel: (128, T)
         mel = self.mel_extractor(audio, dtype=self.input_dtype) 
         
+        if self._apple is not None:
+            try:
+                return self._apple.encode(mel), time.time() - t0
+            except (RuntimeError, ValueError, MemoryError):
+                logger.exception("[Encoder] Metal 执行失败，本次及后续请求改用 CPU")
+                self.shutdown()
+                self.onnx_provider = "cpu"
+                self._init_onnx(*self._cpu_paths)
+
         # 2. Frontend (Loop)
         hidden_states = self._run_frontend(mel)
         

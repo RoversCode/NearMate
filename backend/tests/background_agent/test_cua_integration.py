@@ -159,6 +159,7 @@ def _install_validation_stub(
             raise AssertionError(f"未声明的 CUA 命令：{command}")
         return subprocess.CompletedProcess(command, 0, stdout=stdout, stderr="")
 
+    monkeypatch.setattr(integration_module, "_IS_MACOS", False)
     monkeypatch.setattr(integration_module.subprocess, "run", fake_run)
     monkeypatch.setattr(integration_module.CuaIntegration, "_validate_integrity_level", staticmethod(lambda: None))
     return calls
@@ -512,3 +513,60 @@ async def test_end_session_uses_connection_socket_and_stable_activity_session(
     assert subprocess_kwargs[-1]["timeout"] == CUA_SESSION_CLEANUP_TIMEOUT_SECONDS
     assert integration.browser_cli_session_name("activity-a") == integration.browser_cli_session_name("activity-a")
     assert integration.browser_cli_session_name("activity-a") != integration.browser_cli_session_name("activity-b")
+
+
+@pytest.mark.asyncio
+async def test_macos_embedded_host_only_performs_read_only_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mac 上不运行会清理旧启动项的 doctor，要求平台指南和宿主权限。"""
+
+    executable = tmp_path / "cua-driver"
+    executable.write_bytes(b"fixture")
+    skill = tmp_path / "skill"
+    _write_official_skill(skill)
+    calls = _install_validation_stub(monkeypatch, executable=executable)
+    monkeypatch.setattr(integration_module, "_IS_MACOS", True)
+    permission_checks = []
+    monkeypatch.setattr(integration_module, "_validate_macos_permissions", lambda: permission_checks.append(1))
+    host = _FakeEmbeddedHost(_connection(str(executable)))
+    integration = CuaIntegration(
+        executable=str(executable), skill_root=skill, host_factory=lambda *_: host,
+    )
+    with pytest.raises(CuaIntegrationError, match="MACOS.md"):
+        await integration.start()
+    assert host.start_calls == 0
+    (skill / "MACOS.md").write_text("macOS", encoding="utf-8")
+    (skill / "WINDOWS.md").unlink()
+    calls.clear()
+    await integration.start()
+    await integration.start()
+    assert len(permission_checks) == 3
+    assert host.start_calls == 1
+    assert [call[1:] for call in calls] == [("manifest",), ("--version",)]
+    instructions = integration.transport_instructions("mac", browser_guide_path=skill / "BROWSER.md")
+    assert "MACOS.md" in instructions
+    assert "bundle_id" in instructions
+    assert "Windows Integrity" not in instructions
+    integration.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("accessibility", "screen", "expected"),
+    [(True, True, None), (True, False, "屏幕录制"), (False, True, "辅助功能"), (False, False, "辅助功能、屏幕录制")],
+)
+def test_macos_permissions_are_checked_without_requesting_access(
+    accessibility: bool, screen: bool, expected: str | None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    library = SimpleNamespace(
+        AXIsProcessTrusted=lambda: accessibility,
+        CGPreflightScreenCaptureAccess=lambda: screen,
+    )
+    monkeypatch.setattr(integration_module.ctypes, "CDLL", lambda _: library)
+    if expected:
+        with pytest.raises(CuaIntegrationError, match=expected):
+            integration_module._validate_macos_permissions()
+    else:
+        integration_module._validate_macos_permissions()
