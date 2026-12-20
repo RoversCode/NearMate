@@ -489,6 +489,8 @@ def _normalize_activity_id(activity_id: str) -> str:
     normalized_activity_id = activity_id.strip()
     if (
         not normalized_activity_id
+        or normalized_activity_id in {".", ".."}
+        or any(part in normalized_activity_id for part in ("/", "\\", "\x00"))
         or Path(normalized_activity_id).name != normalized_activity_id
     ):
         raise ValueError("Activity 编号不能作为安全的任务目录名")

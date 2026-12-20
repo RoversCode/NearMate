@@ -76,6 +76,7 @@ def test_apply_execution_configuration_maps_asr_and_keeps_lightweight_models_on_
 
     monkeypatch.delenv("NEARMATE_PACKAGED", raising=False)
     monkeypatch.delenv("NEARMATE_RUNTIME_PROFILE", raising=False)
+    monkeypatch.setattr("companion.core.runtime_profile.default_runtime_profile", lambda: "cuda")
     config_path = tmp_path / "execution-config.json"
     config_path.write_text(
         json.dumps(
@@ -185,6 +186,7 @@ def test_probe_execution_capabilities_probes_all_backends_in_unpinned_source_mod
 
     monkeypatch.delenv("NEARMATE_PACKAGED", raising=False)
     monkeypatch.delenv("NEARMATE_RUNTIME_PROFILE", raising=False)
+    monkeypatch.setattr("companion.core.runtime_profile.default_runtime_profile", lambda: "cuda")
     monkeypatch.setattr(execution_probe, "probe_backend", fake_probe_backend)
 
     execution_probe.probe_execution_capabilities()

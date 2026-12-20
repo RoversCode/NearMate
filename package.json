@@ -36,8 +36,11 @@
     "console:typecheck": "pnpm --filter virtual-companion-control-console run typecheck",
     "console:build": "pnpm --filter virtual-companion-control-console run build",
     "livekit:dev": "node scripts/livekit-dev.mjs",
-    "backend:test": ".venv\\Scripts\\python.exe -m pytest backend\\tests",
-    "backend:core": "node scripts/backend-core-dev.mjs"
+    "backend:test": "uv run --no-sync python -m pytest backend/tests",
+    "backend:core": "node scripts/backend-core-dev.mjs",
+    "python:install:macos": "uv sync --frozen --python 3.12.13 --managed-python --extra dev",
+    "macos:setup": "node scripts/macos.mjs setup",
+    "macos:build": "node scripts/macos.mjs build"
   },
   "devDependencies": {
     "knip": "^6.25.0"

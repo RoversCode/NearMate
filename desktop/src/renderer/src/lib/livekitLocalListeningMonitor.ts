@@ -36,6 +36,9 @@ export class LiveKitLocalListeningMonitor implements LocalListeningMonitor {
   private analyser: AudioAnalyser | null = null;
   private currentTrack: unknown = null;
   private frameId: number | null = null;
+  // ProMotion 显示器可能每秒回调 120 次。收音提示只需 60 Hz，不改变音频采集或角色动画帧率。
+  private readonly volumeIntervalMs = globalThis.navigator?.platform?.startsWith("Mac") ? 1000 / 60 : 0;
+  private nextVolumeAt = 0;
   private lastVoiceAt = 0;
   private active = false;
   private onActiveChanged: ((active: boolean) => void) | null = null;
@@ -78,7 +81,7 @@ export class LiveKitLocalListeningMonitor implements LocalListeningMonitor {
 
     this.currentTrack = track;
     this.onActiveChanged = onActiveChanged;
-    this.frameId = this.requestFrame(timestamp => this.sample(timestamp));
+    this.frameId = this.requestFrame(this.sample);
   }
 
   /**
@@ -100,6 +103,7 @@ export class LiveKitLocalListeningMonitor implements LocalListeningMonitor {
     const analyser = this.analyser;
     this.analyser = null;
     this.currentTrack = null;
+    this.nextVolumeAt = 0;
     this.lastVoiceAt = 0;
 
     if (analyser) {
@@ -125,21 +129,28 @@ export class LiveKitLocalListeningMonitor implements LocalListeningMonitor {
    * Args:
    *   timestamp: 当前动画帧时间戳。
    */
-  private sample(timestamp: number): void {
-    if (!this.analyser) {
-      return;
+  private readonly sample = (timestamp: number): void => {
+    const analyser = this.analyser;
+    if (!analyser) return;
+    this.frameId = null;
+
+    // 容纳 rAF 时间戳的舍入，长时间挂起后不追赶旧帧。
+    if (timestamp + 0.5 >= this.nextVolumeAt) {
+      this.nextVolumeAt = timestamp + this.volumeIntervalMs;
+      const volume = analyser.calculateVolume();
+      if (Number.isFinite(volume) && volume >= this.attackThreshold) {
+        this.lastVoiceAt = timestamp;
+        this.setActive(true);
+      } else if (this.active && timestamp - this.lastVoiceAt >= this.releaseDelayMs) {
+        this.setActive(false);
+      }
     }
 
-    const volume = this.analyser.calculateVolume();
-    if (Number.isFinite(volume) && volume >= this.attackThreshold) {
-      this.lastVoiceAt = timestamp;
-      this.setActive(true);
-    } else if (this.active && timestamp - this.lastVoiceAt >= this.releaseDelayMs) {
-      this.setActive(false);
+    // 监听回调可能同步退订或接管另一条轨道。
+    if (this.analyser === analyser && this.frameId === null) {
+      this.frameId = this.requestFrame(this.sample);
     }
-
-    this.frameId = this.requestFrame(nextTimestamp => this.sample(nextTimestamp));
-  }
+  };
 
   /**
    * setActive 只在布尔状态真的变化时通知 Avatar runtime。

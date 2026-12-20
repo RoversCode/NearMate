@@ -1,4 +1,4 @@
-import { delimiter, join } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import type { AecSidecarSession } from "./aecSidecarTypes";
 
 /**
@@ -61,16 +61,24 @@ export function buildAecSidecarSpawnArgs(
  *
  * @param repoRoot 当前仓库根目录。
  * @param baseEnv 主进程已有环境变量。
+ * @param hostExecutable 开发运行时的宿主可执行文件路径。
  * @returns 追加开发态 sidecar 源码路径后的环境变量。
  */
 export function buildAecSidecarSpawnEnv(
   repoRoot: string,
-  baseEnv: NodeJS.ProcessEnv
+  baseEnv: NodeJS.ProcessEnv,
+  hostExecutable = process.execPath
 ): NodeJS.ProcessEnv {
   const sidecarSourcePath = join(repoRoot, "tools", "audio-aec-poc", "src");
 
+  // macOS 开发版 Electron 的权限说明可能与安装包不同。只传路径，让 Python 兼容二进制和 XML plist。
+  const hostPlist = /\.app\/Contents\/MacOS\/[^/]+$/.test(hostExecutable)
+    ? posix.join(posix.dirname(hostExecutable), "..", "Info.plist")
+    : undefined;
+
   return {
     ...baseEnv,
+    ...(hostPlist ? { NEARMATE_AUDIO_HOST_PLIST: hostPlist } : {}),
     PYTHONPATH: buildPythonPath(sidecarSourcePath, baseEnv["PYTHONPATH"])
   };
 }

@@ -5,13 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 from typing import Any, TYPE_CHECKING
 
 from companion.core.execution_config import read_execution_configuration
-from companion.core.runtime_profile import normalize_execution_selection
+from companion.core.runtime_profile import has_fixed_runtime_profile, normalize_execution_selection
 from companion.core.voice_setup_assets import sha256_file
 
 if TYPE_CHECKING:
@@ -83,7 +82,7 @@ class StreamVoxRuntimeConfiguration:
         raw_llama_backend = runtime_state.get("llama_backend")
         llama_backend = (
             raw_llama_backend
-            if raw_llama_backend in {"cuda", "vulkan", "cpu", None}
+            if raw_llama_backend in {"cuda", "vulkan", "metal", "cpu", None}
             else None
         )
         return cls(
@@ -206,10 +205,7 @@ def read_prepared_streamvox_voice(*, execution_config_path: Path, voice_setup_pa
     context_execution = context.get("execution")
     if context_execution != configured_execution:
         execution_matches_after_migration = False
-        if (
-            os.environ.get("NEARMATE_PACKAGED") == "1"
-            or os.environ.get("NEARMATE_RUNTIME_PROFILE")
-        ) and isinstance(context_execution, dict):
+        if has_fixed_runtime_profile() and isinstance(context_execution, dict):
             context_onnx_provider = context_execution.get("onnx_provider")
             context_llama_backend = context_execution.get("llama_backend")
             if isinstance(context_onnx_provider, str) and isinstance(context_llama_backend, str):
@@ -252,7 +248,7 @@ def read_prepared_streamvox_voice(*, execution_config_path: Path, voice_setup_pa
         raise RuntimeError("当前角色音色缓存不存在，请重新准备音色")
     selected_onnx_provider = configuration.selection.onnx_provider
     selected_llama_backend = configuration.selection.llama_backend
-    if os.environ.get("NEARMATE_PACKAGED") == "1" or os.environ.get("NEARMATE_RUNTIME_PROFILE"):
+    if has_fixed_runtime_profile():
         # 发行包升级会保留旧用户配置；只要角色缓存本身仍通过指纹校验，就迁移后端选择而不强迫用户重新下载模型。
         selected_onnx_provider, selected_llama_backend = normalize_execution_selection(
             selected_onnx_provider,

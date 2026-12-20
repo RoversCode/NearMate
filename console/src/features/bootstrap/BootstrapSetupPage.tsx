@@ -114,7 +114,7 @@ export function BootstrapSetupPage({
           </p>
           <div className="space-y-3 rounded-xl border p-4 text-sm leading-7">
             <p>
-              先发一句“你好，介绍一下你能怎么陪我工作”，确认角色能够回应。想用语音时，先到控制台“设置 → 声音与语音”检查麦克风，并确认 Windows 音量和输出设备，再使用唤醒或跟进模式开始说话。
+              先发一句“你好，介绍一下你能怎么陪我工作”，确认角色能够回应。想用语音时，先到控制台“设置 → 声音与语音”检查麦克风，并确认系统音量和输出设备，再使用唤醒或跟进模式开始说话。
             </p>
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               <a className="text-primary underline underline-offset-4" href={NEARMATE_HELP_LINKS.firstMessage} rel="noopener noreferrer" target="_blank">

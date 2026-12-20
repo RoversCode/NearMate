@@ -10,13 +10,15 @@ import numpy as np
 import soxr
 
 from audio_aec_poc.devices import SoundcardCapture
+from audio_aec_poc.macos_capture import CoreAudioCapture, SpeechDecimator
+from audio_aec_poc.session_transport import CaptureProfile, detect_capture_profile
 from audio_aec_poc.livekit_aec import LiveKitAecProcessor
 from audio_aec_poc.wav_writer import Pcm16WavWriter
 
 
 @dataclass(frozen=True)
 class PipelineConfig:
-    """描述一次 Windows AEC PoC 采集运行的核心配置。
+    """描述一次 AEC PoC 采集运行的核心配置。
 
     功能：集中保存采集时长、输出目录、内部采样率、clean 输出采样率、声道数和 AEC 预热时长，并提供业务级参数校验。
     核心入参：duration_seconds 是正式采集秒数，output_dir 是运行目录父目录，sample_rate 是内部 AEC 采样率，clean_output_sample_rate 是 mic_clean.wav 采样率，channels 是声道数，warmup_seconds 是正式落盘前的 AEC 收敛时间。
@@ -32,7 +34,7 @@ class PipelineConfig:
     sample_rate: int = 48000
     # clean 输出默认保存为 16kHz，方便主观试听并贴近多数 ASR/VAD 输入习惯。
     clean_output_sample_rate: int = 16000
-    # 当前 Windows AEC PoC 只验证单声道链路，避免多声道混音策略引入额外变量。
+    # 当前 AEC PoC 只验证单声道链路，避免多声道混音策略引入额外变量。
     channels: int = 1
     # 正式写入试听 WAV 前先让 AEC 持续接收 reference 和 mic，帮助自适应滤波器收敛到当前设备/房间。
     warmup_seconds: float = 2.0
@@ -374,7 +376,7 @@ def _write_manifest(
 
 def run_capture_pipeline(
     config: PipelineConfig,
-    capture_factory=SoundcardCapture,
+    capture_factory=None,
     aec_factory=LiveKitAecProcessor,
 ) -> PipelineResult:
     """执行一次固定 10ms 分帧的 AEC 采集管线。
@@ -387,6 +389,16 @@ def run_capture_pipeline(
     # 在任何外部资源创建前先校验配置，避免非法参数留下空目录或半成品文件。
     config.validate()
 
+    if capture_factory is None:
+        capture_factory = (
+            CoreAudioCapture if detect_capture_profile() is CaptureProfile.MACOS_CORE_AUDIO else SoundcardCapture
+        )
+    decimator = (
+        SpeechDecimator()
+        if capture_factory is CoreAudioCapture
+        and (config.sample_rate, config.clean_output_sample_rate) == (48000, 16000)
+        else None
+    )
     # LiveKit AEC 固定使用 10ms 帧，因此每帧样本数由采样率除以 100 得出。
     frame_samples = config.sample_rate // 100
     # warmup_seconds 映射到 10ms 帧数，只喂给 AEC，不写入正式试听 WAV。
@@ -435,7 +447,9 @@ def run_capture_pipeline(
                 channels=config.channels,
                 frame_adjustments=frame_adjustments,
             )
-            aec.process_frame(reference_pcm16, microphone_pcm16)
+            warmup_pcm16 = aec.process_frame(reference_pcm16, microphone_pcm16)
+            if decimator is not None:
+                decimator.process(warmup_pcm16)
             warmup_frames_processed += 1
 
         # 主循环以固定帧数运行，保证输出时长由配置决定，而不是由设备偶发读取长度决定。
@@ -447,7 +461,7 @@ def run_capture_pipeline(
                 frame_adjustments=frame_adjustments,
             )
             clean_pcm16 = aec.process_frame(reference_pcm16, microphone_pcm16)
-            clean_output_pcm16 = resample_pcm16_mono(
+            clean_output_pcm16 = decimator.process(clean_pcm16) if decimator else resample_pcm16_mono(
                 clean_pcm16,
                 source_sample_rate=config.sample_rate,
                 target_sample_rate=config.clean_output_sample_rate,

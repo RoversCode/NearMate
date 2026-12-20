@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ControlSocket } from "./controlSocket";
+import { isMac } from "../../../../../shared/platformDefaults";
 import type { BackendEvent, ConnectionStatus, ReminderSettings } from "../types/events";
 import type { SettingsSnapshot } from "../types/settingsSnapshot";
 
@@ -51,7 +52,7 @@ const backendSettingsSnapshotFixture: SettingsSnapshot = {
 const sharedFallbackSettingsFixture: ReminderSettings = {
   show_speech_bubbles: true,
   followup_toggle_shortcut_enabled: true,
-  followup_toggle_shortcut: "CommandOrControl+Alt+Space",
+  followup_toggle_shortcut: isMac ? "Control+Alt+Space" : "CommandOrControl+Alt+Space",
   avatar_visibility_shortcut_enabled: true,
   avatar_visibility_shortcut: "CommandOrControl+Alt+P",
   selected_live2d_model_id: "DeepSeekChibi"

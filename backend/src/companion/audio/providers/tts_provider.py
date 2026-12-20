@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import time
 import os
+import sys
+import time
 import wave
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -13,10 +14,13 @@ from typing import Any
 import numpy as np
 
 from companion.audio.providers.base import TtsChunk
+from companion.audio.streamvox_engine import check_moss_backend, restore_confirmed_voice, streamvox_device
+from companion.audio.streamvox_inference_options import (
+    normalize_streamvox_inference_options as _normalize_inference_options,
+)
 from companion.audio.streamvox_models import resolve_streamvox_model_profile
 from companion.core.streamvox_runtime_config import read_prepared_streamvox_voice
 from companion.observability.logging_config import get_backend_logger
-
 
 logger = get_backend_logger(__name__)
 
@@ -58,7 +62,7 @@ class StreamVoxProviderConfig:
     device: str = "auto"
     # None 表示不显式传 llama_backend，由 StreamVox SDK 使用默认后端选择策略。
     llama_backend: str | None = None
-    # StreamVox make_prompt 需要的参考音频路径，通常来自 backend/ckpt/streamvox/Condition3.wav。
+    # StreamVox create_voice 需要的参考音频路径，通常来自 backend/ckpt/streamvox/Condition3.wav。
     reference_audio_path: Path | None = None
     # demo_role 是项目在每个 StreamVox 模型下维护的默认音色名；不同模型的同名角色由 StreamVox 自身隔离。
     role_name: str = DEFAULT_STREAMVOX_ROLE_NAME
@@ -117,6 +121,124 @@ def split_text_for_tts(text: str) -> list[str]:
     return segments
 
 
+def _initial_decode_rtf(engine: Any, duration_ms: float) -> float:
+    """从 StreamVox 3 的当前流统计中扣除一次性的文本和参考音预填充。"""
+    metrics = getattr(engine, "last_telemetry", None)
+    if metrics is None or duration_ms <= 0:
+        return 0.0
+    return max(0.0, metrics.first_chunk_ms - metrics.prefill_ms) / duration_ms
+
+
+@dataclass(frozen=True, slots=True)
+class _MacPlayout:
+    generation_id: str
+    until: float
+    decode_rtf: float
+    deficit_ms: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _MacPlaybackStart:
+    """估算开始播放前需要积累的 PCM。只在开头生效，不更改样本和播放速度。"""
+
+    model: str
+    text_length: int
+    first_ms: float
+    initial_rtf: float
+    previous_rtf: float
+    startup_ms: float
+    previous_deficit_ms: float | None = None
+
+    def needs_buffer(self) -> bool:
+        if self.model == "moss-tts-nano-onnx":
+            # MOSS 起步由 1 帧跳到 2、4 帧。空闲时立即交付，负载升高才等待第二包。
+            return self.startup_ms >= 0.36 * self.first_ms or self.previous_rtf >= 0.4
+        if self.model == "voxcpm2-gguf":
+            # 预填充较长，真正应该预警的是扣除预填充后单块的扩散和解码成本。
+            return self.initial_rtf >= 0.8 or self.previous_rtf >= 0.97 or self.startup_ms >= 3 * self.first_ms
+        # 语义预填充是一次性开销。Breeze 首包只需做一次主干增量计算，
+        # 因此需要在用时超过首包长度时较早观察第二包。
+        is_s2 = self.model == "s2-pro-4b-gguf"
+        if self.model == "breeze-tts-2-gguf" and self.text_length >= 16 and self.startup_ms > self.first_ms * 1.15:
+            return True
+        if self.previous_deficit_ms == 0 and 0 < self.previous_rtf < 0.90 and 0 < self.initial_rtf < 0.85:
+            return False
+        prefill_ms = 115 if is_s2 else 50
+        long_sentence_at_risk = self.initial_rtf >= 0.77 if is_s2 else self.startup_ms >= self.first_ms * 0.88
+        return (
+            self.initial_rtf >= 0.87
+            or (self.previous_rtf >= 0.96 and self.initial_rtf >= 0.80)
+            or (self.text_length >= 24 and long_sentence_at_risk)
+            or self.startup_ms > self.first_ms + prefill_ms
+        )
+
+    def ready(self, count: int, decode_ms: float, total_ms: float, latest_ms: float) -> bool:
+        # 排除首包预热。上一句已经较慢时，单次快速分包不一定代表负载恢复。
+        # 将上一句与首包的测量各视为一次观测，随新包到达逐渐降低其影响。
+        ratio = decode_ms / (total_ms - self.first_ms)
+        if self.model == "voxcpm2-gguf":
+            # 单包为 160 ms。起步接近或低于播放速度时，再观察两包以抵御
+            # 短时的 Metal 调度抖动，持续落后时补足预计的整句差额。
+            if ratio < 0.9:
+                return True
+            duration_ms = min(45000, 320 + 145 * self.text_length)
+            reserve_ms = duration_ms * (1 - 1 / max(1.0, ratio))
+            return count >= 4 and total_ms >= reserve_ms + latest_ms / 2
+        if self.model == "moss-tts-nano-onnx" and count == 2:
+            # 前两包只有 240 ms。生成 320 ms 的第一块稳态语音需要接近或超过
+            # 这段余量时，再观察一次，避免第三包之前出现短暂的停顿。
+            return ratio < 0.5 and self.startup_ms < self.first_ms * 0.43 and self.previous_rtf < 0.5
+        if (
+            self.model == "breeze-tts-2-gguf"
+            and self.text_length >= 24
+            and self.startup_ms >= self.first_ms * 1.5
+            and (count < 4 or total_ms < 3 * self.first_ms)
+        ):
+            # 新版稳态每块一帧，按已积累的时间判断，避免包数相同但余量减半。
+            return False
+        sustained_s2 = self.model == "s2-pro-4b-gguf" and self.text_length >= 16
+        if sustained_s2 and ratio >= 0.78:
+            # SDK 3 的首块有五帧，第二块三帧。观察到第一块稳态的四帧
+            # 即可估速，过渡块的生成时间无法代表后半句。
+            if (count < 3 or latest_ms < 0.7 * self.first_ms) and (
+                not self.previous_rtf or self.previous_rtf >= 0.98
+            ):
+                return False
+            if count < 3 and ratio >= 0.90:
+                return False
+            # 上一段和当前段都接近实时，长句后半段的调度停顿可能耗尽第三包的余量。
+            if count < 4 and self.text_length >= 24 and self.previous_rtf >= 0.94 and ratio >= 0.88:
+                return False
+        if self.previous_rtf >= 0.96 and self.initial_rtf >= 0.8 and ratio >= 0.78:
+            if count == 2 and self.previous_rtf >= 1 and self.initial_rtf >= 0.90:
+                return False
+            previous = min(self.previous_rtf, 1.25)
+            ratio = (ratio * (count - 1) + previous + self.initial_rtf) / (count + 1)
+        # 每个汉字约占 200 ms，仅作为流式合成尚不知道总时长时的估计。
+        # 若生成慢于播放，先补足预计差额，并留出下一包和短暂调度波动的时间。
+        duration_ms = min(45000, 320 + 195 * self.text_length)
+        # 上一句的实际最大缺口比按整句实时率外推更准确。模型维持在实时附近
+        # 且已经收到稳态包时，覆盖预计剩余耗时、历史缺口和一包调度波动即可。
+        if sustained_s2 and count >= 3 and latest_ms >= self.first_ms * 0.7 and (
+            self.previous_deficit_ms is not None or not self.previous_rtf
+        ):
+            remaining_ms = max(0.0, duration_ms - total_ms)
+            deficit_ms = remaining_ms * max(0.0, ratio - 1.0)
+            if self.previous_deficit_ms is not None:
+                # 按当前生成速度恢复的程度减小历史余量，避免一次系统停顿影响后续多轮。
+                history = self.previous_deficit_ms * min(1.0, max(0.0, (ratio - 0.85) / 0.15))
+                deficit_ms = max(deficit_ms, min(history, 1000.0))
+            return total_ms >= latest_ms + 60 + deficit_ms
+        safe_ratio = max(1.0, ratio + 0.05)
+        reserve_ms = duration_ms * (1 - 1 / safe_ratio)
+        if self.text_length >= 16 and self.previous_rtf >= 1 and self.initial_rtf >= 0.86 and ratio >= 0.90:
+            # 上一轮已慢于实时、本轮也没有明显恢复。仅由历史推断的余量不超过
+            # 一秒。当前实测明显更慢时仍需补足整句的预计差额。
+            busy_ratio = min(1.25, self.previous_rtf + 0.16)
+            reserve_ms = max(reserve_ms, min(1000, duration_ms * (1 - 1 / busy_ratio)))
+        return total_ms >= latest_ms + 45 + reserve_ms
+
+
 class StreamVoxTtsProvider:
     """把文本句段转换为 StreamVox 流式音频块。"""
 
@@ -139,6 +261,7 @@ class StreamVoxTtsProvider:
 
         # engine 生命周期锁保证模型切换不会关闭仍在流式推理中的底层引擎。
         self._engine_lock = RLock()
+        self._mac_playout: _MacPlayout | None = None
         # 配置集中保存，避免 stream_segment 每次重复声明模型、语言和音色策略。
         self.config = config or StreamVoxProviderConfig()
         # generation 检查用于插话打断；未传入时默认当前 generation 始终有效。
@@ -207,15 +330,24 @@ class StreamVoxTtsProvider:
                     raise RuntimeError("当前角色缓存目录不存在，请先完成语音配置")
                 if active_config.onnx_provider not in {"cuda", "directml", "cpu"}:
                     raise RuntimeError("正式语音需要明确确认 ONNX 执行方式")
-                os.environ["STREAMVOX_HOME"] = str(active_config.voice_directory.resolve())
                 created_engine = TTSEngine(
                     model=str(model_directory),
-                    device=active_config.device,
+                    voice_store_dir=prepared.voice_directory / "voices",
+                    device=streamvox_device(prepared.onnx_provider, prepared.llama_backend),
                     llama_backend=_streamvox_llama_backend_arg(active_config.llama_backend),
                     onnx_provider=active_config.onnx_provider,
                     verify_model_sha256=True,
                 )
                 engine_source = "constructed"
+            try:
+                check_moss_backend(created_engine, active_config.model, active_config.llama_backend)
+                if engine_source == "constructed":
+                    restore_confirmed_voice(
+                        created_engine, prepared.voice_directory, prepared.role_name, prepared.context,
+                    )
+            except BaseException:
+                created_engine.shutdown()
+                raise
         else:
             created_engine = engine
             engine_source = "injected"
@@ -277,7 +409,7 @@ class StreamVoxTtsProvider:
         """
 
         # roles 是外部 SDK 返回值，统一转成普通字符串列表，避免前端收到 tuple 或其它可迭代对象。
-        return [str(role) for role in self._engine.list_roles()]
+        return [str(role) for role in self._engine.list_voices()]
 
     def ensure_default_role(self) -> str:
         """确保当前模型下存在默认持久音色。
@@ -307,8 +439,9 @@ class StreamVoxTtsProvider:
         """
 
         normalized_requested_role_name = (requested_role_name or "").strip()
-        roles = [str(role) for role in engine.list_roles()]
+        roles = [str(role) for role in engine.list_voices()]
         if normalized_requested_role_name and normalized_requested_role_name in roles:
+            self._prepare_streaming_role(engine, normalized_requested_role_name)
             logger.info(
                 "StreamVox prompt initialized role_name=%s reference_audio_path=%s source=requested_existing elapsed_ms=%.2f",
                 normalized_requested_role_name,
@@ -334,6 +467,14 @@ class StreamVoxTtsProvider:
             config=self._config_with_role_name(config, DEFAULT_STREAMVOX_ROLE_NAME),
         )
 
+    @staticmethod
+    def _prepare_streaming_role(engine, role_name: str) -> None:
+        """在角色切换时恢复本地参考前缀，避免第一句话才去加载音色缓存。"""
+        if sys.platform == "darwin":
+            prepare = getattr(engine, "preload_voice", None)
+            if callable(prepare):
+                prepare(role_name)
+
     def _create_requested_role_for_engine(
         self,
         *,
@@ -356,8 +497,8 @@ class StreamVoxTtsProvider:
         if config.reference_audio_path is None or not normalized_prompt_text:
             raise ValueError("创建角色卡 StreamVox 音色需要 reference_audio_path 和 prompt_text")
         prompt_started_at = time.perf_counter()
-        engine.make_prompt(
-            role_name=requested_role_name,
+        engine.create_voice(
+            voice_id=requested_role_name,
             audio_path=str(config.reference_audio_path),
             prompt_text=normalized_prompt_text,
             persist=True,
@@ -384,8 +525,9 @@ class StreamVoxTtsProvider:
 
         # prompt 初始化是启动路径的关键耗时，单独计时便于定位默认音色首次构建成本。
         prompt_started_at = time.perf_counter()
-        roles = [str(role) for role in engine.list_roles()]
+        roles = [str(role) for role in engine.list_voices()]
         if config.role_name in roles:
+            self._prepare_streaming_role(engine, config.role_name)
             prompt_elapsed_ms = (time.perf_counter() - prompt_started_at) * 1000
             logger.info(
                 "StreamVox prompt initialized role_name=%s reference_audio_path=%s source=existing elapsed_ms=%.2f",
@@ -400,8 +542,8 @@ class StreamVoxTtsProvider:
             # 这是运行态缺少已准备素材，而不是调用参数格式错误；上层统一按
             # RuntimeError 将它转成可恢复的配置阻断。
             raise RuntimeError("当前角色音色尚未准备：创建 StreamVox 默认音色需要 reference_audio_path")
-        engine.make_prompt(
-            role_name=config.role_name,
+        engine.create_voice(
+            voice_id=config.role_name,
             audio_path=str(config.reference_audio_path),
             prompt_text=config.prompt_text,
             persist=True,
@@ -478,7 +620,7 @@ class StreamVoxTtsProvider:
         normalized_role_name = role_name.strip()
         if not normalized_role_name:
             raise ValueError("StreamVox role_name must not be blank")
-        return self._engine.del_roles(normalized_role_name)
+        return self._engine.delete_voices(normalized_role_name)
 
     def create_role(self, *, role_name: str, audio_path: Path, prompt_text: str) -> dict[str, Any]:
         """在当前模型下创建可复用角色。
@@ -506,8 +648,8 @@ class StreamVoxTtsProvider:
 
         # 自定义角色是长期可复用资产，必须 persist=True，正式聊天和试听才能只传 role_name 保持低首包延迟。
         prompt_started_at = time.perf_counter()
-        self._engine.make_prompt(
-            role_name=normalized_role_name,
+        self._engine.create_voice(
+            voice_id=normalized_role_name,
             audio_path=str(audio_path),
             prompt_text=normalized_prompt_text,
             persist=True,
@@ -551,7 +693,7 @@ class StreamVoxTtsProvider:
         try:
             for audio_chunk in self._engine.stream(
                 normalized_text,
-                role_name=normalized_role_name,
+                voice=normalized_role_name,
                 track_performance=self.config.track_performance,
                 **inference_kwargs,
             ):
@@ -605,9 +747,9 @@ class StreamVoxTtsProvider:
         normalized_role_name = role_name.strip()
         if not normalized_role_name:
             raise ValueError("StreamVox role_name must not be blank")
-        get_prompt_data = getattr(self._engine, "get_prompt_data", None)
+        get_prompt_data = getattr(self._engine, "get_voice", None)
         if not callable(get_prompt_data):
-            raise ValueError("StreamVox engine does not support get_prompt_data")
+            raise ValueError("StreamVox engine does not support get_voice")
         return get_prompt_data(normalized_role_name)
 
     def switch_config(
@@ -675,7 +817,7 @@ class StreamVoxTtsProvider:
                 voice_directory=prepared.voice_directory,
                 onnx_provider=prepared.onnx_provider,
                 llama_backend=prepared.llama_backend,
-                device="cpu" if prepared.onnx_provider == "cpu" else "gpu",
+                device=streamvox_device(prepared.onnx_provider, prepared.llama_backend),
             )
         elif normalized_model != self.config.model:
             raise RuntimeError("跨模型切换需要先完成新模型的语音配置")
@@ -684,6 +826,7 @@ class StreamVoxTtsProvider:
 
         with self._engine_lock:
             # 模型切换沿用已确认的角色绑定，避免用模型名猜测另一份缓存。
+            self._mac_playout = None
             if normalized_model != self.config.model:
                 normalized_role_name = preflight_role_name
             if not normalized_role_name:
@@ -757,7 +900,7 @@ class StreamVoxTtsProvider:
             # StreamVox 原生返回 numpy waveform chunk；provider 负责转换为网关可发送的 PCM16 字节。
             stream = self._engine.stream(
                 text,
-                role_name=self._role_name,
+                voice=self._role_name,
                 track_performance=self.config.track_performance,
                 **self._stream_inference_kwargs(),
             )
@@ -772,6 +915,32 @@ class StreamVoxTtsProvider:
             audio_chunk_count = 0
             # 没有真实音频时保留零值，保证空流的结束日志也能稳定生成。
             first_audio_elapsed_ms = 0.0
+            buffered: list[TtsChunk] | None = None
+            backends = getattr(self._engine, "actual_backends", {})
+            apple_stream = sys.platform == "darwin" and (
+                (
+                    self.config.model in {"s2-pro-4b-gguf", "breeze-tts-2-gguf", "voxcpm2-gguf"}
+                    and bool(backends.get("mlx"))
+                )
+                or (self.config.model == "moss-tts-nano-onnx" and backends.get("llama") == "metal")
+            )
+            # 同一轮回答可包含多个句段，只有开头需要建立播放余量。仅记住上一段
+            # 已交付 PCM 的预计结束时刻，不缓存音频，取消或换代后不能复用旧余量。
+            previous, self._mac_playout = self._mac_playout, None
+            playout_until = previous.until if previous and previous.generation_id == generation_id else 0.0
+            generated_ms = 0.0
+            deficit_ms = 0.0
+            start_policy = None
+            buffered_ms = 0.0
+            startup_ms = 0.0
+            qwen_cpu = (
+                sys.platform == "darwin"
+                and self.config.llama_backend == "cpu"
+                and self.config.model in {"qwen3-tts-clone-0.6b-gguf", "qwen3-tts-clone-1.7b-gguf"}
+            )
+            check_playback_rate = qwen_cpu or (
+                sys.platform == "darwin" and self.config.model in {"s2-pro-4b-gguf", "voxcpm2-gguf", "breeze-tts-2-gguf"}
+            )
             for audio_chunk in stream:
                 chunk_received_at = time.perf_counter()
                 raw_chunk_index += 1
@@ -783,9 +952,30 @@ class StreamVoxTtsProvider:
                 current_pcm16 = _float_audio_to_pcm16(audio_chunk)
                 if not current_pcm16:
                     continue
+                duration_ms = len(current_pcm16) * 1000 / (2 * self._sample_rate)
+                if apple_stream and audio_chunk_count:
+                    elapsed_ms = (chunk_received_at - segment_started_at) * 1000
+                    deficit_ms = max(deficit_ms, elapsed_ms - first_audio_elapsed_ms - generated_ms)
+                generated_ms += duration_ms
 
                 if audio_chunk_count == 0:
                     first_audio_elapsed_ms = (chunk_received_at - segment_started_at) * 1000
+                    startup_ms = first_audio_elapsed_ms
+                    if apple_stream:
+                        start_policy = _MacPlaybackStart(
+                            model=self.config.model,
+                            text_length=len(text),
+                            first_ms=duration_ms,
+                            startup_ms=first_audio_elapsed_ms,
+                            initial_rtf=_initial_decode_rtf(self._engine, duration_ms),
+                            previous_rtf=previous.decode_rtf if previous else 0.0,
+                            previous_deficit_ms=previous.deficit_ms if previous else None,
+                        )
+                        if chunk_received_at >= playout_until and start_policy.needs_buffer():
+                            buffered = []
+                    elif check_playback_rate and first_audio_elapsed_ms > duration_ms + (0 if qwen_cpu else 250):
+                        # Qwen 首包要扣除声码器的四帧预读，CPU 模式下多备一块再开始播放。
+                        buffered = []
                     logger.info(
                         "StreamVox 首个音频块已生成，generation_id=%s，文本长度=%s，耗时=%.2f毫秒，原始chunk序号=%s",
                         generation_id,
@@ -794,15 +984,57 @@ class StreamVoxTtsProvider:
                         raw_chunk_index,
                     )
 
-                # 非空音频块一到就立即产出，保证首包流式体验不被 final 标记策略阻塞。
                 has_audio = True
                 audio_chunk_count += 1
-                yield TtsChunk(
+                chunk = TtsChunk(
                     generation_id=generation_id,
                     pcm16=current_pcm16,
                     sample_rate=self._sample_rate,
                     is_final=False,
                 )
+                if buffered is None:
+                    if apple_stream:
+                        playout_until = max(playout_until, chunk_received_at) + duration_ms / 1000
+                    yield chunk
+                else:
+                    buffered.append(chunk)
+                    buffered_ms += duration_ms
+                    if len(buffered) < 2:
+                        continue
+                    decode_ms = (chunk_received_at - segment_started_at) * 1000 - startup_ms
+                    if start_policy is not None:
+                        ready_to_play = start_policy.ready(len(buffered), decode_ms, buffered_ms, duration_ms)
+                    elif qwen_cpu:
+                        # Qwen 的前两包仅有三帧和四帧，稳定阶段每包六帧。起步明显
+                        # 较慢时从第三包开始实测持续速度，避免按四帧的耗时误判。
+                        startup_ms += decode_ms
+                        ready_to_play = decode_ms <= 6 * 80 and startup_ms <= 1100
+                        if not ready_to_play:
+                            start_policy = _MacPlaybackStart(
+                                model=self.config.model,
+                                text_length=len(text),
+                                first_ms=buffered_ms,
+                                startup_ms=startup_ms,
+                                initial_rtf=0.0,
+                                previous_rtf=0.0,
+                            )
+                    else:
+                        # 原始 GGUF 路径持续过慢时保留整句保护，冷启动后恢复正常则立即交付。
+                        ready_to_play = len(buffered) == 2 and decode_ms <= duration_ms
+                    if ready_to_play:
+                        playout_until = chunk_received_at + buffered_ms / 1000
+                        for ready in buffered:
+                            if not self._is_generation_active(generation_id):
+                                return
+                            yield ready
+                        buffered = None
+
+            if buffered:
+                playout_until = time.perf_counter() + buffered_ms / 1000
+                for chunk in buffered:
+                    if not self._is_generation_active(generation_id):
+                        return
+                    yield chunk
 
             segment_total_ms = (time.perf_counter() - segment_started_at) * 1000
             logger.info(
@@ -826,6 +1058,16 @@ class StreamVoxTtsProvider:
             if not self._is_generation_active(generation_id):
                 return
 
+            if apple_stream and start_policy is not None:
+                # 首包的文本预填充不能当作持续开销。极短句的尾包不足以估算后续速度。
+                tail_ms = generated_ms - start_policy.first_ms
+                decode_ms = (chunk_received_at - segment_started_at) * 1000 - first_audio_elapsed_ms
+                self._mac_playout = _MacPlayout(
+                    generation_id=generation_id,
+                    until=playout_until,
+                    decode_rtf=decode_ms / tail_ms if tail_ms >= 500 else 0.0,
+                    deficit_ms=deficit_ms if tail_ms >= 500 else None,
+                )
             # 独立 final marker 表示 segment 结束；音频块本身保持非 final，避免为了标记结尾延迟首包。
             yield TtsChunk(
                 generation_id=generation_id,
@@ -898,8 +1140,8 @@ def _normalize_llama_backend(value: str | None) -> str | None:
     if not normalized_value:
         return None
 
-    if normalized_value not in {"cuda", "vulkan", "cpu"}:
-        raise ValueError("StreamVox llama_backend must be cuda, vulkan, cpu or null")
+    if normalized_value not in {"cuda", "vulkan", "metal", "cpu"}:
+        raise ValueError("StreamVox llama_backend must be cuda, vulkan, metal, cpu or null")
     return normalized_value
 
 
@@ -937,60 +1179,6 @@ def _normalize_streamvox_seed(value: Any) -> int | None:
     if value < 0:
         raise ValueError("StreamVox seed must be greater than or equal to 0")
     return value
-
-
-def _normalize_inference_options(model: str, inference_options: dict[str, Any] | None) -> dict[str, Any]:
-    """按模型族归一化 StreamVox 推理参数。
-
-    Args:
-        model: 当前 StreamVox 模型名。
-        inference_options: 控制台提交的模型族专属参数。
-
-    Returns:
-        可传给 StreamVox SDK 的参数字典。
-    """
-
-    raw_options = inference_options or {}
-    family = resolve_streamvox_model_profile(model).family
-    if family == "qwen3":
-        language = str(raw_options.get("language", "chinese")).strip().lower() or "chinese"
-        icl = raw_options.get("icl", False)
-        supported_languages = {
-            "auto",
-            "chinese",
-            "english",
-            "japanese",
-            "korean",
-            "german",
-            "french",
-            "russian",
-            "portuguese",
-            "spanish",
-            "italian",
-        }
-        if language not in supported_languages:
-            raise ValueError("StreamVox qwen3 language is not supported")
-        if not isinstance(icl, bool):
-            raise ValueError("StreamVox qwen3 icl must be true or false")
-        return {"language": language, "icl": icl}
-
-    if family == "moss":
-        mode = raw_options.get("mode", 0)
-        if mode not in {0, 1}:
-            raise ValueError("StreamVox moss mode must be 0 or 1")
-        return {"mode": mode}
-
-    if family == "voxcpm2":
-        mode = raw_options.get("mode", 1)
-        if mode not in {1, 2, 3}:
-            raise ValueError("StreamVox voxcpm2 mode must be 1, 2 or 3")
-        normalized_options: dict[str, Any] = {"mode": mode}
-        control_text = str(raw_options.get("control_text", "")).strip()
-        if mode == 1 and control_text:
-            normalized_options["control_text"] = control_text
-        return normalized_options
-
-    return {}
 
 
 def _pcm16_to_wav_bytes(*, pcm16: bytes, sample_rate: int) -> bytes:

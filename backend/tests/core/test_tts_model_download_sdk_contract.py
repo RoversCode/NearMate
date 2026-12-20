@@ -18,7 +18,7 @@ def pinned_download_fixture(tmp_path, monkeypatch):
     """仅替换远端获取，保留已安装 SDK 的复制、摘要校验和原子发布。"""
 
     import streamvox
-    import streamvox.pinned_download
+    import streamvox.assets.pinned_download
 
     model_id = 'qwen3-tts-clone-0.6b-gguf'
     snapshot = tmp_path / 'remote-snapshot'
@@ -33,7 +33,7 @@ def pinned_download_fixture(tmp_path, monkeypatch):
         'revision': 'a' * 40, 'manifest_sha256': sha256_file(manifest), 'size_bytes': weights.stat().st_size,
         'files': [{'path': 'ckpt/weights.bin', 'size_bytes': weights.stat().st_size, 'sha256': sha256_file(weights)}]}
     transport = Mock(return_value=snapshot)
-    monkeypatch.setattr(streamvox.pinned_download, 'download_pinned_snapshot', transport)
+    monkeypatch.setattr(streamvox.assets.pinned_download, 'download_pinned_snapshot', transport)
     engine = Mock(side_effect=AssertionError('纯文件下载不得建立语音引擎'))
     monkeypatch.setattr(streamvox, 'TTSEngine', engine)
     return {'model': pin, 'model_directory': str(tmp_path / 'models')}, snapshot, transport, engine

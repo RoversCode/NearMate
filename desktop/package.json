@@ -7,7 +7,7 @@
   "type": "module",
   "main": "dist-electron/main/index.js",
   "scripts": {
-    "dev": "set ELECTRON_RUN_AS_NODE=&& chcp 65001>nul && electron-vite dev",
+    "dev": "node scripts/runDev.mjs",
     "build": "electron-vite build",
     "package:unpacked": "electron-builder --dir --config electron-builder.yml",
     "preview": "electron-vite preview",

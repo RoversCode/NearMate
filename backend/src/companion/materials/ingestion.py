@@ -12,7 +12,7 @@ from companion.materials.models import (
     MaterialNodeKind,
     MaterialRejectionReason,
 )
-from companion.materials.type_registry import MATERIAL_TYPES
+from companion.materials.type_registry import MATERIAL_TYPES, is_macos_package_directory
 
 
 class MaterialIngestionService:
@@ -97,6 +97,8 @@ def _admission_result(
     if node.node_kind != expected_node_kind:
         return None, "not_regular_file"
     if expected_node_kind == "directory":
+        if is_macos_package_directory(path):
+            return None, "unsupported_extension"
         return "directory", None
     if not MATERIAL_TYPES.is_supported_path(path):
         return None, "unsupported_extension"

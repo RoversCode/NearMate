@@ -57,8 +57,8 @@ from companion.foreground_self_reflection.tool_policy import (
     SelfReflectionToolPolicy,
 )
 from companion.foreground_tools.external.windows_application_tool import (
-    WindowsApplicationForegroundTool,
-    is_windows_application_tool,
+    InstalledApplicationForegroundTool,
+    is_application_tool,
 )
 from companion.foreground_tools.recent_image.schemas import (
     load_recent_image_tool_catalog,
@@ -80,13 +80,13 @@ class ForegroundToolService:
         self,
         *,
         weather_tools: Any | None = None,
-        windows_application_tools: WindowsApplicationForegroundTool | None = None,
+        windows_application_tools: InstalledApplicationForegroundTool | None = None,
     ) -> None:
         """初始化 foreground 工具服务。
 
         Args:
             weather_tools: 可选天气工具集合，负责天气类工具声明与执行。
-            windows_application_tools: 可选真实 Windows 应用启动 Adapter；为空时仍保留稳定 Schema。
+            windows_application_tools: 可选真实应用启动 Adapter；为空时仍保留稳定 Schema。
 
         Returns:
             无。
@@ -94,7 +94,7 @@ class ForegroundToolService:
 
         self._weather_tools = weather_tools
         self._windows_application_tools = (
-            windows_application_tools or WindowsApplicationForegroundTool(service=None)
+            windows_application_tools or InstalledApplicationForegroundTool(service=None)
         )
 
     def tool_schemas(
@@ -294,7 +294,7 @@ class ForegroundToolService:
             if name in weather_tool_names:
                 return self._weather_tools.execute(name, arguments)
 
-        if is_windows_application_tool(name):
+        if is_application_tool(name):
             return self._windows_application_tools.execute(
                 name,
                 arguments,
@@ -322,7 +322,7 @@ class ForegroundToolService:
             return 1.0
         if metadata.family_id == "weather":
             return 5.0
-        if is_windows_application_tool(name):
+        if is_application_tool(name):
             return 4.0
         if metadata.latency_class == ToolLatencyClass.INSTANT:
             return 1.0

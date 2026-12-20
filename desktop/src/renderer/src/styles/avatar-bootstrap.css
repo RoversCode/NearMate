@@ -21,6 +21,27 @@
   line-height: 1.55;
 }
 
+/* Retina 默认角色的面部靠近脚部气泡，首次设置将按钮和说明并排。 */
+.avatar-bootstrap-bubble[data-compact="true"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 13px 14px;
+  gap: 10px;
+  border-radius: 18px;
+}
+
+.avatar-bootstrap-bubble[data-compact="true"] p {
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+@media (max-width: 286px) {
+  .avatar-bootstrap-bubble[data-compact="true"] {
+    grid-template-columns: 1fr;
+  }
+}
+
 .avatar-bootstrap-actions {
   display: flex;
   justify-content: flex-end;

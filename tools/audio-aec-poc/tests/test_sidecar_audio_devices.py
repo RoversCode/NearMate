@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -10,6 +11,12 @@ from audio_aec_poc.capture_format import normalize_capture_audio, soundcard_capt
 from audio_aec_poc.devices import SoundcardCapture
 from audio_aec_sidecar.config import SidecarConfig
 from audio_aec_sidecar.main import build_parser, _config_from_args
+
+
+@pytest.fixture
+def wasapi(monkeypatch):
+    """Exercise the WASAPI format contract on every CI host, without changing global sys.platform."""
+    monkeypatch.setattr("audio_aec_poc.capture_format.sys", SimpleNamespace(platform="win32"))
 
 
 class FakeRecorder:
@@ -313,6 +320,7 @@ def test_soundcard_capture_falls_back_when_default_microphone_format_fails(capsy
 
 
 @pytest.mark.parametrize("native_channels", [2, 4])
+@pytest.mark.usefixtures("wasapi")
 def test_soundcard_capture_preserves_voice_when_mono_wasapi_open_succeeds_with_noise(native_channels: int) -> None:
     """单声道打开成功也可能产生噪声，必须采集原生声道并混成业务单声道。"""
 
@@ -346,6 +354,7 @@ def test_soundcard_capture_preserves_voice_when_mono_wasapi_open_succeeds_with_n
     np.testing.assert_array_equal(reference_frame[:, 0], np.mean(reference_audio, axis=1))
 
 
+@pytest.mark.usefixtures("wasapi")
 def test_soundcard_capture_uses_selected_sounddevice_for_native_mono_microphone() -> None:
     """真单声道麦克风改用同一设备的 sounddevice，不强迫驱动伪装双声道。"""
 
@@ -375,6 +384,7 @@ def test_soundcard_capture_uses_selected_sounddevice_for_native_mono_microphone(
 
 
 @pytest.mark.parametrize("audio_device_mode", ["manual", "system_default"])
+@pytest.mark.usefixtures("wasapi")
 def test_soundcard_capture_preserves_selected_or_fallback_microphone_waveform(audio_device_mode: str) -> None:
     """手动设备和系统备用设备都应按自己的原生声道采集，不能悄悄改回默认麦克风。"""
 
@@ -400,6 +410,7 @@ def test_soundcard_capture_preserves_selected_or_fallback_microphone_waveform(au
     np.testing.assert_array_equal(frame[:, 0], np.mean(waveform, axis=1))
 
 
+@pytest.mark.usefixtures("wasapi")
 def test_soundcard_capture_rejects_native_mono_loopback_and_closes_microphone() -> None:
     """单声道 loopback 没有可靠的 sounddevice 替代，应报格式问题并释放已开麦克风。"""
 

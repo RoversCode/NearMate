@@ -30,7 +30,7 @@ def main() -> int:
     output_path = Path(arguments.output).expanduser().resolve(strict=False)
     if not input_path.is_file():
         raise FileNotFoundError(f"输入文件不存在：{input_path}")
-    if input_path == output_path:
+    if input_path == output_path or (output_path.exists() and output_path.samefile(input_path)):
         raise ValueError("输出文件不能覆盖输入文件")
     ffmpeg_path = shutil.which("ffmpeg")
     if ffmpeg_path is None:

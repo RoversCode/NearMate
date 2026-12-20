@@ -70,6 +70,13 @@ describe("AEC sidecar command", () => {
       .toEqual(["-I", "-B", "-X", "utf8", "-c", "from audio_aec_sidecar.main import main; main()"]);
   });
 
+  it("开发态传递 Electron 宿主的 Info.plist，供音频组件核对权限文案", () => {
+    const env = buildAecSidecarSpawnEnv(
+      "/NearMate", {}, "/dev folder/Electron.app/Contents/MacOS/Electron"
+    );
+    expect(env["NEARMATE_AUDIO_HOST_PLIST"]).toBe("/dev folder/Electron.app/Contents/Info.plist");
+  });
+
   it("buildAecSidecarSpawnEnv 会把 sidecar 源码路径放到 PYTHONPATH 最前面", () => {
     const sidecarSourcePath = join("G:\\repo", "tools", "audio-aec-poc", "src");
     const env = buildAecSidecarSpawnEnv("G:\\repo", { PYTHONPATH: "C:\\existing" });

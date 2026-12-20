@@ -216,6 +216,13 @@ class RuntimeReplacementTransaction:
 
         self.state = "committing"
         assistant_replacement: AssistantProcessReplacement | None = None
+        # 首次配置尚无旧助手，媒体工厂无法从稳定句柄取得客户端。已有会话热替换时
+        # 仍在发布新助手前重建媒体，让任何重建失败都能回滚到旧输入与旧助手。
+        first_media_session = (
+            self.realtime_input_candidate is not None
+            and self.assistant_process_candidate is not None
+            and not self.assistant_process_supervisor.has_published_target
+        )
         input_replacement: RealtimeInputRuntimeReplacement | None = None
 
         def mark_assistant_published(
@@ -277,7 +284,8 @@ class RuntimeReplacementTransaction:
                 if input_replacement is None:
                     raise RuntimeError("输入 Runtime 候选存在但 Owner 未返回交接结果")
                 self._realtime_input_published = True
-                await self.restart_livekit_media_session()
+                if not first_media_session:
+                    await self.restart_livekit_media_session()
 
             # 媒体启动会让出事件循环；期间换卡或到期必须阻止候选进入稳定句柄。
             if report_phase is not None:
@@ -336,6 +344,12 @@ class RuntimeReplacementTransaction:
         # 失败只能记录，不能让调用方回滚已经生效的持久化配置。
         self.state = "committed"
         await _finish_resource_work(self._retire_replaced_resources(input_replacement, assistant_replacement))
+        if first_media_session:
+            # 首次入房是提交后的预热，失败仍允许桌面端通过会话接口重新连接。
+            try:
+                await self.restart_livekit_media_session()
+            except Exception:
+                logger.exception("首次配置后的媒体预热失败，等待桌面端重新连接")
         return RuntimeReplacementResult(
             realtime_input_replaced=self._realtime_input_published,
             assistant_process_replaced=self._assistant_process_published,

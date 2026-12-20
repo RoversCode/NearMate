@@ -202,6 +202,8 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
      * 角色窗隐藏时同步隐藏面板，避免只隐藏 avatar 后留下孤儿 panel。
      */
     avatarWindow.on("hide", () => {
+      // macOS 可因遮挡或切换空间报告窗口不可见，不能把已展开的聊天当作主动收起。
+      if (process.platform === "darwin" && controller.getAvatarSummonMode() !== "hidden") return;
       panelWindow.hide();
       chatLifecycle.hideChat();
     });
@@ -250,6 +252,15 @@ export async function createShellRuntime(input: CreateShellRuntimeInput): Promis
       event.preventDefault();
       chatLifecycle.hideChat();
     });
+
+    if (process.platform === "darwin") {
+      // ⌘W 关闭当前侧栏不应销毁整套桌面壳和托盘。
+      panelWindow.on("close", event => {
+        if (input.isAppQuitting()) return;
+        event.preventDefault();
+        controller.closePanelFromUserRequest();
+      });
+    }
 
     // 系统最小化按隐藏处理，但不改变 renderer 生命周期，避免草稿丢失。
     const chatWindowMinimizeEvents = chatWindow as unknown as {

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Literal
@@ -21,6 +23,7 @@ from tokenizers import Tokenizer  # type: ignore
 MAX_HISTORY_TOKENS = 128
 _PAD_TOKEN = "[PAD]"
 _PUNCT_RE = re.compile(r"[，。？！,. ?!]")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,7 @@ class RealTextEouProvider:
         self._predict_probability = predict_probability
         self._session: ort.InferenceSession | None = None
         self._tokenizer: Tokenizer | None = None
+        self.uses_sme = False
 
         if self._predict_probability is not None:
             return
@@ -127,7 +131,28 @@ class RealTextEouProvider:
             from streamvox_runtime import initialize_nvidia_runtime
 
             initialize_nvidia_runtime(consumer="onnx_cuda", required=True)
-        self._session = ort.InferenceSession(str(model_path), providers=list(self.config.providers))
+        if sys.platform == "darwin" and self.config.providers == ("CPUExecutionProvider",):
+            try:
+                from companion.audio.apple.text_eou import create_sme_session
+
+                self._session = create_sme_session(model_path)
+            except Exception:
+                logger.warning("文本轮次检测无法启用 SME，继续使用原始计算图", exc_info=True)
+            if self._session is not None:
+                self.uses_sme = True
+                self._model_path = model_path
+                return
+        self._session = self._reference_session(model_path)
+
+    def _reference_session(self, model_path: Path):
+        options = {}
+        if sys.platform == "darwin" and self.config.providers == ("CPUExecutionProvider",):
+            session_options = ort.SessionOptions()
+            session_options.intra_op_num_threads = 6
+            session_options.inter_op_num_threads = 1
+            session_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            options["sess_options"] = session_options
+        return ort.InferenceSession(str(model_path), providers=list(self.config.providers), **options)
 
     def _resolve_tokenizer_file(self, model_dir: Path) -> Path:
         """解析 tokenizer.json 的真实文件路径。"""
@@ -156,7 +181,15 @@ class RealTextEouProvider:
             "input_ids": np.array([encoding.ids], dtype=np.int64),
             "attention_mask": np.array([encoding.attention_mask], dtype=np.int64),
         }
-        outputs = self._session.run(None, inputs)
+        try:
+            outputs = self._session.run(None, inputs)
+        except Exception:
+            if not self.uses_sme:
+                raise
+            logger.warning("文本轮次检测的 SME 计算失败，改用原始计算图重试", exc_info=True)
+            self._session = self._reference_session(self._model_path)
+            self.uses_sme = False
+            outputs = self._session.run(None, inputs)
         return float(_softmax(outputs[0]).flatten()[-1])
 
 

@@ -249,7 +249,7 @@ class WindowsApplicationGateway:
                     continue
         return int(win32gui.GetForegroundWindow()) == int(window_handle)
 
-    def launch(self, application: InstalledApplication) -> bool:
+    def launch(self, application: InstalledApplication, *, new_instance: bool = False) -> bool:
         """把规范启动目标直接交给 Windows Shell。
 
         Args:
@@ -259,6 +259,8 @@ class WindowsApplicationGateway:
             Shell 接受启动请求时返回真。
         """
 
+        # AppsFolder 没有通用的新实例开关。仍按原来的注册动作启动并由业务层验证。
+        del new_instance
         if not self.is_supported:
             return False
         shell_execute = ctypes.windll.shell32.ShellExecuteW

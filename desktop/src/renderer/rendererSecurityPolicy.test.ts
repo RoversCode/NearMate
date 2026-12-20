@@ -12,6 +12,9 @@ describe("renderer security policy", () => {
     expect(html).toContain('http-equiv="Content-Security-Policy"');
     expect(html).toContain("default-src 'self'");
     expect(html).toContain("object-src 'none'");
+    expect(html).toContain("frame-src 'none'");
+    expect(html).not.toContain("frame-ancestors");
+    expect(html).not.toContain("://[::1]:*");
     expect(html).toContain("connect-src 'self' data:");
     expect(html).toContain("ws://127.0.0.1:*");
     expect(html).toContain("wss:");

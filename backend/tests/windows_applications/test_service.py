@@ -110,7 +110,7 @@ class FakeWindowsGateway:
         self.focus_calls.append(window_handle)
         return self.focus_succeeded
 
-    def launch(self, application: InstalledApplication) -> bool:
+    def launch(self, application: InstalledApplication, *, new_instance: bool = False) -> bool:
         """记录 Shell 启动请求。"""
 
         self.launch_calls.append(application)
@@ -257,7 +257,7 @@ def test_stale_entry_refreshes_once_after_shell_rejection() -> None:
     class StaleEntryGateway(FakeWindowsGateway):
         """第一次拒绝旧入口，第二次只接受刷新后的入口。"""
 
-        def launch(self, application: InstalledApplication) -> bool:
+        def launch(self, application: InstalledApplication, *, new_instance: bool = False) -> bool:
             """记录入口，并模拟 Windows 只接受刷新后的注册目标。"""
 
             self.launch_calls.append(application)

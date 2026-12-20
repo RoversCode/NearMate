@@ -143,7 +143,9 @@ export function VoiceBindingSectionEditor({
           </div>
           <div className="space-y-1.5">
             <TextAreaField
-              description={'模型专属推理参数，使用 JSON 对象，例如 {"language":"chinese","icl":false}。'}
+              description={card.meta.voice_binding.streamvox_model === "breeze-tts-2-gguf"
+                ? 'Breeze TTS 2 可使用 instruction 控制语气，例如 {"instruction":"放慢语速，温和地说话"}。'
+                : '模型专属推理参数，使用 JSON 对象，例如 {"language":"chinese","icl":false}。'}
               label="模型专属推理参数（JSON）"
               onChange={onInferenceOptionsChange}
               value={inferenceOptionsText}

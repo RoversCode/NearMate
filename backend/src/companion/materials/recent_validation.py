@@ -11,6 +11,7 @@ from companion.filesystem.safety import (
     inspect_filesystem_node,
 )
 from companion.materials.models import MaterialNodeKind
+from companion.materials.type_registry import is_macos_package_directory
 
 
 RecentMaterialStatus = Literal[
@@ -48,6 +49,8 @@ def inspect_recent_material_path(
         return "unreadable"
 
     if snapshot.is_linked_or_reparse:
+        return "unsafe"
+    if snapshot.node_kind == "directory" and is_macos_package_directory(path):
         return "unsafe"
     if snapshot.node_kind != expected_node_kind:
         return "type_changed"

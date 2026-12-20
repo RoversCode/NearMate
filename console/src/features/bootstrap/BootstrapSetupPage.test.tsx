@@ -17,22 +17,32 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
  * Returns:
  *   网络调用记录，以及可注入一次性失败的测试状态。
  */
-function installService(confirmed = false, initialTask = createTtsTaskFixture()) {
+function installService(confirmed = false, initialTask = createTtsTaskFixture(), mac = false) {
   let configuration = createTtsConfigurationFixture(confirmed);
+  const capabilities = mac ? {
+    backends: [
+      { kind: "onnx", backend: "cpu", available: true },
+      { kind: "llama", backend: "metal", available: true },
+      { kind: "llama", backend: "cpu", available: true }
+    ],
+    recommendation: { onnx_provider: "cpu", llama_backend: "metal" }
+  } : ttsCapabilitiesFixture;
+  if (mac) configuration.model_directory = "/Users/测试/Library/Application Support/NearMate/streamvox/ckpts";
+  const models = mac ? ttsModelsFixture.map(item => ({ ...item, local_state: "downloaded" })) : ttsModelsFixture;
   let task = initialTask;
   const failures = { read: false, save: false, preview: false };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     let payload: unknown;
-    if (url.endsWith("/models")) payload = { provider: "local_streamvox", models: ttsModelsFixture, configured_model: task.model_id };
+    if (url.endsWith("/models")) payload = { provider: "local_streamvox", models, configured_model: task.model_id };
     else if (url.endsWith("/configuration")) {
       if (init?.method === "PUT") {
         if (failures.save) return new Response(JSON.stringify({ detail: "该目录不可写" }), { status: 409, headers: { "Content-Type": "application/json" } });
-        configuration = { ...JSON.parse(String(init.body)), capabilities: ttsCapabilitiesFixture, confirmed: true };
+        configuration = { ...JSON.parse(String(init.body)), capabilities, confirmed: true };
         task = createTtsTaskFixture();
       }
       payload = configuration;
-    } else if (url.endsWith("/probe")) payload = ttsCapabilitiesFixture;
+    } else if (url.endsWith("/probe")) payload = capabilities;
     else if (url.endsWith("/status")) {
       if (failures.read) throw new Error("本地服务暂时断开");
       payload = task;
@@ -70,6 +80,30 @@ function Journey({ initialStatus, warningMessage, onComplete = vi.fn() }: { init
 }
 
 describe("首次初始化分步引导", () => {
+  it("Mac 使用 Metal 和带空格的绝对路径，已安装的模型无需重新下载", async () => {
+    const { fetchMock } = installService(false, createTtsTaskFixture(), true);
+    render(<Journey />);
+    await screen.findByText("将使用 Apple Metal 加速语音");
+    const where = screen.getByLabelText("模型保存目录") as HTMLInputElement;
+    expect(where.value).toContain("Library/Application Support");
+    const next = screen.getByRole("button", { name: "使用此设置并继续" }) as HTMLButtonElement;
+    fireEvent.change(where, { target: { value: "D:\\models" } });
+    expect(next.disabled).toBe(true);
+    fireEvent.change(where, { target: { value: "/Volumes/外接磁盘/Voice Models" } });
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    await screen.findByText(/推荐用于实时对话/);
+    fireEvent.click(screen.getByRole("radio", { name: /MOSS/ }));
+    fireEvent.click(screen.getByRole("button", { name: "准备并试听" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/tasks"))).toBe(true));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/downloads"))).toBe(false);
+    const save = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(JSON.parse(String(save[1]?.body))).toMatchObject({
+      model_directory: "/Volumes/外接磁盘/Voice Models",
+      selection: { onnx_provider: "cpu", llama_backend: "metal" }
+    });
+  });
+
   it("五步进度共享名称，每次凭据屏只显示一家且不提前保存", async () => {
     const { fetchMock } = installService();
     const onSubmit = vi.fn().mockResolvedValue(false);

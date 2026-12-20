@@ -1,7 +1,7 @@
 import type { TtsModelDescriptor, TtsSetupTask } from "./bootstrap";
 
 /** 用户明确确认的本地 ONNX 与 llama.cpp 推理链执行方式。 */
-export type TtsExecutionSelection = { onnx_provider: "cuda" | "directml" | "cpu"; llama_backend: "cuda" | "vulkan" | "cpu" };
+export type TtsExecutionSelection = { onnx_provider: "cuda" | "directml" | "cpu"; llama_backend: "cuda" | "vulkan" | "metal" | "cpu" };
 type TtsBackendCapability = { kind: "onnx" | "llama"; backend: string; available: boolean; reason?: string | null; evidence?: unknown };
 export type TtsCapabilities = { backends: TtsBackendCapability[]; recommendation: TtsExecutionSelection };
 export type TtsConfiguration = { confirmed: boolean; selection: TtsExecutionSelection | null; model_directory: string; capabilities: TtsCapabilities | null };
@@ -28,7 +28,7 @@ export type TtsModelCatalog = { provider: string; models: TtsModelDescriptor[]; 
 function isTtsExecutionSelection(value: unknown): value is TtsExecutionSelection {
   if (!value || typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
-  return ["cuda", "directml", "cpu"].includes(String(item.onnx_provider)) && ["cuda", "vulkan", "cpu"].includes(String(item.llama_backend));
+  return ["cuda", "directml", "cpu"].includes(String(item.onnx_provider)) && ["cuda", "vulkan", "metal", "cpu"].includes(String(item.llama_backend));
 }
 
 /**

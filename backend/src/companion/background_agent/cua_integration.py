@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from ctypes import wintypes
@@ -18,11 +19,13 @@ from typing import Any
 import yaml
 from claude_agent_sdk.types import McpStdioServerConfig
 
+from companion.background_agent.executable_paths import bundled_macos_cua_binary
 from companion.observability.logging_config import get_backend_logger
 
 from cua_driver import EmbeddedCuaDriverHost, EmbeddedDriverConnection, get_binary_path
 
 
+_IS_MACOS = sys.platform == "darwin"
 CUA_SKILL_ID = "cua-driver"
 CUA_MCP_SERVER_NAME = "cua_driver"
 CUA_DRIVER_VERSION = "0.22.1"
@@ -153,6 +156,9 @@ class CuaIntegration:
 
         self._raise_if_cancelled(cancel_event)
         with self._lock:
+            # 宿主可能在相邻 Activity 之间被撤销权限，复用 Host 时也检查。
+            if _IS_MACOS:
+                _validate_macos_permissions()
             connection = self._connection
             host = self._host
             if host is None:
@@ -218,6 +224,13 @@ class CuaIntegration:
 
         browser_session = self.browser_cli_session_name(activity_id)
         guide_path = browser_guide_path.absolute()
+        platform_note = (
+            f"当前系统为 macOS，已检查宿主的辅助功能与屏幕录制授权。原生桌面操作请先 Read `{guide_path.with_name('MACOS.md')}`。"
+            "启动指定应用用 Computer MCP launch_app 的 bundle_id 或 name，不用 open 或 osascript 操控界面。"
+            "Chrome 或 Edge 的独立窗口拒绝后台 trusted 点击时，只有目标支持且不需要受信任输入时才可显式使用 DOM 点击，并重新观察结果。"
+            if _IS_MACOS
+            else "已检查 Windows Integrity 和 doctor。"
+        )
         return f"""当前 Activity 已连接同一个官方 Cua Driver Embedded Runtime。原生桌面操作和用户可见网页启动使用官方 Computer MCP 工具；Computer MCP Session 由 SDK transport 管理。页面自动化使用官方 Browser CLI，不调用 Browser MCP 工具。
 按用户想得到的结果选择工具，不要用关键词或固定步骤替代语义判断：
 1. 用户可见网页启动：用户只要求“打开网站”“打开这个链接给我看”时，调用 `{CUA_TOOL_PREFIX}launch_app` 打开日常默认浏览器，参数只传 `urls`。单纯打开 URL 时不得调用 `browser_prepare`，也不要在 Activity 结束时关闭这个作为交付结果的窗口；它应在 Activity 完成后保持打开。
@@ -230,7 +243,7 @@ class CuaIntegration:
 不要依赖上一次调用隐式继承 Browser CLI Session，也不要自行调用 `end_session`；Runner 会在 Activity 收口时结束该 CLI Session。默认浏览器不属于 Browser CLI Session，因此不会随它结束。
 MCP 与 CLI 只共享 Embedded Runtime 和 socket，transport-local Session 相互独立。不能在 MCP 与 CLI 之间传递或复用 Session、target、tab、ref 或其它状态，也不能在日常默认浏览器与 `{CUA_BROWSER_PROFILE_NAME}` 之间传递 Cookie、Session、tab、ref 或登录态。Browser 自动化使用 `isolated_named` Profile `{CUA_BROWSER_PROFILE_NAME}`；不得使用 `existing_profile`，也不要要求用户预先打开浏览器。需要参数细节时只 Read 官方指南 `{guide_path}`，然后直接执行官方 workflow。
 Browser CLI 的上传和下载可直接使用官方工具。需要交付的下载文件应写入任务说明给出的当前 Activity 正式输出目录，NearMate 不解析 CLI JSON 或强制限制 Browser 文件路径。
-Binary、版本、官方 Skill、Windows Integrity 和 doctor 已由 NearMate 在启动前验证；不要运行 where/which、--help、--version 或 doctor 探索，也不要枚举 Skill 目录。普通文件、Bash 和其它工具仍可正常使用。"""
+Binary、版本和官方 Skill 已由 NearMate 在启动前验证。{platform_note}不要运行 where/which、--help、--version 或 doctor 探索，也不要枚举 Skill 目录。普通文件、Bash 和其它工具仍可正常使用。"""
 
     def end_browser_session(self, activity_id: str) -> None:
         """用同一 Embedded Runtime 的 socket 结束 Activity Browser Session。
@@ -292,6 +305,11 @@ Binary、版本、官方 Skill、Windows Integrity 和 doctor 已由 NearMate �
         """解析官方 Binary 的绝对路径，不负责安装或升级。"""
 
         if self._executable == "cua-driver":
+            if _IS_MACOS:
+                binary = bundled_macos_cua_binary()
+                if binary is None:
+                    raise CuaIntegrationError("macOS 版 cua-driver 缺失或没有执行权限")
+                return binary
             return Path(get_binary_path()).absolute()
         candidate = Path(self._executable)
         if candidate.is_file():
@@ -318,7 +336,10 @@ Binary、版本、官方 Skill、Windows Integrity 和 doctor 已由 NearMate �
         if version != f"cua-driver {CUA_DRIVER_VERSION}":
             raise CuaIntegrationError(f"cua-driver Binary 必须精确匹配官方版本 {CUA_DRIVER_VERSION}")
         self._validate_skill_version()
-        self._validate_doctor(self._read_json_command(binary_path, "doctor", "--json", description="doctor"))
+        # 0.22.1 的 macOS doctor 不检查 TCC，还会尝试卸载旧 LaunchAgent。
+        # Mac 使用宿主进程的只读权限 API；Windows 仍验证交互桌面。
+        if not _IS_MACOS:
+            self._validate_doctor(self._read_json_command(binary_path, "doctor", "--json", description="doctor"))
 
     def _validate_manifest(self, payload: dict[str, Any], binary_path: Path) -> None:
         """确认 manifest 指向同一个固定版本官方 Binary。"""
@@ -333,11 +354,12 @@ Binary、版本、官方 Skill、Windows Integrity 和 doctor 已由 NearMate �
         """确认受管 Skill 的官方文件和版本完整。"""
 
         instruction_path = self._skill_root / "SKILL.md"
+        platform_guide = "MACOS.md" if _IS_MACOS else "WINDOWS.md"
         if not instruction_path.is_file() or any(
             not (self._skill_root / name).is_file()
-            for name in ("WINDOWS.md", "BROWSER.md")
+            for name in (platform_guide, "BROWSER.md")
         ):
-            raise CuaIntegrationError("CUA 官方 Skill 缺少 SKILL.md、WINDOWS.md 或 BROWSER.md")
+            raise CuaIntegrationError(f"CUA 官方 Skill 缺少 SKILL.md、{platform_guide} 或 BROWSER.md")
         try:
             lines = instruction_path.read_text(encoding="utf-8").splitlines()
             metadata = yaml.safe_load("\n".join(lines[1 : lines.index("---", 1)]))
@@ -457,8 +479,6 @@ Binary、版本、官方 Skill、Windows Integrity 和 doctor 已由 NearMate �
     def _validate_integrity_level() -> None:
         """Windows High/System Integrity 不启动 CUA，避免浏览器自动发现失效。"""
 
-        if os.name != "nt":
-            return
         level = _windows_integrity_level()
         if level is not None and level >= 0x3000:
             raise CuaIntegrationError("当前 Windows Integrity Level 不允许使用 CUA")
@@ -469,6 +489,31 @@ Binary、版本、官方 Skill、Windows Integrity 和 doctor 已由 NearMate �
 
         if cancel_event is not None and cancel_event.is_set():
             raise CuaIntegrationCancelled("CUA Host 启动已取消")
+
+
+def _validate_macos_permissions() -> None:
+    """只读查询负责启动嵌入式驱动的进程，不弹授权框，也不截屏。"""
+
+    missing: list[str] = []
+    for framework, symbol, label in (
+        ("ApplicationServices", "AXIsProcessTrusted", "辅助功能"),
+        ("CoreGraphics", "CGPreflightScreenCaptureAccess", "屏幕录制"),
+    ):
+        try:
+            library = ctypes.CDLL(f"/System/Library/Frameworks/{framework}.framework/{framework}")
+            probe = getattr(library, symbol)
+            probe.argtypes = []
+            probe.restype = ctypes.c_bool
+            granted = probe()
+        except (OSError, AttributeError) as exception:
+            raise CuaIntegrationError(f"无法检查 macOS 的{label}授权") from exception
+        if not granted:
+            missing.append(label)
+    if missing:
+        raise CuaIntegrationError(
+            f"macOS 未授权{'、'.join(missing)}。请在系统设置的隐私与安全性中为启动 NearMate "
+            "的应用授予权限，重启后再使用电脑与浏览器操作。"
+        )
 
 
 def _windows_integrity_level() -> int | None:

@@ -397,7 +397,7 @@ describe("backendEvents", () => {
     } = SETTINGS_CHANGED_PAYLOAD;
 
     expect(parseBackendEvent(settingsEvent)).toEqual(settingsEvent);
-    for (const llamaBackend of ["cuda", "vulkan", "cpu", null] as const) {
+    for (const llamaBackend of ["cuda", "vulkan", "metal", "cpu", null] as const) {
       const backendVariant = {
         ...settingsEvent,
         payload: {
@@ -411,7 +411,7 @@ describe("backendEvents", () => {
       ...settingsEvent,
       payload: {
         ...SETTINGS_CHANGED_PAYLOAD,
-        streamvox_llama_backend: "metal"
+        streamvox_llama_backend: "unsupported"
       }
     })).toBeNull();
     expect(parseBackendEvent({

@@ -2,6 +2,7 @@ import { app, BrowserWindow } from "electron";
 import type { ShellRuntime } from "./shellRuntime";
 
 type AppLifecycleInput = {
+  canActivate?(): boolean;
   getRuntime(): ShellRuntime | null;
   recreateRuntime(): Promise<void>;
   teardownBeforeQuit(): void | Promise<void>;
@@ -84,15 +85,27 @@ export function registerAppLifecycleHandlers(input: AppLifecycleInput): AppLifec
   });
 
   /**
-   * macOS Dock 激活时，如果窗口壳已完全销毁则重建；否则只显示角色窗。
+   * macOS Dock 激活也会发生在启动期。复用已有状态机，禁止直接 show 一个仍处于隐藏态的角色窗。
    */
+  let rebuilding = false;
   app.on("activate", () => {
+    if (isAppQuitting || rebuilding || input.canActivate?.() === false) return;
     if (BrowserWindow.getAllWindows().length === 0) {
-      void input.recreateRuntime();
+      rebuilding = true;
+      void input.recreateRuntime().catch(error => {
+        console.error("[companion-main] 桌面窗口重建失败", error);
+      }).finally(() => { rebuilding = false; });
       return;
     }
 
-    input.getRuntime()?.avatarWindow.show();
+    const runtime = input.getRuntime();
+    if (!runtime) return;
+    if (runtime.chatLifecycle?.currentMode() === "expanded" && !runtime.chatWindow.isDestroyed()) {
+      runtime.chatWindow.show();
+      runtime.chatWindow.focus();
+      return;
+    }
+    runtime.companionSummonController.summonCompanionEntry?.();
   });
 
   return {

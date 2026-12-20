@@ -49,6 +49,7 @@ function snapshot(input: {
 
 function createHarness(input?: {
   register?: (accelerator: string, callback: () => void) => boolean;
+  platform?: NodeJS.Platform;
 }) {
   const settingsHarness = createSettingsSyncHarness();
   const register = vi.fn(input?.register ?? (() => true));
@@ -61,6 +62,7 @@ function createHarness(input?: {
   };
   const onShortcutPressed = vi.fn();
   const service = createDesktopShortcutRegistryService({
+    platform: input?.platform,
     globalShortcut: { register, unregister },
     settingsSync: settingsHarness.settingsSync,
     statusClient: { reportShortcutStatus },
@@ -74,6 +76,40 @@ function createHarness(input?: {
 }
 
 describe("createDesktopShortcutRegistryService", () => {
+  it("Mac 上识别修饰键别名和次序，不劫持用于选区复制的 ⌘C", async () => {
+    const harness = createHarness({ platform: "darwin" });
+    await harness.service.start();
+    harness.emit(snapshot({
+      followupAccelerator: "Option+Cmd+P", avatarAccelerator: "CommandOrControl+Alt+P",
+      selectionAccelerator: "CommandOrControl+C"
+    }));
+    expect(harness.register).not.toHaveBeenCalled();
+    expect(harness.reportShortcutStatus).toHaveBeenCalledWith(expect.objectContaining({
+      items: [
+        expect.objectContaining({ status: "internal_conflict" }),
+        expect.objectContaining({ status: "internal_conflict" }),
+        expect.objectContaining({ status: "unavailable", message: expect.stringContaining("复制") })
+      ]
+    }));
+  });
+
+  it("系统拒绝无效快捷键时仍然注册并上报其余快捷键", async () => {
+    const harness = createHarness({ register: accelerator => {
+      if (accelerator === "invalid") throw new Error("invalid accelerator");
+      return true;
+    } });
+    await harness.service.start();
+    harness.emit(snapshot({ followupAccelerator: "invalid" }));
+    expect(harness.register).toHaveBeenCalledTimes(3);
+    expect(harness.reportShortcutStatus).toHaveBeenCalledWith(expect.objectContaining({
+      items: [
+        expect.objectContaining({ status: "unavailable" }),
+        expect.objectContaining({ status: "registered" }),
+        expect.objectContaining({ status: "registered" })
+      ]
+    }));
+  });
+
   it("只在收到三个真实快捷键时先反馈，再执行动作", async () => {
     const harness = createHarness();
     await harness.service.start();

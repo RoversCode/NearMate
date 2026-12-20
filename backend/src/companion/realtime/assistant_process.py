@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import os
+import sys
 from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -9,6 +10,7 @@ from pathlib import Path
 from queue import Empty
 from typing import Any, Deque
 
+from companion.audio.streamvox_engine import streamvox_device
 from companion.core.streamvox_runtime_config import read_prepared_streamvox_voice
 from companion.core.runtime_paths import BACKEND_ROOT, DATA_ROOT
 from companion.core.voice_setup_assets import sha256_file
@@ -643,6 +645,10 @@ def _build_assistant_child_runtime(
         assembly_cleanup.callback(foreground_role_client.close)
         # 预热
         _warmup_foreground_role_client(foreground_role_client)
+        if sys.platform == "darwin":
+            from companion.realtime.text_tokenizer import prewarm_text_tokenizer
+
+            prewarm_text_tokenizer()
 
         self_reflection_coordinator = ForegroundSelfReflectionCoordinator(
             foreground_tools=foreground_tools,
@@ -675,7 +681,7 @@ def _build_assistant_child_runtime(
         tts_provider = StreamVoxTtsProvider(
             config=StreamVoxProviderConfig(
                 model=config.streamvox_model,
-                device=("cpu" if prepared_voice.onnx_provider == "cpu" else "gpu") if prepared_voice is not None else config.streamvox_device,
+                device=streamvox_device(prepared_voice.onnx_provider, prepared_voice.llama_backend) if prepared_voice is not None else config.streamvox_device,
                 llama_backend=prepared_voice.llama_backend if prepared_voice is not None else config.streamvox_llama_backend,
                 onnx_provider=prepared_voice.onnx_provider if prepared_voice is not None else None,
                 model_directory=prepared_voice.model_directory if prepared_voice is not None else None,

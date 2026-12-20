@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 
-StreamVoxModelFamily = Literal["qwen3", "moss", "s2", "voxcpm2", "unknown"]
+StreamVoxModelFamily = Literal["qwen3", "moss", "s2", "voxcpm2", "breeze", "unknown"]
 
 
 @dataclass(frozen=True)
@@ -43,6 +43,12 @@ def resolve_streamvox_model_profile(model: str) -> StreamVoxModelProfile:
         return StreamVoxModelProfile(
             model=normalized_model,
             family="moss",
+            force_remaining_digits=True,
+        )
+    if normalized_model == "breeze-tts-2-gguf":
+        return StreamVoxModelProfile(
+            model=normalized_model,
+            family="breeze",
             force_remaining_digits=True,
         )
     if normalized_model == "s2-pro-4b-gguf":

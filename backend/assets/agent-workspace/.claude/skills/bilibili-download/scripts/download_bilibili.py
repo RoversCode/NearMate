@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -33,8 +34,11 @@ _BBDOWN_DOWNLOAD_URL = (
 _BBDOWN_ZIP_SHA256 = "40f1e2af0d4e74df765c6f93d2e931f9bea201d5168d0bc62dc35a54b7e0ec02"
 _BBDOWN_ZIP_MEMBER = "BBDown.exe"
 
-# BBDown 缓存目录（相对仓库根）：backend/data/agent-tools/bbdown。
-_BBDOWN_CACHE_PARTS = ("backend", "data", "agent-tools", "bbdown")
+# 同一上游 Release 的 macOS 资产。不同架构不能共用缓存或沿用 Windows 的入口。
+_BBDOWN_MACOS_ARCHIVES = {
+    "x86_64": ("osx-x64", "262c15ca7890898560d00e5ffd5ada1864fbd9d0d58ac4ee492c9f3e73f3ae5f"),
+    "arm64": ("osx-arm64", "4df84014d818bd6dff2b365b847645340e8955c4450fe965688f41af89a38baa"),
+}
 
 # BBDown 画质优先级参数（-q/--dfn-priority）的候选名，逗号分隔表示依次回退。
 _QUALITY_PRIORITY = {
@@ -129,31 +133,60 @@ def ensure_bbdown_executable() -> Path:
     if path_hit:
         return Path(path_hit).resolve()
 
-    repo_root = _find_repo_root()
-    cache_dir = repo_root.joinpath(*_BBDOWN_CACHE_PARTS)
-    cached_exe = cache_dir / _BBDOWN_ZIP_MEMBER
-    if cached_exe.is_file():
-        return cached_exe
-
-    if sys.platform != "win32":
-        raise RuntimeError(
-            "BBDown 自动下载目前只提供 Windows x64 版本；请手动安装 BBDown 并加入 PATH 后重试"
+    cache_dir = _data_root() / "agent-tools" / "bbdown"
+    if sys.platform == "win32":
+        member = _BBDOWN_ZIP_MEMBER
+        url = _BBDOWN_DOWNLOAD_URL
+        expected_sha256 = _BBDOWN_ZIP_SHA256
+    elif sys.platform == "darwin" and platform.machine() in _BBDOWN_MACOS_ARCHIVES:
+        target, expected_sha256 = _BBDOWN_MACOS_ARCHIVES[platform.machine()]
+        member = "BBDown"
+        cache_dir /= target
+        url = (
+            f"https://github.com/nilaoda/BBDown/releases/download/{_BBDOWN_VERSION}/"
+            f"BBDown_{_BBDOWN_VERSION}_20240814_{target}.zip"
         )
+    else:
+        raise RuntimeError("当前平台没有配套的 BBDown，请手动安装并加入 PATH 后重试")
+
+    cached_exe = cache_dir / member
+    if (
+        not cached_exe.is_symlink() and cached_exe.is_file()
+        and (sys.platform == "win32" or os.access(cached_exe, os.X_OK))
+    ):
+        return cached_exe
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache_dir) as staging_dir:
         zip_path = Path(staging_dir) / "bbdown.zip"
-        urllib.request.urlretrieve(_BBDOWN_DOWNLOAD_URL, zip_path)
-        actual_sha256 = hashlib.sha256(zip_path.read_bytes()).hexdigest()
-        if actual_sha256.casefold() != _BBDOWN_ZIP_SHA256.casefold():
+        urllib.request.urlretrieve(url, zip_path)
+        with zip_path.open("rb") as stream:
+            actual_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+        if actual_sha256.casefold() != expected_sha256.casefold():
             raise RuntimeError(
-                f"BBDown 下载文件校验和不匹配（期望 {_BBDOWN_ZIP_SHA256}，实际 {actual_sha256}），"
+                f"BBDown 下载文件校验和不匹配（期望 {expected_sha256}，实际 {actual_sha256}），"
                 "已拒绝使用，请检查网络或手动安装 BBDown 并加入 PATH"
             )
         with zipfile.ZipFile(zip_path) as archive:
-            archive.extract(_BBDOWN_ZIP_MEMBER, staging_dir)
-        shutil.move(str(Path(staging_dir) / _BBDOWN_ZIP_MEMBER), cached_exe)
+            extracted = Path(archive.extract(member, staging_dir))
+        if sys.platform == "darwin":
+            extracted.chmod(0o755)
+        extracted.replace(cached_exe)
     return cached_exe
+
+
+def _data_root() -> Path:
+    """安装版从宿主接收可写数据目录，开发版兼容源码树中的原有缓存。"""
+
+    configured = os.environ.get("NEARMATE_DATA_ROOT", "").strip()
+    if configured:
+        root = Path(configured).expanduser()
+        if not root.is_absolute():
+            raise RuntimeError("NEARMATE_DATA_ROOT 必须是绝对路径")
+        return root.resolve()
+    if os.environ.get("NEARMATE_PACKAGED") == "1":
+        raise RuntimeError("安装版缺少 NEARMATE_DATA_ROOT")
+    return _find_repo_root() / "backend" / "data"
 
 
 def _build_bbdown_command(arguments: argparse.Namespace, bbdown_path: Path, work_dir: Path) -> list[str]:

@@ -21,7 +21,7 @@ from companion.prompt.streamvox_example_generation import (
 )
 
 
-STREAMVOX_EXAMPLE_TARGETS = ("generic", "voxcpm2-gguf", "s2-pro-4b-gguf")
+STREAMVOX_EXAMPLE_TARGETS = ("generic", "voxcpm2-gguf", "s2-pro-4b-gguf", "breeze-tts-2-gguf")
 LEGACY_SENSE_TO_EXPECTED_TOOL = {
     "lookup_current_fact": "lookup_current_fact",
 }

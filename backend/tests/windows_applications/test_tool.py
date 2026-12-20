@@ -32,6 +32,16 @@ from companion.foreground_tools.orchestration import (
 from companion.llm.foreground_models import ForegroundToolCall
 
 
+@pytest.fixture(autouse=True)
+def _windows_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """此套合同固定模拟 Windows，在 Mac 上也不能启动宿主应用。"""
+
+    monkeypatch.setattr(
+        "companion.foreground_tools.external.windows_application_tool.native_application_tool",
+        lambda: OPEN_INSTALLED_WINDOWS_APP_TOOL,
+    )
+
+
 class FakeApplicationLaunchService:
     """记录 Adapter 归一化后的应用启动参数。"""
 
@@ -339,3 +349,27 @@ def test_queued_application_call_cannot_launch_after_side_effect_deadline() -> N
     assert gateway.list_calls == 0
     assert gateway.focus_calls == []
     assert gateway.launch_calls == []
+
+
+def test_macos_only_registers_the_native_application_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from companion.capabilities.application_platform import OPEN_INSTALLED_MACOS_APP_TOOL
+    from companion.capabilities.windows_applications import MacOSApplicationGateway
+
+    monkeypatch.setattr(
+        "companion.foreground_tools.external.windows_application_tool.native_application_tool",
+        lambda: OPEN_INSTALLED_MACOS_APP_TOOL,
+    )
+    monkeypatch.setattr(MacOSApplicationGateway, "is_supported", property(lambda _: True))
+    monkeypatch.setattr(MacOSApplicationGateway, "list_installed_applications", lambda _: ())
+    tool = WindowsApplicationForegroundTool.from_system(prewarm=False)
+    service = ForegroundToolService(windows_application_tools=tool)
+    functions = [schema["function"] for schema in service.tool_schemas()]
+    native = next(item for item in functions if item["name"] == OPEN_INSTALLED_MACOS_APP_TOOL)
+    assert "macOS" in native["description"] and "Windows" not in str(native)
+    assert all(item["name"] != OPEN_INSTALLED_WINDOWS_APP_TOOL for item in functions)
+    assert service.execution_timeout_seconds(OPEN_INSTALLED_MACOS_APP_TOOL) == 4.0
+    assert service.tool_metadata(OPEN_INSTALLED_MACOS_APP_TOOL).self_reflection_safe is False
+    result = service.execute(OPEN_INSTALLED_MACOS_APP_TOOL, {"application_name": "Test"})
+    assert result["reason"] == "application_not_found"

@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from companion.capabilities.application_platform import APPLICATION_PLATFORMS
+
 
 CURRENT_FACT_CAPABILITY = "current_fact"
 DEEP_ANALYSIS_CAPABILITY = "deep_analysis"
@@ -35,7 +37,7 @@ _CAPABILITY_BY_TOOL_NAME = {
     "cancel_activity": ACTIVITY_CANCELLATION_CAPABILITY,
     "create_timed_reminder": TIMED_REMINDER_CAPABILITY,
     "manage_timed_reminder": TIMED_REMINDER_CAPABILITY,
-    "open_installed_windows_app": INSTALLED_APPLICATION_LAUNCH_CAPABILITY,
+    **dict.fromkeys(APPLICATION_PLATFORMS, INSTALLED_APPLICATION_LAUNCH_CAPABILITY),
     "load_recent_image_for_foreground": RECENT_IMAGE_MOUNT_CAPABILITY,
 }
 
@@ -49,6 +51,13 @@ class ForegroundCapabilityProfile:
     """
 
     names: frozenset[str]
+    application_tool: str | None = None
+
+    @property
+    def application_platform(self) -> str:
+        """按本轮真实工具渲染平台名称，便于在其它宿主上回放历史请求。"""
+
+        return APPLICATION_PLATFORMS.get(self.application_tool, "系统")
 
     @property
     def cache_key(self) -> tuple[str, ...]:
@@ -58,7 +67,7 @@ class ForegroundCapabilityProfile:
             可直接参与静态提示词缓存键计算的能力名称元组。
         """
 
-        return tuple(sorted(self.names))
+        return tuple(sorted(self.names)) + ((self.application_tool,) if self.application_tool else ())
 
     @property
     def has_cognitive_capability(self) -> bool:
@@ -95,6 +104,8 @@ class ForegroundCapabilityProfile:
             工具映射到当前能力集合时返回真。
         """
 
+        if tool_name in APPLICATION_PLATFORMS:
+            return self.application_tool == tool_name
         capability_name = _CAPABILITY_BY_TOOL_NAME.get(tool_name)
         return capability_name is not None and capability_name in self.names
 
@@ -110,12 +121,16 @@ def compile_foreground_capabilities(
         不包含任务状态的只读能力画像。
     """
 
+    tools = tuple(available_tool_names)
     capability_names = {
         capability_name
-        for tool_name in available_tool_names
+        for tool_name in tools
         if (capability_name := _CAPABILITY_BY_TOOL_NAME.get(tool_name)) is not None
     }
-    return ForegroundCapabilityProfile(names=frozenset(capability_names))
+    return ForegroundCapabilityProfile(
+        names=frozenset(capability_names),
+        application_tool=next((name for name in tools if name in APPLICATION_PLATFORMS), None),
+    )
 
 
 def render_foreground_protocol(profile: ForegroundCapabilityProfile) -> str:
@@ -135,7 +150,9 @@ def render_foreground_protocol(profile: ForegroundCapabilityProfile) -> str:
     if profile.supports(BACKGROUND_WORK_CAPABILITY):
         sections.append(_render_background_work_protocol(profile))
     if profile.supports(INSTALLED_APPLICATION_LAUNCH_CAPABILITY):
-        sections.append(_INSTALLED_APPLICATION_LAUNCH_PROTOCOL)
+        sections.append(_INSTALLED_APPLICATION_LAUNCH_PROTOCOL.format(
+            tool_name=profile.application_tool, platform_name=profile.application_platform,
+        ))
     if profile.supports(RECENT_IMAGE_MOUNT_CAPABILITY):
         sections.append(_RECENT_IMAGE_MOUNT_PROTOCOL)
     if profile.supports(RESPOND_TO_WORK_INTERACTION_CAPABILITY):
@@ -363,7 +380,7 @@ _BACKGROUND_WORK_PROTOCOL_WITH_APPLICATION_LAUNCH = (
 
 _INSTALLED_APPLICATION_LAUNCH_PROTOCOL = (
     "[已安装应用启动]\n"
-    "本轮注册的 open_installed_windows_app 只负责立即打开 Windows 已安装应用本身，"
+    "本轮注册的 {tool_name} 只负责立即打开 {platform_name} 已安装应用本身，"
     "不创建 Activity，也不受后台工作通道或 CUA 占用影响。\n"
     "- 用户说‘打开 QQ’‘打开网易云音乐’时调用一次；用户只说‘打开浏览器’时传入‘浏览器’，"
     "系统会打开默认浏览器但不会进入任何网站。\n"

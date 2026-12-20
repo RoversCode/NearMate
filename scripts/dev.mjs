@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSpawnSpec } from "./dev-process.mjs";
@@ -92,7 +92,7 @@ function prefixOutput(serviceName, stream, chunk) {
  * stopProcessTree 负责跨平台终止一个服务进程及其子进程。
  * 核心入参是 ChildProcess 实例；预期输出是向操作系统发出终止信号；边界异常是进程已经退出或没有 pid 时直接返回。
  */
-function stopProcessTree(child) {
+function stopProcessTree(child, service) {
   if (!child.pid || child.killed) {
     return;
   }
@@ -109,7 +109,45 @@ function stopProcessTree(child) {
     return;
   }
 
+  if (process.platform === "darwin" && child.spawnfile) {
+    const stopGroup = signal => {
+      try {
+        process.kill(-child.pid, signal);
+      } catch (error) {
+        if (error.code !== "ESRCH") console.error("[dev] 停止服务失败", error.message);
+      }
+    };
+    // 同时终止 GPU、渲染器和主进程会让 Electron 在退出中重建子进程。
+    // 限定在本脚本创建的进程组内，让主进程先收口，electron-vite 会随它退出。
+    const closingElectron = service.name === "desktop:dev" &&
+      spawnSync("/usr/bin/pkill", ["-TERM", "-g", String(child.pid), "-x", "Electron"]).status === 0;
+    if (!closingElectron) stopGroup("SIGTERM");
+    const timeout = setTimeout(() => stopGroup("SIGKILL"), 8000);
+    timeout.unref();
+    child.once("close", () => clearTimeout(timeout));
+    return;
+  }
   child.kill("SIGTERM");
+}
+
+export function developmentServiceEnvironment(service, base, platform = process.platform) {
+  // macOS 上的 LiveKit 原生 SDK 会将本机的 ws 连接也交给 HTTP_PROXY，忽略 NO_PROXY。
+  // 只给选择了本机直连的开发子进程调整环境，保留 HTTPS、远端部署和宿主进程配置。
+  if (platform !== "darwin" || !["backend:core", "desktop:dev"].includes(service)
+      || !(base.HTTP_PROXY || base.http_proxy)) return base;
+  let url;
+  try {
+    url = new URL(base.LIVEKIT_URL || `ws://${readDevPorts().livekit.host}`);
+  } catch {
+    return base;
+  }
+  const direct = (base.no_proxy ?? base.NO_PROXY ?? "").split(",").map(item => item.trim().toLowerCase());
+  if (url.protocol !== "ws:" || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+      || !(direct.includes(url.hostname) || direct.includes("*"))) return base;
+  const environment = { ...base };
+  delete environment.http_proxy;
+  delete environment.HTTP_PROXY;
+  return environment;
 }
 
 /**
@@ -120,8 +158,9 @@ function startService(service) {
   const spawnSpec = buildSpawnSpec(PNPM_COMMAND, service.args);
   const child = spawn(spawnSpec.executable, spawnSpec.args, {
     cwd: process.cwd(),
-    env: process.env,
+    env: developmentServiceEnvironment(service.name, process.env),
     stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform === "darwin",
     windowsHide: true,
     shell: spawnSpec.shell
   });
@@ -177,8 +216,8 @@ export async function main(argv = process.argv.slice(2), { ports, dependencies, 
     isShuttingDown = true;
     process.exitCode = exitCode;
 
-    for (const { child } of runningServices) {
-      stopProcessTree(child);
+    for (const { child, service } of runningServices) {
+      stopProcessTree(child, service);
     }
   };
 

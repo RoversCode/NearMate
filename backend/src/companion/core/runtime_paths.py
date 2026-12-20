@@ -8,6 +8,9 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
+
+from companion.core.runtime_profile import default_runtime_profile
 
 
 _LAYOUT_PATH_KEYS = (
@@ -62,7 +65,12 @@ def _find_development_root() -> Path:
     return Path.cwd().resolve()
 
 
-DEVELOPMENT_ROOT = _find_development_root()
+# 安装态不应在用户目录逐层查找开发标记。
+DEVELOPMENT_ROOT = (
+    Path(os.environ.get("NEARMATE_RUNTIME_ROOT", "."))
+    if os.environ.get("NEARMATE_PACKAGED") == "1"
+    else _find_development_root()
+)
 
 
 def load_runtime_layout(
@@ -114,11 +122,13 @@ def load_runtime_layout(
     if (
         manifest.get("schema_version") != 3
         or manifest.get("product") != "NearMate"
-        or manifest.get("platform") != "windows-x64"
+        or (manifest.get("platform"), profile) not in (
+            ("windows-x64", "cuda"), ("windows-x64", "universal"),
+            ("macos-arm64", "macos"), ("macos-x64", "macos"),
+        )
         or manifest.get("python_version") != "3.12.13"
-        or profile not in {"cuda", "universal"}
     ):
-        raise RuntimeError("Backend 只接受 NearMate windows-x64 schema v3 RuntimeLayout")
+        raise RuntimeError("Backend 只接受平台和发行配置匹配的 NearMate schema v3 RuntimeLayout")
     injected_profile = current_environment.get("NEARMATE_RUNTIME_PROFILE", "").strip()
     if injected_profile != profile:
         raise RuntimeError("NEARMATE_RUNTIME_PROFILE 与 RuntimeLayout 清单不一致")
@@ -183,16 +193,16 @@ def _development_layout(
 ) -> RuntimeLayout:
     """构造不依赖发行清单的开发态布局。"""
 
-    profile = environment.get("NEARMATE_RUNTIME_PROFILE", "cuda").strip().lower()
-    if profile not in {"cuda", "universal"}:
-        raise RuntimeError("NEARMATE_RUNTIME_PROFILE 只能是 cuda 或 universal")
+    profile = environment.get("NEARMATE_RUNTIME_PROFILE", default_runtime_profile()).strip().lower()
+    if profile not in {"cuda", "universal", "macos"}:
+        raise RuntimeError("NEARMATE_RUNTIME_PROFILE 只能是 cuda、universal 或 macos")
     backend_root = repository_root / "backend"
     return RuntimeLayout(
         runtime_root=repository_root,
         resource_root=repository_root,
         manifest_path=None,
         profile=profile,
-        python_path=repository_root / ".venv" / "Scripts" / "python.exe",
+        python_path=repository_root / ".venv" / ("bin/python" if sys.platform == "darwin" else "Scripts/python.exe"),
         backend_root=backend_root,
         native_root=backend_root / "bin",
         shared_root=repository_root / "shared",

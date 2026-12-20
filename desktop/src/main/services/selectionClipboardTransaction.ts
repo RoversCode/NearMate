@@ -35,20 +35,32 @@ export type WindowsSelectionCapturePort = {
   captureSelection(): Promise<SelectionCopyResult>;
 };
 
+/** macOS 原生事务按 NSPasteboard.changeCount 判断更新，不能先清空剪贴板。 */
+export type MacSelectionCapturePort = {
+  captureClipboardContent(
+    clipboard: Pick<SelectedContentClipboardPort, "readText" | "readHtml" | "readImagePng">
+  ): Promise<CapturedClipboardContent>;
+};
+
+export type SelectionCapturePort = WindowsSelectionCapturePort | MacSelectionCapturePort;
+
 /**
  * 在严格的 try/finally 边界内复制当前系统选区并恢复原剪贴板。
  *
  * @param platform 当前 Node 平台。
  * @param clipboardPort 剪贴板读写端口。
- * @param selectionCapture Windows 复制与 FileDrop 捕获端口。
+ * @param selectionCapture 当前平台的选区复制端口。
  * @returns 复制动作生成的原始内容，不创建项目资产。
  */
 export async function captureSelectionClipboardTransaction(
   platform: NodeJS.Platform,
   clipboardPort: SelectedContentClipboardPort,
-  selectionCapture: WindowsSelectionCapturePort
+  selectionCapture: SelectionCapturePort
 ): Promise<CapturedClipboardContent> {
-  if (platform !== "win32") {
+  if (platform === "darwin" && "captureClipboardContent" in selectionCapture) {
+    return selectionCapture.captureClipboardContent(clipboardPort);
+  }
+  if (platform !== "win32" || !("captureSelection" in selectionCapture)) {
     throw new Error(`selection capture is unsupported on ${platform}`);
   }
 

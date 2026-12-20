@@ -4,7 +4,8 @@ version = "0.3.0"
 description = "桌面虚拟伴侣统一 Python 开发项目"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "streamvox==2.0.0",
+    "streamvox==3.0.0",
+    "nearmate-turn==1.0.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "audiotsm==0.1.2",
     "cn2an==0.5.23",
     "cryptography>=45.0.0,<46.0.0",
@@ -34,6 +35,10 @@ dependencies = [
     "uvicorn[standard]>=0.30,<1.0",
     "livekit==1.0.23",
     "pypinyin>=0.55.0",
+    "pyobjc-framework-Cocoa==12.2.2; sys_platform == 'darwin'",
+    "mlx==0.33.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sherpa-onnx==1.12.20; sys_platform == 'darwin'",
+    "sherpa-onnx-core==1.12.20; sys_platform == 'darwin'",
     "pywin32==312; sys_platform == 'win32'",
     "winrt-Windows.Devices.Enumeration==3.2.1; sys_platform == 'win32'",
     "winrt-Windows.Foundation==3.2.1; sys_platform == 'win32'",
@@ -45,7 +50,7 @@ dependencies = [
     "transformers==4.57.2",
     "claude-agent-sdk>=0.2.128",
     "cua-driver==0.22.1",
-    "sentencepiece>=0.2.2",
+    "sentencepiece>=0.2.2; sys_platform != 'darwin'",
 ]
 
 [project.optional-dependencies]
@@ -54,12 +59,12 @@ dev = [
     "pytest-asyncio>=0.23,<1.0",
 ]
 windows-cuda = [
-    "streamvox[llama-cuda,onnx-cuda]==2.0.0; sys_platform == 'win32'",
+    "streamvox[llama-cuda,onnx-cuda]==3.0.0; sys_platform == 'win32'",
     "sherpa-onnx==1.12.20; sys_platform == 'win32'",
     "sherpa-onnx-core==1.12.20; sys_platform == 'win32'",
 ]
 windows-universal = [
-    "streamvox[directml]==2.0.0; sys_platform == 'win32'",
+    "streamvox[directml]==3.0.0; sys_platform == 'win32'",
     "sherpa-onnx==1.12.20; sys_platform == 'win32'",
     "sherpa-onnx-core==1.12.20; sys_platform == 'win32'",
 ]
@@ -76,16 +81,30 @@ build-backend = "setuptools.build_meta"
 where = ["backend/src", "tools/audio-aec-poc/src"]
 namespaces = true
 
+[tool.setuptools.package-data]
+audio_aec_poc = ["macos_audio.m"]
+
 [tool.pytest.ini_options]
 pythonpath = ["backend/src", "tools/audio-aec-poc/src"]
 testpaths = ["backend/tests", "tools/audio-aec-poc/tests"]
 asyncio_mode = "auto"
 
 [tool.uv.sources]
-# 两个 profile 的唤醒和声纹都使用 CPU。固定同源 Windows 主包和原生包，避免跨平台索引元数据漏掉 core。
-sherpa-onnx = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }
-sherpa-onnx-core = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }
-streamvox = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.0.0/streamvox-2.0.0-cp312-none-win_amd64.whl" }
+nearmate-turn = { path = "installer/macos/turn" }
+# 保持相同的唤醒和声纹模型及原生 ABI。Windows 使用原始 wheel，macOS 按架构选择上游资源。
+sherpa-onnx = [
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl", marker = "sys_platform == 'win32'" },
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl", marker = "sys_platform == 'darwin'" },
+]
+sherpa-onnx-core = [
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl", marker = "sys_platform == 'win32'" },
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl", marker = "sys_platform == 'darwin'" },
+]
+streamvox = [
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl", marker = "sys_platform != 'darwin'" },
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-macosx_15_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
+    { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.0.0.tar.gz", marker = "sys_platform == 'darwin' and platform_machine != 'arm64'" },
+]
 
 [tool.uv]
 conflicts = [[{ extra = "windows-cuda" }, { extra = "windows-universal" }]]

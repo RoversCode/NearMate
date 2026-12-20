@@ -160,7 +160,7 @@ def test_windows_process_exists_returns_true_when_windows_open_process_is_access
 
     monkeypatch.setattr(parent_watchdog.os, "name", "nt")
     monkeypatch.setattr(parent_watchdog.ctypes, "WinDLL", fake_windll, raising=False)
-    monkeypatch.setattr(parent_watchdog.ctypes, "get_last_error", lambda: parent_watchdog.ERROR_ACCESS_DENIED)
+    monkeypatch.setattr(parent_watchdog.ctypes, "get_last_error", lambda: parent_watchdog.ERROR_ACCESS_DENIED, raising=False)
 
     assert windows_process_exists(56) is True
     assert fake_kernel32.calls == [

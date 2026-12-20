@@ -42,4 +42,14 @@ describe("createActiveWindowTitleProvider", () => {
     expect(provider.readTitle()).toBeNull();
     expect(koffiMock.load).not.toHaveBeenCalled();
   });
+
+  it("macOS 复用延迟加载的原生活动窗口接口，不访问 user32", () => {
+    const native = vi.fn(() => ({ readTitle: () => "设计稿 – 示例" }));
+    const provider = createActiveWindowTitleProvider("darwin", () => ({ load: koffiMock.load as never }), native);
+    expect(native).not.toHaveBeenCalled();
+    expect(provider.readTitle()).toBe("设计稿 – 示例");
+    expect(provider.readTitle()).toBe("设计稿 – 示例");
+    expect(native).toHaveBeenCalledOnce();
+    expect(koffiMock.load).not.toHaveBeenCalled();
+  });
 });

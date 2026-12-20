@@ -6,6 +6,7 @@ from companion.prompt.visual_input import append_visual_input
 import json
 from typing import Sequence
 
+from companion.capabilities.application_platform import APPLICATION_PLATFORMS
 from companion.character_cards.models import CharacterCardDefinition
 from companion.foreground_tools.orchestration.contracts import (
     ExecutedToolCall,
@@ -15,7 +16,7 @@ from companion.foreground_tools.orchestration.contracts import (
 from companion.foreground_tools.activity_control.schemas import is_cancel_activity_tool
 from companion.foreground_tools.timed_reminders.schemas import is_timed_reminder_tool
 from companion.foreground_tools.external.windows_application_tool import (
-    is_windows_application_tool,
+    is_application_tool,
 )
 from companion.llm.tool_protocol import build_assistant_tool_call_message
 from companion.prompt.builder import (
@@ -46,10 +47,10 @@ _DEFERRED_ACTION_ACCEPTED_FALLBACK = (
 )
 _DEFERRED_ACTION_FAILURE_FALLBACK = "这次补充信息没有成功提交。"
 _INLINE_FAILURE_FALLBACK = "这项即时查询失败。"
-_WINDOWS_APPLICATION_RESULT_INSTRUCTION = """[已安装应用启动结果]
+_APPLICATION_RESULT_INSTRUCTION = """[已安装应用启动结果]
 本轮包含已安装应用启动结果时，必须按 tool 消息原始顺序逐项表达，并严格遵守每项事实的证明强度：
-- focused_existing 只能说明现有窗口已经切到前台。
-- launch_requested 只能说明 Windows 已接受启动请求；不得说应用窗口已经出现，也不得说已经确认打开。
+- focused_existing 只能说明{focused_subject}已经切到前台。
+- launch_requested 只能说明 {platform_name} 已接受启动请求；不得说应用窗口已经出现，也不得说已经确认打开。
 - new_instance_created 可以说明新实例已经确认创建。
 - 名称无法唯一确定时，必须把每个候选应用名称原样、逐项告诉用户并请他选择；不得省略、改写或自行选择候选，不得声称已经打开应用，也不得静默改用后台工作。
 - 失败或拒绝只能转述 tool 消息已经给出的安全事实，不得补充猜测。
@@ -198,11 +199,15 @@ def _render_followup_instruction(
     """
 
     sections = [_mode_instruction(mode)]
-    if mode != ToolFollowupMode.NOTICE_ONLY and any(
-        is_windows_application_tool(call.call.name)
-        for call in visible_calls
-    ):
-        sections.append(_WINDOWS_APPLICATION_RESULT_INSTRUCTION)
+    platforms = {
+        APPLICATION_PLATFORMS[call.call.name]
+        for call in visible_calls if is_application_tool(call.call.name)
+    }
+    if mode != ToolFollowupMode.NOTICE_ONLY and platforms:
+        sections.append(_APPLICATION_RESULT_INSTRUCTION.format(
+            platform_name=next(iter(platforms)) if len(platforms) == 1 else "系统",
+            focused_subject="现有窗口" if platforms == {"Windows"} else "已有应用",
+        ))
     if mode != ToolFollowupMode.NOTICE_ONLY and any(
         is_timed_reminder_tool(call.call.name)
         for call in visible_calls
@@ -338,8 +343,10 @@ def _render_tool_result_content(
         )
         return f"补充信息未提交：{safe_message}"
 
-    if is_windows_application_tool(executed_call.call.name):
-        return _render_windows_application_prompt_fact(result_payload)
+    if is_application_tool(executed_call.call.name):
+        return _render_application_prompt_fact(
+            result_payload, APPLICATION_PLATFORMS[executed_call.call.name],
+        )
 
     is_completed = (
         executed_call.state == "completed"
@@ -355,13 +362,15 @@ def _render_tool_result_content(
     return json.dumps(result_payload, ensure_ascii=False)
 
 
-def _render_windows_application_prompt_fact(
+def _render_application_prompt_fact(
     result_payload: dict[str, object],
+    platform_name: str,
 ) -> str:
     """把应用启动结果投影成不含本机身份和机器原因码的二轮事实。
 
     Args:
         result_payload: 应用启动 Tool 已经脱敏的结构化结果。
+        platform_name: 产生本次结果的系统名称。
 
     Returns:
         Foreground 可以按专用系统指令自然表达的安全事实。
@@ -377,10 +386,12 @@ def _render_windows_application_prompt_fact(
             return "应用启动结果不完整，无法确认应用是否已经打开。"
         prompt_fact_by_outcome = {
             "focused_existing": (
-                f"已确认把 {application_name} 的现有窗口切到前台。"
+                f"已确认把正在运行的 {application_name} 切到前台。"
+                if platform_name == "macOS"
+                else f"已确认把 {application_name} 的现有窗口切到前台。"
             ),
             "launch_requested": (
-                f"Windows 已接受 {application_name} 的启动请求，"
+                f"{platform_name} 已接受 {application_name} 的启动请求，"
                 "但尚未验证应用窗口已经出现。"
             ),
             "new_instance_created": (
@@ -394,7 +405,7 @@ def _render_windows_application_prompt_fact(
 
     reason = _clean_text_value(result_payload.get("reason"))
     if state == "rejected" and reason == "ambiguous_application":
-        candidate_names = _windows_application_candidate_names(result_payload)
+        candidate_names = _application_candidate_names(result_payload)
         if not candidate_names:
             return (
                 "本次没有启动应用。应用名称无法唯一确定，"
@@ -417,13 +428,15 @@ def _render_windows_application_prompt_fact(
     return f"应用没有成功打开：{safe_message}"
 
 
-def _render_windows_application_fallback(
+def _render_application_fallback(
     result_payload: dict[str, object],
+    platform_name: str,
 ) -> str:
     """在二轮模型失效时生成可直接交给用户的应用启动事实。
 
     Args:
         result_payload: 应用启动 Tool 已经脱敏的结构化结果。
+        platform_name: 产生本次结果的系统名称。
 
     Returns:
         不依赖 LLM、不会夸大结果的确定性用户话术。
@@ -439,10 +452,12 @@ def _render_windows_application_fallback(
             return "应用启动结果不完整，我无法确认它是否已经打开。"
         fallback_by_outcome = {
             "focused_existing": (
-                f"已将 {application_name} 的现有窗口切到前台。"
+                f"已将正在运行的 {application_name} 切到前台。"
+                if platform_name == "macOS"
+                else f"已将 {application_name} 的现有窗口切到前台。"
             ),
             "launch_requested": (
-                f"Windows 已接受 {application_name} 的启动请求。"
+                f"{platform_name} 已接受 {application_name} 的启动请求。"
             ),
             "new_instance_created": (
                 f"已确认 {application_name} 创建了一个新实例。"
@@ -455,7 +470,7 @@ def _render_windows_application_fallback(
 
     reason = _clean_text_value(result_payload.get("reason"))
     if state == "rejected" and reason == "ambiguous_application":
-        candidate_names = _windows_application_candidate_names(result_payload)
+        candidate_names = _application_candidate_names(result_payload)
         if not candidate_names:
             return (
                 "应用名称无法唯一确定，但没有可供确认的候选名称。"
@@ -473,13 +488,14 @@ def _render_windows_application_fallback(
     )
 
 
-def _windows_application_candidate_names(
+def _application_candidate_names(
     result_payload: dict[str, object],
 ) -> list[str]:
     """读取有效候选名称并保持服务已经确定的原始顺序。
 
     Args:
         result_payload: 应用启动 Tool 已经脱敏的结构化结果。
+        platform_name: 产生本次结果的系统名称。
 
     Returns:
         去除空项后的候选名称；不截断、不排序、不编造。
@@ -792,8 +808,10 @@ def _fallback_tool_facts(
             )
             rendered.append(f"请求未能开始：{safe_message}")
             continue
-        if is_windows_application_tool(call.call.name):
-            rendered.append(_render_windows_application_fallback(payload))
+        if is_application_tool(call.call.name):
+            rendered.append(_render_application_fallback(
+                payload, APPLICATION_PLATFORMS[call.call.name],
+            ))
             continue
         if call.channel == "inline" and call.state == "completed":
             text = payload.get("text")

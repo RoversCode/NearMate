@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import platform
 import subprocess
 import sys
 from typing import Literal, Sequence
 
 
-LlmBackend = Literal["vulkan", "cuda", "cpu", "auto"]
-ResolvedLlmBackend = Literal["vulkan", "cuda", "cpu"]
-SUPPORTED_LLM_BACKENDS: tuple[LlmBackend, ...] = ("vulkan", "cuda", "cpu", "auto")
+LlmBackend = Literal["vulkan", "cuda", "metal", "cpu", "auto"]
+ResolvedLlmBackend = Literal["vulkan", "cuda", "metal", "cpu"]
+SUPPORTED_LLM_BACKENDS: tuple[LlmBackend, ...] = ("vulkan", "cuda", "metal", "cpu", "auto")
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def resolve_llama_backend_policy(
     detected_nvidia_names = (
         tuple(nvidia_gpu_names)
         if nvidia_gpu_names is not None
-        else detect_nvidia_gpu_names()
+        else (() if sys.platform == "darwin" else detect_nvidia_gpu_names())
     )
 
     if normalized_backend != "auto":
@@ -86,11 +87,11 @@ def resolve_llama_backend_policy(
             nvidia_gpu_names=detected_nvidia_names,
         )
 
-    candidate_backends: tuple[ResolvedLlmBackend, ...] = (
-        ("cuda", "vulkan", "cpu")
-        if detected_nvidia_names
-        else ("vulkan", "cpu")
-    )
+    candidate_backends: tuple[ResolvedLlmBackend, ...]
+    if sys.platform == "darwin":
+        candidate_backends = ("cpu",) if platform.machine() == "x86_64" else ("metal", "cpu")
+    else:
+        candidate_backends = ("cuda", "vulkan", "cpu") if detected_nvidia_names else ("vulkan", "cpu")
     skipped_reasons: list[str] = []
     for backend in candidate_backends:
         if backend == "cpu":
@@ -147,7 +148,9 @@ def build_runtime_backend_load_paths(
     if not use_gpu:
         return tuple(load_paths)
 
-    if backend == "vulkan":
+    if backend == "metal" or (backend == "auto" and sys.platform == "darwin"):
+        gpu_candidates = _gpu_backend_filenames("metal")
+    elif backend == "vulkan":
         gpu_candidates = _gpu_backend_filenames("vulkan")
     elif backend == "cuda":
         gpu_candidates = _gpu_backend_filenames("cuda")
@@ -170,7 +173,7 @@ def validate_backend_policy(value: str) -> LlmBackend:
 
     if value not in SUPPORTED_LLM_BACKENDS:
         raise ValueError(
-            "llm_backend 只能是 vulkan、cuda、cpu 或 auto，"
+            "llm_backend 只能是 vulkan、cuda、metal、cpu 或 auto，"
             f"当前收到：{value}"
         )
     return value
@@ -184,6 +187,12 @@ def build_required_backend_dll_paths(
 ) -> list[Path]:
     """构造请求 backend 所依赖的最小 DLL 列表。"""
 
+    if sys.platform == "darwin":
+        # Apple Silicon 包直接链接 Metal，显式 CPU 模式也需要它。Intel 归档只包含 CPU 库。
+        names = ["libllama", "libggml", "libggml-base", "libggml-cpu", "libggml-blas", "libggml-rpc"]
+        if platform.machine() != "x86_64":
+            names.append("libggml-metal")
+        return [bin_dir / f"{name}.dylib" for name in names]
     required_paths = [
         bin_dir / "llama.dll",
         bin_dir / "ggml.dll",
@@ -218,7 +227,7 @@ def summarize_backend_selection(
             evidence=relevant_lines,
         )
 
-    if actual_backend not in {"vulkan", "cuda"}:
+    if actual_backend not in {"vulkan", "cuda", "metal"}:
         return BackendSelectionSummary(
             requested_backend=requested_backend,
             use_gpu=use_gpu,
@@ -298,9 +307,11 @@ def _cpu_backend_filenames() -> tuple[str, ...]:
     )
 
 
-def _gpu_backend_filenames(backend: Literal["vulkan", "cuda"]) -> tuple[str, ...]:
+def _gpu_backend_filenames(backend: Literal["vulkan", "cuda", "metal"]) -> tuple[str, ...]:
     """返回当前平台对应 GPU backend 的文件名候选。"""
 
+    if backend == "metal":
+        return ("libggml-metal.dylib",)
     if backend == "cuda":
         if sys.platform == "win32":
             return ("ggml-cuda.dll",)
@@ -339,6 +350,12 @@ def _detect_actual_backend(log_lines: Sequence[str]) -> str | None:
 
     lowered_lines = [line.lower() for line in log_lines]
 
+    # Metal 初始化日志并不表示模型实际卸载到了 GPU，只看设备分配和计算缓冲区。
+    if any(
+        ("metal" in line or "mtl" in line) and any(key in line for key in ("using device", "assigned to device", "compute buffer size", "kv buffer size"))
+        for line in lowered_lines
+    ):
+        return "metal"
     if any("using device vulkan" in line for line in lowered_lines):
         return "vulkan"
     if any("using device cuda" in line for line in lowered_lines):

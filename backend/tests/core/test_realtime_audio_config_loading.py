@@ -11,6 +11,7 @@ from companion.config.realtime_audio import load_realtime_audio_config
 def test_load_realtime_audio_config_accepts_execution_config_path(tmp_path: Path, monkeypatch) -> None:
     """正式输入运行时必须能沿用语音配置服务确认的执行方式。"""
 
+    monkeypatch.setenv("NEARMATE_RUNTIME_PROFILE", "universal")
     execution_path = tmp_path / "execution-config.json"
     execution_path.write_text(
         json.dumps(
@@ -44,6 +45,7 @@ def test_packaged_universal_migrates_stale_cuda_execution_config(
 ) -> None:
     """通用包读取旧 CUDA 配置时，实时输入必须切换到 DirectML/Vulkan。"""
 
+    monkeypatch.setenv("NEARMATE_RUNTIME_PROFILE", "universal")
     execution_path = tmp_path / "execution-config.json"
     execution_path.write_text(
         json.dumps(

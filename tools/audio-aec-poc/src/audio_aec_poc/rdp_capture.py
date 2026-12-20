@@ -8,7 +8,6 @@ from types import TracebackType
 from typing import Any
 
 import numpy as np
-import soundcard as sc
 
 from audio_aec_poc.devices import DeviceInfo, _device_id, _emit_device_diagnostic
 from audio_aec_poc.rdp_mediacapture import (
@@ -81,7 +80,7 @@ class RdpBufferedCapture:
         channels: int,
         frame_samples: int,
         *,
-        soundcard_module: Any = sc,
+        soundcard_module: Any = None,
         audio_device_mode: str = "system_default",
         microphone_id: str | None = None,
         microphone_name: str | None = None,
@@ -102,6 +101,8 @@ class RdpBufferedCapture:
         self._sample_rate = sample_rate
         self._channels = channels
         self._frame_samples = frame_samples
+        if soundcard_module is None:
+            import soundcard as soundcard_module
         self._soundcard = soundcard_module
         self._audio_device_mode = audio_device_mode
         self._microphone_id = microphone_id

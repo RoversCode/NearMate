@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { dirname, join } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerShellIpcHandlers as registerProductionShellIpcHandlers } from "./shellIpcHandlers";
 import { createLiveKitSessionClient } from "../services/liveKitSessionClient";
 import { createChatWindowDragController } from "../windows/chatWindowDrag";
@@ -7,6 +10,9 @@ import {
   createChatWindowMotion
 } from "../windows/chatWindowMotion";
 import { createChatWindowResizeController } from "../windows/chatWindowResize";
+
+const testUserData = mkdtempSync(join(tmpdir(), "nearmate-ipc-"));
+afterAll(() => rmSync(testUserData, { recursive: true, force: true }));
 
 const electronMock = vi.hoisted(() => {
   const listeners = new Map<string, Array<(...args: unknown[]) => void>>();
@@ -83,7 +89,7 @@ const electronMock = vi.hoisted(() => {
 vi.mock("electron", () => ({
   app: {
     getFileIcon: vi.fn(),
-    getPath: vi.fn(() => "G:\\UserData")
+    getPath: vi.fn(() => testUserData)
   },
   BrowserWindow: {
     getFocusedWindow: vi.fn(() => null)
@@ -195,7 +201,7 @@ function createTurnSubmission() {
 
 function createManagedMaterialAssetStore() {
   return {
-    rootDir: "G:\\UserData\\clipboard-attachments",
+    rootDir: join(testUserData, "clipboard-attachments"),
     prepareRuntime: vi.fn(async () => undefined),
     registerGeneratedAsset: vi.fn(() => "managed-asset-1"),
     release: vi.fn(async () => true),
@@ -683,19 +689,22 @@ describe("registerShellIpcHandlers", () => {
       turnSubmission: createTurnSubmission()
     });
 
+    const filePath = process.platform === "win32"
+      ? "G:\\NearMate Workspace\\report.md"
+      : "/Users/Shared/NearMate 测试/report.md ";
     await expect(electronMock.ipcMain.invoke(
       "chat:show-item-in-folder",
       undefined,
-      "G:\\NearMate Workspace\\report.md"
+      filePath
     )).resolves.toEqual({ accepted: true });
     expect(electronMock.shell.showItemInFolder).toHaveBeenCalledWith(
-      "G:\\NearMate Workspace\\report.md"
+      filePath
     );
 
     await expect(electronMock.ipcMain.invoke(
       "chat:show-item-in-folder",
       undefined,
-      "..\\report.md"
+      process.platform === "win32" ? "..\\report.md" : "../report.md"
     )).rejects.toThrow("absolute local path");
     expect(electronMock.shell.showItemInFolder).toHaveBeenCalledTimes(1);
   });
@@ -872,7 +881,9 @@ describe("registerShellIpcHandlers", () => {
       display_name: expect.stringContaining("剪贴板图片"),
       managed_asset_id: "managed-asset-1"
     });
-    expect(String((result as { path: string }).path)).toContain("clipboard-attachments");
+    const imagePath = (result as { path: string }).path;
+    expect(dirname(imagePath)).toBe(join(testUserData, "clipboard-attachments"));
+    expect(readFileSync(imagePath)).toEqual(Buffer.from("png-bytes"));
     expect(managedMaterialAssetStore.registerGeneratedAsset).toHaveBeenCalledOnce();
   });
 
@@ -1102,9 +1113,7 @@ describe("registerShellIpcHandlers", () => {
   });
 
   it("拖拽提交本地文件夹路径时自动归一为 dragged_folder，文件仍保持 dragged_file", async () => {
-    const { mkdtempSync, rmSync, symlinkSync, writeFileSync } = await import("node:fs");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
+    const { symlinkSync, writeFileSync } = await import("node:fs");
     const rootDir = mkdtempSync(join(tmpdir(), "nearmate-drag-kind-"));
     const realSubDir = join(rootDir, "real-folder");
     const { mkdirSync } = await import("node:fs");

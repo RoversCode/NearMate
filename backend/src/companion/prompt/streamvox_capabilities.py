@@ -11,6 +11,7 @@ from companion.core.runtime_paths import BACKEND_ROOT
 
 STREAMVOX_MODEL_CAPABILITY_REGISTRY: dict[str, str] = {
     "s2-pro-4b-gguf": "s2-pro-4b-gguf.md",
+    "breeze-tts-2-gguf": "breeze-tts-2-gguf.md",
     "voxcpm2-gguf": "voxcpm2-gguf.md",
 }
 

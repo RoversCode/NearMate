@@ -41,6 +41,31 @@ function writeManifest(manifest: Record<string, unknown>): string {
 }
 
 describe("RuntimeLayout 清单边界", () => {
+  it.each(["macos-arm64", "macos-x64"])("从 %s 发行清单选择 Unix 工具", platform => {
+    const base = createManifest();
+    const paths = {
+      ...base.paths as Record<string, string>, python: "python/bin/python3.12",
+      livekit_server: "tools/livekit/livekit-server",
+      native: "python/lib/python3.12/site-packages/streamvox/bin",
+      aec_package: "python/lib/python3.12/site-packages/audio_aec_sidecar"
+    };
+    const required = [paths.python, paths.livekit_server, "assets/icon.png"];
+    const manifestPath = writeManifest(createManifest({
+      platform, profile: "macos", paths, required_files: required,
+      files: required.map(path => ({ path, size: 1, sha256: "a".repeat(64) }))
+    }));
+    const layout = resolveNearMateRuntimeLayout({ isPackaged: true, resourcesPath: join(manifestPath, "..", "..") });
+    expect(layout.profile).toBe("macos");
+    expect(layout.pythonExe).toBe(join(layout.runtimeRoot, paths.python));
+    expect(layout.liveKitServerExe).toBe(join(layout.runtimeRoot, paths.livekit_server));
+    expect(layout.nativeRoot).toBe(join(layout.runtimeRoot, paths.native));
+  });
+
+  it("拒绝将 Windows 清单标记为 macOS 发行档位", () => {
+    const manifestPath = writeManifest(createManifest({ profile: "macos" }));
+    expect(() => readRuntimeManifest(manifestPath)).toThrow();
+  });
+
   it("旧清单保留外部部署兼容，但不臆造内置媒体服务路径", () => {
     const manifestPath = writeManifest(createManifest());
     const resourcesPath = join(manifestPath, "..", "..");

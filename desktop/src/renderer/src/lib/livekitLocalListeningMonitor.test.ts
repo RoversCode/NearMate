@@ -28,6 +28,42 @@ describe("LiveKitLocalListeningMonitor", () => {
     expect(cleanup).toHaveBeenCalledOnce();
   });
 
+  it("Mac 高刷屏沿用音频提示的 60 Hz 节奏，音轨替换后立即采首帧", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    try {
+      const frames = createFrameScheduler();
+      const calculateVolume = vi.fn(() => 0.08);
+      const notify = vi.fn();
+      const monitor = new LiveKitLocalListeningMonitor({
+        createAnalyser: () => ({ calculateVolume, cleanup: vi.fn() }),
+        requestFrame: frames.requestFrame,
+        cancelFrame: frames.cancelFrame
+      });
+      monitor.start({}, notify);
+      for (let i = 0; i < 120; i++) frames.runNext(i * 1000 / 120);
+      expect(calculateVolume).toHaveBeenCalledTimes(60);
+      expect(notify).toHaveBeenCalledTimes(1);
+      monitor.start({}, notify);
+      frames.runNext(997);
+      expect(calculateVolume).toHaveBeenCalledTimes(61);
+      monitor.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("提示回调同步退订时停止申请下一动画帧", () => {
+    const frames = createFrameScheduler();
+    const monitor = new LiveKitLocalListeningMonitor({
+      createAnalyser: () => ({ calculateVolume: () => 0.08, cleanup: vi.fn() }),
+      requestFrame: frames.requestFrame,
+      cancelFrame: frames.cancelFrame
+    });
+    monitor.start({}, active => { if (active) monitor.stop(); });
+    frames.runNext(100);
+    expect(frames.requestFrame).toHaveBeenCalledOnce();
+  });
+
   it("退订旧轨道不会误停后来接管的新 clean-mic", () => {
     const frames = createFrameScheduler();
     const firstCleanup = vi.fn();

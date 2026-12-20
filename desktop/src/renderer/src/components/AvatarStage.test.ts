@@ -8,6 +8,9 @@ import { getAvatarPresentationProfile } from "../../../shared/avatarPresentation
 
 const applicationInitMock = vi.fn();
 const applicationDestroyMock = vi.fn();
+const applicationStartMock = vi.fn();
+const applicationStopMock = vi.fn();
+const rendererResizeMock = vi.fn();
 const addChildMock = vi.fn();
 const removeChildMock = vi.fn();
 const assertLive2dModelSupportedMock = vi.fn();
@@ -62,7 +65,8 @@ vi.mock("pixi.js", () => ({
   Application: class MockApplication {
     renderer = {
       width: 840,
-      height: 1040
+      height: 1040,
+      resize: rendererResizeMock
     };
 
     screen = {
@@ -73,6 +77,8 @@ vi.mock("pixi.js", () => ({
     canvas = document.createElement("canvas");
 
     ticker = {};
+    start = applicationStartMock;
+    stop = applicationStopMock;
 
     stage = {
       addChild: addChildMock,
@@ -122,6 +128,9 @@ describe("AvatarStage", () => {
     resizeObserverCallbacks.length = 0;
     applicationInitMock.mockReset();
     applicationDestroyMock.mockReset();
+    applicationStartMock.mockReset();
+    applicationStopMock.mockReset();
+    rendererResizeMock.mockReset();
     addChildMock.mockReset();
     removeChildMock.mockReset();
     assertLive2dModelSupportedMock.mockReset();
@@ -161,6 +170,72 @@ describe("AvatarStage", () => {
     container.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it("隐藏时暂停绘制，跨屏恢复时同步 Retina 后备像素并复用原舞台", async () => {
+    let hidden = false;
+    vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    vi.stubGlobal("devicePixelRatio", 1);
+    const media = new EventTarget();
+    const matchMedia = vi.fn(() => media);
+    vi.stubGlobal("matchMedia", matchMedia);
+    await act(async () => {
+      root.render(createElement(AvatarStage, {
+        modelPath: null, assistantStateLabel: "待机中", controlStatusLabel: "可交互",
+        mediaStatusLabel: "可缩放", onAvatarTap: vi.fn(), mode: "pet"
+      }));
+    });
+    const canvas = container.querySelector("canvas");
+    expect(canvas).not.toBeNull();
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(applicationStopMock).toHaveBeenCalledOnce();
+    expect(applicationDestroyMock).not.toHaveBeenCalled();
+    vi.stubGlobal("devicePixelRatio", 2);
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(applicationStartMock).toHaveBeenCalledOnce();
+    expect(rendererResizeMock).toHaveBeenCalledWith(420, 520, 2);
+    expect(container.querySelector("canvas")).toBe(canvas);
+    expect(matchMedia).toHaveBeenLastCalledWith("(resolution: 2dppx)");
+    vi.stubGlobal("devicePixelRatio", 1);
+    media.dispatchEvent(new Event("change"));
+    expect(rendererResizeMock).toHaveBeenLastCalledWith(420, 520, 1);
+    act(() => root.render(null));
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.stubGlobal("devicePixelRatio", 2);
+    media.dispatchEvent(new Event("change"));
+    expect(applicationStopMock).toHaveBeenCalledOnce();
+    expect(rendererResizeMock).toHaveBeenCalledTimes(2);
+    expect(applicationDestroyMock).toHaveBeenCalledOnce();
+  });
+
+  it("Mac 透明窗口未触发 visibilitychange 时仍跟随主进程暂停，且卸载时取消订阅", async () => {
+    let update!: (visible: boolean) => void;
+    const dispose = vi.fn();
+    vi.stubGlobal("companionAvatar", {
+      onStageVisibilityChanged: (listener: typeof update) => {
+        update = listener;
+        listener(false);
+        return dispose;
+      }
+    });
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    await act(async () => {
+      root.render(createElement(AvatarStage, {
+        modelPath: null, assistantStateLabel: "待机中", controlStatusLabel: "可交互",
+        mediaStatusLabel: "可缩放", onAvatarTap: vi.fn(), mode: "pet"
+      }));
+    });
+    expect(applicationStopMock).toHaveBeenCalledOnce();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(applicationStartMock).not.toHaveBeenCalled();
+    update(true);
+    expect(applicationStartMock).toHaveBeenCalledOnce();
+    act(() => root.render(null));
+    expect(dispose).toHaveBeenCalledOnce();
   });
 
   it("首个真实模型 ready 后，会补挂 resize 重布局监听，并在后续尺寸变化时继续使用 Hiyori 档案", async () => {
@@ -220,6 +295,8 @@ describe("AvatarStage", () => {
       await Promise.resolve();
     });
 
+    expect(loadCubism5Live2dEngineMock.mock.invocationCallOrder[0])
+      .toBeLessThan(applicationInitMock.mock.invocationCallOrder[0]!);
     expect(onModelReady).toHaveBeenCalledWith("/live2d/resources/Hiyori/Hiyori.model3.json");
     expect(scaleSet).toHaveBeenCalledTimes(2);
     expect(positionSet).toHaveBeenCalledTimes(2);

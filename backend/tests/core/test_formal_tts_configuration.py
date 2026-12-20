@@ -19,13 +19,14 @@ from companion.realtime.assistant_process import _build_assistant_child_runtime
 
 
 @pytest.fixture
-def prepared_voice(tmp_path):
+def prepared_voice(tmp_path, monkeypatch):
     """写入与首次语音配置相同结构的确认状态。"""
     model = 'qwen3-tts-clone-0.6b-gguf'
     model_directory = tmp_path / 'models' / model
     model_directory.mkdir(parents=True)
     manifest_bytes = json.dumps({'model': model, 'assets': []}).encode()
     (model_directory / 'manifest.json').write_bytes(manifest_bytes)
+    monkeypatch.setenv('NEARMATE_RUNTIME_PROFILE', 'universal')
     selection = {'onnx_provider': 'directml', 'llama_backend': 'cpu'}
     reference_audio = tmp_path / 'reference.wav'
     reference_audio.write_bytes(b'current-card-reference')
@@ -59,21 +60,20 @@ def read_config(config):
 
 
 def test_formal_engine_uses_local_path_and_confirmed_backends(prepared_voice, monkeypatch):
-    """真实构造路径必须启用哈希校验，并在导入 SDK 前固定缓存目录。"""
+    """真实构造路径必须启用哈希校验，并单独指定当前音色仓库。"""
     observed = {}
-    engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000), list_roles=lambda: ['current-card-role'],
+    engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000), list_voices=lambda: ['current-card-role'],
                              actual_backends={'llama': 'cpu', 'onnx': 'directml', 'onnx_sessions': {}})
 
     def create_engine(**kwargs):
         observed.update(kwargs)
-        observed['voice_home'] = os.environ['STREAMVOX_HOME']
         return engine
 
     monkeypatch.setitem(sys.modules, 'streamvox', SimpleNamespace(TTSEngine=create_engine))
 
     provider = StreamVoxTtsProvider(config=prepared_voice)
     assert observed['model'] == str(prepared_voice.model_directory)
-    assert observed['voice_home'] == str(prepared_voice.voice_directory)
+    assert observed['voice_store_dir'] == prepared_voice.voice_directory / 'voices'
     assert observed['verify_model_sha256'] is True
     assert observed['onnx_provider'] == 'directml'
     assert observed['llama_backend'] == 'cpu'
@@ -93,8 +93,8 @@ def test_source_development_can_use_legacy_streamvox_loading(monkeypatch):
     """源码开发态没有首次配置文件时，允许沿用按模型名加载的旧入口。"""
     engine = SimpleNamespace(
         runtime=SimpleNamespace(sample_rate=24_000),
-        list_roles=lambda: ['demo_role'],
-        make_prompt=Mock(),
+        list_voices=lambda: ['demo_role'],
+        create_voice=Mock(),
     )
     create_engine = Mock(return_value=engine)
     monkeypatch.delenv('NEARMATE_PACKAGED', raising=False)
@@ -116,15 +116,15 @@ def test_source_development_can_use_legacy_streamvox_loading(monkeypatch):
 
 def test_missing_role_does_not_create_demo_voice():
     """旧全局缓存里有其他音色，也不能替代当前角色。"""
-    engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000), list_roles=lambda: ['old-role'], make_prompt=Mock())
+    engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000), list_voices=lambda: ['old-role'], create_voice=Mock())
     with pytest.raises(RuntimeError, match='尚未准备'):
         StreamVoxTtsProvider(engine=engine, config=StreamVoxProviderConfig(role_name='current-card-role'))
-    engine.make_prompt.assert_not_called()
+    engine.create_voice.assert_not_called()
 
 
 def test_unconfirmed_model_switch_preserves_running_engine():
     """预检必须在取消当前回复和释放旧模型之前完成。"""
-    engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000), list_roles=lambda: ['current-card-role'], shutdown=Mock())
+    engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000), list_voices=lambda: ['current-card-role'], shutdown=Mock())
     provider = StreamVoxTtsProvider(engine=engine, config=StreamVoxProviderConfig(role_name='current-card-role'))
     before_switch = Mock()
     with pytest.raises(RuntimeError, match='先完成新模型'):
@@ -228,9 +228,9 @@ def test_context_without_role_name_is_not_a_valid_confirmation(prepared_voice):
 def test_changed_confirmed_directory_rebuilds_same_model(prepared_voice, changed_directory):
     """模型名和后端没变，目录变化也必须让新引擎接管新的模型或音色缓存。"""
     old_engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000),
-        list_roles=lambda: ['current-card-role'], shutdown=Mock())
+        list_voices=lambda: ['current-card-role'], shutdown=Mock())
     next_engine = SimpleNamespace(runtime=SimpleNamespace(sample_rate=24_000),
-        list_roles=lambda: ['current-card-role'])
+        list_voices=lambda: ['current-card-role'])
     old_config = replace(prepared_voice, **{changed_directory: Path('previous-directory')})
     provider = StreamVoxTtsProvider(engine=old_engine, config=old_config)
     provider._build_engine = Mock(return_value=next_engine)

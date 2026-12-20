@@ -714,6 +714,9 @@ describe("CharacterCardPage", () => {
     expect(screen.getByText("当前参考音频：未上传")).toBeTruthy();
     const streamVoxModelSelect = screen.getByLabelText("语音模型");
     expect(streamVoxModelSelect).toBeInstanceOf(HTMLSelectElement);
+    expect(screen.getByRole("option", { name: "Breeze TTS 2" })).toBeTruthy();
+    fireEvent.change(streamVoxModelSelect, { target: { value: "breeze-tts-2-gguf" } });
+    expect(screen.getByText(/Breeze TTS 2.*instruction/)).toBeTruthy();
     fireEvent.change(streamVoxModelSelect, {
       target: { value: "s2-pro-4b-gguf" }
     });

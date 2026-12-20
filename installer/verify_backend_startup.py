@@ -52,6 +52,7 @@ _EXPECTED_TTS_MODELS = frozenset(
         "s2-pro-4b-gguf",
         "voxcpm2-gguf",
         "moss-tts-nano-onnx",
+        "breeze-tts-2-gguf",
     }
 )
 _PROFILE_EXPECTATIONS = {
@@ -266,7 +267,7 @@ def load_runtime_contract(runtime: Path) -> RuntimeContract:
         manifest_model_ids != _EXPECTED_TTS_MODELS
         or len(tts_models) != len(_EXPECTED_TTS_MODELS)
     ):
-        raise RuntimeError("发行清单的五个 TTS 模型与产品契约不一致")
+        raise RuntimeError("发行清单的六个 TTS 模型与产品契约不一致")
 
     directory_keys = (
         "backend",

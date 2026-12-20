@@ -1,1 +1,1 @@
-"""Windows AEC PoC 工具包。"""
+"""AEC PoC 工具包。"""

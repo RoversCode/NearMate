@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { getMacDesktopNative } from "./macDesktopNative";
 
 const require = createRequire(import.meta.url);
 
@@ -7,7 +8,7 @@ export type ActiveWindowTitleProvider = {
 };
 
 /**
- * 创建进程内 Windows 活动窗口标题读取器。
+ * 创建进程内活动窗口标题读取器。macOS 复用选区捕获使用的 AppKit 接口。
  *
  * Args:
  *   platform: 当前 Node 平台，测试可注入非 Windows 值。
@@ -18,8 +19,13 @@ export type ActiveWindowTitleProvider = {
  */
 export function createActiveWindowTitleProvider(
   platform: NodeJS.Platform = process.platform,
-  loadKoffi: () => Pick<typeof import("koffi"), "load"> = () => require("koffi") as typeof import("koffi")
+  loadKoffi: () => Pick<typeof import("koffi"), "load"> = () => require("koffi") as typeof import("koffi"),
+  loadMac: () => ActiveWindowTitleProvider = getMacDesktopNative
 ): ActiveWindowTitleProvider {
+  if (platform === "darwin") {
+    let mac: ActiveWindowTitleProvider | undefined;
+    return { readTitle: () => (mac ??= loadMac()).readTitle() };
+  }
   if (platform !== "win32") {
     return { readTitle: () => null };
   }

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import { Application } from "pixi.js";
+import { watchAvatarStageDisplay } from "./avatarStageDisplay";
+import { loadCubism5Live2dEngine } from "../lib/live2dRuntime";
 import { reportRendererDiagnostic } from "../lib/rendererDiagnostics";
 import type { AvatarStageLive2dModel, PixiAvatarStageApp } from "./avatarStageTypes";
 import type { AvatarStageProps } from "./avatarStageTypes";
@@ -44,6 +46,7 @@ export function usePixiAvatarStage({
 
   useEffect(() => {
     let cancelled = false;
+    let stopWatchingDisplay: (() => void) | undefined;
     const hostElement = hostRef.current;
 
     /**
@@ -56,7 +59,11 @@ export function usePixiAvatarStage({
 
     void (async () => {
       try {
+        // 在创建 renderer 之前完成 Live2DPlugin 注册，避免首帧渲染再补建管线。
+        await loadCubism5Live2dEngine();
+        if (cancelled) return;
         const app = new Application();
+        const resolution = window.devicePixelRatio;
 
         await app.init({
           backgroundAlpha: 0,
@@ -64,7 +71,7 @@ export function usePixiAvatarStage({
           antialias: true,
           preference: "webgl",
           autoDensity: true,
-          resolution: window.devicePixelRatio
+          resolution
         });
 
         if (cancelled) {
@@ -74,6 +81,7 @@ export function usePixiAvatarStage({
 
         pixiAppRef.current = app;
         hostElement.appendChild(app.canvas);
+        stopWatchingDisplay = watchAvatarStageDisplay(app, resolution);
         reportRendererDiagnostic(diagnosticsBridge, "info", "live2d.pixi_stage_initialized", {
           rendererWidth: app.renderer.width,
           rendererHeight: app.renderer.height,
@@ -97,6 +105,7 @@ export function usePixiAvatarStage({
 
     return () => {
       cancelled = true;
+      stopWatchingDisplay?.();
       onPetBoundsChangeRef.current?.(null);
       onActiveLive2dModelChangedRef.current?.(null);
       activeModelRef.current?.destroy();

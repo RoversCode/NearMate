@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 
@@ -18,6 +19,18 @@ IGNORED_DIRECTORY_NAMES = {
     ".git", ".svn", ".hg", ".cache", ".next", ".nuxt", ".venv", "venv", "node_modules", "dist", "build",
     "coverage", "__pycache__", "target", "out",
 }
+
+
+_MACOS_PACKAGE_SUFFIXES = frozenset({
+    ".app", ".appex", ".bundle", ".framework", ".plugin", ".xpc",
+    ".photoslibrary", ".photolibrary", ".imovielibrary", ".musiclibrary",
+})
+
+
+def is_macos_package_directory(path: Path) -> bool:
+    """Finder 将这些包显示成单个项目，不能把包内资源误当成用户附加的文件夹。"""
+
+    return sys.platform == "darwin" and path.suffix.casefold() in _MACOS_PACKAGE_SUFFIXES
 
 
 class MaterialTypeRegistry:

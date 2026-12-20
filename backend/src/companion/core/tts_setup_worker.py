@@ -9,6 +9,7 @@ import wave
 import numpy as np
 
 from companion.audio.streamvox_audio import streamvox_float_audio_to_pcm16
+from companion.audio.streamvox_engine import check_moss_backend, streamvox_device
 from companion.audio.streamvox_inference_options import normalize_streamvox_inference_options
 from companion.core.voice_setup_assets import sha256_file, published_model_matches, model_download_space_required, validate_model_directory
 
@@ -24,7 +25,7 @@ def download_pinned_model_files(job: dict, connection, cancel_event) -> Path:
         通过发行摘要校验的已发布模型目录。
     """
 
-    from streamvox.download import download_model
+    from streamvox.assets.download import download_model
 
     def check_cancelled() -> None:
         """下载和大文件核验均及时响应取消，避免失效结果继续发布。"""
@@ -101,7 +102,6 @@ def run_tts_setup_job(job: dict, connection, cancel_event) -> None:
 
     engine = None
     try:
-        os.environ["STREAMVOX_HOME"] = job["voice_directory"]
         from companion.core.native_runtime_env import configure_native_runtime_environment
         configure_native_runtime_environment()
 
@@ -119,16 +119,17 @@ def run_tts_setup_job(job: dict, connection, cancel_event) -> None:
         emit("load")
         selection = job["context"]["execution"]
         engine = TTSEngine(model=str(model_directory),
-                           device="cpu" if selection["onnx_provider"] == "cpu" else "gpu",
+                           voice_store_dir=Path(job["voice_directory"]) / "voices",
+                           device=streamvox_device(selection["onnx_provider"], selection["llama_backend"]),
                            onnx_provider=selection["onnx_provider"], llama_backend=selection["llama_backend"],
                            verify_model_sha256=True)
+        check_moss_backend(engine, pin["model_id"], selection["llama_backend"])
         emit("prepare_voice")
-        # 重试会回到同一素材目录；上次可能已建好音色却未完成试听，先清理该任务专属角色。
-        if job['role_name'] in engine.list_roles():
-            engine.del_roles(job['role_name'])
-        engine.make_prompt(role_name=job["role_name"], audio_path=job["reference_snapshot"],
-                           prompt_text=job["context"]["prompt_text"], persist=True)
-        prompt_data = engine.get_prompt_data(job["role_name"])
+        # SDK 在临时目录完成写入再替换。重试失败时，先前已保存的音色仍可使用。
+        prompt_data = engine.create_voice(
+            job["role_name"], audio_path=job["reference_snapshot"],
+            prompt_text=job["context"]["prompt_text"], persist=True, overwrite=True,
+        )
         if prompt_data is None or not prompt_data.references or not prompt_data.references[0].audio_sha256:
             raise RuntimeError("模型未保存可核验的角色参考音频")
         normalized_audio_sha256 = prompt_data.references[0].audio_sha256
@@ -143,7 +144,7 @@ def run_tts_setup_job(job: dict, connection, cancel_event) -> None:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(int(engine.runtime.sample_rate))
-            for chunk in engine.stream(job["preview_text"], role_name=job["role_name"], **options):
+            for chunk in engine.stream(job["preview_text"], voice=job["role_name"], **options):
                 if cancel_event.is_set():
                     raise InterruptedError("语音配置已取消")
                 # SDK 实际返回 float32 波形；试听必须使用正式语音相同的 PCM16 量化规则。

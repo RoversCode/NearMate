@@ -163,7 +163,11 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
   const configurationMatches = configuration?.confirmed === true && selection !== null &&
     configuration.selection?.onnx_provider === selection.onnx_provider && configuration.selection.llama_backend === selection.llama_backend &&
     configuration.model_directory === modelDirectory.trim();
-  const isAbsoluteDirectory = /^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(modelDirectory.trim());
+  const macDirectory = configuration?.model_directory.startsWith("/") ||
+    capabilities?.backends.some(item => item.backend === "metal") === true;
+  const isAbsoluteDirectory = macDirectory
+    ? modelDirectory.trim().startsWith("/") && !modelDirectory.includes("\0")
+    : /^(?:[a-zA-Z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(modelDirectory.trim());
   const selectedBackendsAvailable = selection !== null && capabilities !== null &&
     capabilities.backends.some(item => item.kind === "onnx" && item.backend === selection.onnx_provider && item.available) &&
     capabilities.backends.some(item => item.kind === "llama" && item.backend === selection.llama_backend && item.available);
@@ -181,6 +185,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
     reload: () => setReloadVersion(value => value + 1),
     markPreviewPlayed: () => setHasPlayedPreview(true),
     resetConfigurationDraft,
+    macDirectory,
     isAbsoluteDirectory,
     configurationMatches, selectedBackendsAvailable,
     canSaveConfiguration: selectedBackendsAvailable && isAbsoluteDirectory && !anyTaskRunning && !busy,

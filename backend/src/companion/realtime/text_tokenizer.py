@@ -22,6 +22,12 @@ def _load_default_tokenizer() -> Tokenizer:
     return Tokenizer.from_file(str(DEFAULT_TOKENIZER_PATH))
 
 
+def prewarm_text_tokenizer() -> None:
+    """在输入和输出运行时分别建立一次分词器，避免第一句话触发同步加载。"""
+    if DEFAULT_TOKENIZER_PATH.is_file():
+        _load_default_tokenizer()
+
+
 def count_text_tokens(text: str, tokenizer_path: Path | str | None = None) -> int:
     """计算文本在当前 TTS/ASR 资产 tokenizer 下的 token 数量。
 

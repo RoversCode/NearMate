@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { acceleratorToken, normalizeAcceleratorKey } from "../../../../shared/accelerators";
+import { isMac } from "../../../../shared/platformDefaults";
 import { Keyboard, Pencil } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -62,10 +64,8 @@ export function KeyboardShortcutSettingsForm({
   const submittingRef = useRef(false);
 
   function findConflictingShortcut(accelerator: string): PeerShortcut | undefined {
-    const normalized = accelerator.trim().toLowerCase();
-    return otherEnabledShortcuts.find(
-      (item) => item.accelerator.trim().toLowerCase() === normalized
-    );
+    const normalized = normalizedKey(accelerator);
+    return otherEnabledShortcuts.find(item => normalizedKey(item.accelerator) === normalized);
   }
 
   function applyCandidate(accelerator: string): void {
@@ -94,7 +94,7 @@ export function KeyboardShortcutSettingsForm({
       event.stopPropagation();
       if (!(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)) {
         setSubmitFailedMessage(null);
-        setLocalError("请搭配 Ctrl、Alt 或 Shift，避免影响日常输入。");
+        setLocalError(isMac ? "请搭配 ⌘、⌃、⌥ 或 ⇧，避免影响日常输入。" : "请搭配 Ctrl、Alt 或 Shift，避免影响日常输入。");
         return;
       }
       applyCandidate(accelerator);
@@ -132,7 +132,7 @@ export function KeyboardShortcutSettingsForm({
 
   const canRestoreDefault = Boolean(
     defaultShortcut &&
-      defaultShortcut.trim().toLowerCase() !== (candidate ?? shortcut).trim().toLowerCase()
+      normalizedKey(defaultShortcut) !== normalizedKey(candidate ?? shortcut)
   );
 
   return (
@@ -177,7 +177,7 @@ export function KeyboardShortcutSettingsForm({
         >
           <DialogHeader>
             <DialogTitle>修改{title}</DialogTitle>
-            <DialogDescription>按下 Ctrl、Alt 或 Shift 与一个普通键的组合。按 Escape 取消。</DialogDescription>
+            <DialogDescription>按下 {isMac ? "⌘、⌃、⌥ 或 ⇧" : "Ctrl、Alt 或 Shift"} 与一个普通键的组合。按 Escape 取消。</DialogDescription>
           </DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
@@ -228,12 +228,25 @@ export function KeyboardShortcutSettingsForm({
   );
 }
 
-/**
- * 将内部 accelerator 转成 Windows 用户熟悉的键帽。
- */
+const platform = isMac ? "darwin" : "win32";
+
+function normalizedKey(accelerator: string): string {
+  return normalizeAcceleratorKey(accelerator, platform);
+}
+
+const keyLabels: Record<string, string> = {
+  cmd: "⌘",
+  ctrl: isMac ? "⌃" : "Ctrl",
+  alt: isMac ? "⌥" : "Alt",
+  shift: isMac ? "⇧" : "Shift",
+  Space: "空格", Up: "↑", Down: "↓", Left: "←", Right: "→"
+};
+
 function ShortcutKeys({ shortcut }: { shortcut: string }): JSX.Element {
-  const labels: Record<string, string> = { CommandOrControl: "Ctrl", Control: "Ctrl", Space: "空格", Up: "↑", Down: "↓", Left: "←", Right: "→" };
-  return <>{shortcut.split("+").map((key, index) => <kbd className="shortcut-key" key={`${key}-${index}`}>{labels[key] ?? key}</kbd>)}</>;
+  return <>{shortcut.split("+").map((key, index) => {
+    const label = keyLabels[acceleratorToken(key.trim(), platform)] ?? key.trim();
+    return <kbd className="shortcut-key" key={`${key}-${index}`}>{label}</kbd>;
+  })}</>;
 }
 
 function shortcutStatusBadgeVariant(statusLabel: string): "success" | "outline" | "secondary" | "destructive" {
@@ -256,7 +269,8 @@ function keyboardEventToElectronAccelerator(event: KeyboardEvent): string | null
   }
 
   const parts: string[] = [];
-  if (event.ctrlKey || event.metaKey) {
+  if (isMac && event.ctrlKey) parts.push("Control");
+  if (event.metaKey || (!isMac && event.ctrlKey)) {
     parts.push("CommandOrControl");
   }
   if (event.altKey) {

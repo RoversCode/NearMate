@@ -28,7 +28,8 @@ def configure_native_runtime_environment() -> None:
     """
 
     # 当前输入链路会同时加载多种预编译 native runtime；本地 Windows 环境下只能接受 OpenMP 共存妥协。
-    os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+    if os.name == "nt":
+        os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
     # 实时语音链路更看重尾延迟稳定性；默认限制 CPU OpenMP/MKL 线程，用户仍可在启动前显式覆盖。
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     os.environ.setdefault("MKL_NUM_THREADS", "1")
@@ -37,7 +38,9 @@ def configure_native_runtime_environment() -> None:
     if os.environ.get("NEARMATE_PACKAGED") != "1":
         return
     profile = runtime_profile_defaults()
-    distribution_name = "onnxruntime-gpu" if profile.name == "cuda" else "onnxruntime-directml"
+    distribution_name = {
+        "cuda": "onnxruntime-gpu", "universal": "onnxruntime-directml", "macos": "onnxruntime",
+    }[profile.name]
     distribution = importlib.metadata.distribution(distribution_name)
     if distribution.version != "1.21.1":
         raise RuntimeError(f"NearMate {profile.name} 安装版需要 {distribution_name} 1.21.1，请修复运行组件")

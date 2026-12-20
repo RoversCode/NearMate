@@ -7,22 +7,23 @@
     <a href="https://roverscode.github.io/NearMate/">官方网站</a> ·
     <a href="https://roverscode.github.io/NearMate/guide/">使用手册</a> ·
     <a href="https://github.com/RoversCode/NearMate/releases/latest">下载 Windows 版</a> ·
+    <a href="./MACOS.md">macOS 使用与构建</a> ·
     <a href="https://roverscode.github.io/NearMate/#community">加入体验交流</a> ·
     <a href="https://github.com/RoversCode/NearMate/issues">问题反馈</a>
   </p>
-  <p>Windows x64 · CUDA / Universal 双版本 · Apache-2.0 · 免费开源</p>
+  <p>Windows x64 · macOS Apple Silicon · Apache-2.0 · 免费开源</p>
 </div>
 
 ## 能力总览
 
-NearMate 把实时语音、屏幕理解和 Agent 执行结合在同一个 Windows 桌面助手里。**语音贯穿任务的发起、执行中的沟通和停止。** 你说出目标，助手结合当前画面与提交的材料，调用工具和技能完成多步骤工作；任务在后台执行时，你仍可以继续和它交谈。
+NearMate 是支持 Windows 和 macOS 的桌面助手，结合了实时语音、屏幕理解和 Agent 执行。**语音贯穿任务的发起、执行中的沟通和停止。** 你说出目标，助手结合当前画面与提交的材料，调用工具和技能完成多步骤工作。任务在后台执行时，你仍可以继续和它交谈。
 
 | 核心能力 | 实际使用体验 |
 | --- | --- |
 | **实时语音交互** | 用唤醒词开始交流，支持插话打断当前回复；开启跟进模式后，可以连续补充，不必每句话都重新唤醒。也支持文字输入。 |
 | **用语音指挥任务** | 直接交代目标，执行中问「做到哪一步了？」、回答追问、明确允许或拒绝权限请求。听错或理解错时可以纠正目标，也可以说「取消刚才那个任务」。 |
 | **理解屏幕与材料** | 围绕当前屏幕提问，例如「这个报错是什么意思？」；提交截图、文档、音视频或网页片段，让助手结合材料理解问题、执行任务。 |
-| **电脑操作 · Computer Use** | 观察 Windows 应用和窗口，点击、输入、滚动、使用快捷键，完成应用内操作并检查结果，例如「打开计算器，算一下 6 × 7」。 |
+| **电脑操作 · Computer Use** | 观察应用和窗口，点击、输入、滚动、使用快捷键，完成应用内操作并检查结果，例如「打开计算器，算一下 6 × 7」。 |
 | **网页操作 · Browser Use** | 访问和读取网页、搜索、点击链接、填写表单、上传或下载文件，按目标完成网页上的多步骤操作。 |
 | **文件、脚本与技能** | 查找、创建和修改文件，编写代码、运行脚本与命令；结合已启用的技能处理数据、转换音视频、转写录音、总结视频或制作文档。 |
 | **进展反馈与成果交付** | 在聊天窗口查看任务进展，需要信息时助手会提问，完成后播报结果概况。完整成果和新文件通过结果卡交付；要求修改已有文件时，则修改所提供的文件并说明结果。 |
@@ -71,6 +72,10 @@ https://github.com/user-attachments/assets/57d22044-e02c-4726-94b5-f83983805162
 
 ## 下载与安装
 
+**macOS** 用户请看 [Mac 版使用与构建指南](MACOS.md)。已有本机构建时直接打开 `dist/macos-arm64/NearMate.app`。Apple Silicon 默认通过 [StreamVox 3.0.0](https://github.com/RoversCode/StreamVox/releases/tag/v3.0.0) 使用 Metal 和 MLX 加速语音合成，支持 MOSS、S2-Pro 4B、Breeze TTS 2、VoxCPM2 和两种规格的 Qwen3-TTS。支持角色音色、试听和流式对话。
+
+### Windows
+
 前往 [官网下载页](https://roverscode.github.io/NearMate/#download) 或 [GitHub Releases](https://github.com/RoversCode/NearMate/releases/latest)，选择适合这台电脑的版本：
 
 | 版本 | 适合的电脑 |
@@ -108,7 +113,14 @@ NearMate 自有代码采用 Apache-2.0，软件及内置语音免费使用。模
 
 ## 从源码开发
 
-支持 Windows x64，使用 Python 3.12、uv、Node.js 和 pnpm 9。所有命令在仓库根目录执行：
+所有命令在仓库根目录执行。macOS 开发环境准备完成后可直接启动，详细依赖和模型选项见 [MACOS.md](MACOS.md)。
+
+```sh
+pnpm macos:setup
+pnpm dev
+```
+
+Windows x64 使用 Python 3.12、uv、Node.js 和 pnpm 9。
 
 ```powershell
 pnpm install --frozen-lockfile
@@ -139,7 +151,7 @@ pnpm dev
 
 ## 反馈问题
 
-请通过 [GitHub Issues](https://github.com/RoversCode/NearMate/issues) 提交问题，说明 NearMate 版本、CUDA / Universal、Windows 版本、硬件概况、复现步骤和错误提示；也欢迎在体验群里交流。
+请通过 [GitHub Issues](https://github.com/RoversCode/NearMate/issues) 提交问题，说明 NearMate 版本、CUDA / Universal / macOS、系统版本、硬件概况、复现步骤和错误提示。也欢迎在体验群里交流。
 
 公开提交截图或日志前，请移除 API Key、个人文件路径及私密聊天内容。
 

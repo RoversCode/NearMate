@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Lock
 
+from companion.background_agent.executable_paths import bundled_macos_cua_binary
 from companion.background_agent.skill_models import (
     SkillDependencySpec,
     SkillDependencyStatus,
@@ -213,7 +215,11 @@ class SkillDependencyChecker:
             本次真实探测得到的依赖状态。
         """
 
-        executable_path = shutil.which(specification.name)
+        if sys.platform == "darwin" and specification.name == "cua-driver":
+            binary = bundled_macos_cua_binary()
+            executable_path = str(binary) if binary else None
+        else:
+            executable_path = shutil.which(specification.name)
         if not executable_path:
             return SkillDependencyStatus(
                 specification=specification,

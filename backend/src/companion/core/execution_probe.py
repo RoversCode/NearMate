@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+from contextlib import nullcontext
 import importlib.util
 import json
 import os
@@ -14,7 +15,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 from companion.core.execution_config import atomic_write_json
-from companion.core.runtime_profile import resolve_runtime_profile
+from companion.core.runtime_profile import has_fixed_runtime_profile, resolve_runtime_profile
 
 
 class _ProbeCheckError(RuntimeError):
@@ -72,14 +73,17 @@ def _probe_llama(backend: str) -> dict[str, object]:
     if spec is None or spec.submodule_search_locations is None:
         raise _ProbeCheckError("未安装 StreamVox")
     binary_root = Path(next(iter(spec.submodule_search_locations))) / "bin"
-    if os.name != "nt":
-        raise _ProbeCheckError("此发行探测只支持 Windows x64")
+    macos = sys.platform == "darwin"
+    if macos and backend not in {"metal", "cpu"}:
+        raise _ProbeCheckError("macOS 仅支持 Metal 或 CPU")
+    if not macos and os.name != "nt":
+        raise _ProbeCheckError("当前平台不支持此设备检测")
     if backend == "cuda":
         from streamvox_runtime import initialize_nvidia_runtime
         initialize_nvidia_runtime(consumer="llama", required=True)
-    with os.add_dll_directory(str(binary_root)):
-        base = ctypes.CDLL(str(binary_root / "ggml-base.dll"))
-        library = ctypes.CDLL(str(binary_root / "ggml.dll"))
+    with nullcontext() if macos else os.add_dll_directory(str(binary_root)):
+        base = ctypes.CDLL(str(binary_root / ("libggml-base.dylib" if macos else "ggml-base.dll")))
+        library = ctypes.CDLL(str(binary_root / ("libggml.dylib" if macos else "ggml.dll")))
         def symbol(name: str):
             """从两个固定 ggml 库解析公开设备接口。"""
 
@@ -88,7 +92,15 @@ def _probe_llama(backend: str) -> dict[str, object]:
         load_backend.argtypes = [ctypes.c_char_p]
         load_backend.restype = ctypes.c_void_p
         filename = "ggml-cpu-x64.dll" if backend == "cpu" else f"ggml-{backend}.dll"
-        registration = load_backend(str(binary_root / filename).encode("utf-8"))
+        if macos:
+            # 官方 macOS 发行版已链接 CPU、Metal。重复加载已注册的插件会报错。
+            lookup = symbol("ggml_backend_reg_by_name")
+            lookup.argtypes, lookup.restype = [ctypes.c_char_p], ctypes.c_void_p
+            registration = lookup(b"MTL" if backend == "metal" else b"CPU")
+            if not registration:
+                registration = load_backend(os.fsencode(binary_root / f"libggml-{backend}.dylib"))
+        else:
+            registration = load_backend(str(binary_root / filename).encode("utf-8"))
         if not registration:
             raise _ProbeCheckError(f"无法加载 {backend} 插件")
         count = symbol("ggml_backend_reg_dev_count")
@@ -127,6 +139,7 @@ def _format_probe_failure_reason(kind: str, backend: str, error: Exception) -> s
         "cuda": "NVIDIA CUDA",
         "directml": "Windows DirectML",
         "vulkan": "Vulkan 显卡加速",
+        "metal": "Apple Metal",
         "cpu": "CPU",
     }.get(backend, backend)
     if isinstance(error, _ProbeCheckError):
@@ -188,15 +201,15 @@ def probe_execution_capabilities() -> dict[str, object]:
     开发态保留全部六项候选。
     """
 
-    has_fixed_profile = (
-        os.environ.get("NEARMATE_PACKAGED") == "1"
-        or bool(os.environ.get("NEARMATE_RUNTIME_PROFILE", "").strip())
-    )
-    enforced_profile = resolve_runtime_profile() if has_fixed_profile else None
-    if enforced_profile == "universal":
+    enforced_profile = resolve_runtime_profile() if has_fixed_runtime_profile() else None
+    if enforced_profile == "macos":
+        candidates = [("onnx", "cpu"), ("llama", "metal"), ("llama", "cpu")]
+        preferred_onnx: tuple[str, ...] = ("cpu",)
+        preferred_llama: tuple[str, ...] = ("metal", "cpu")
+    elif enforced_profile == "universal":
         candidates = [("onnx", "directml"), ("onnx", "cpu"), ("llama", "vulkan"), ("llama", "cpu")]
-        preferred_onnx: tuple[str, ...] = ("directml", "cpu")
-        preferred_llama: tuple[str, ...] = ("vulkan", "cpu")
+        preferred_onnx = ("directml", "cpu")
+        preferred_llama = ("vulkan", "cpu")
     elif enforced_profile == "cuda":
         candidates = [("onnx", "cuda"), ("onnx", "cpu"), ("llama", "cuda"), ("llama", "cpu")]
         preferred_onnx = ("cuda", "cpu")

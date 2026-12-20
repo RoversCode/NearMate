@@ -87,6 +87,7 @@ function getSpawnOptions(spawnSpy: ReturnType<typeof vi.fn>, index: number): Spa
  * 健康应答应回显什么身份由每个用例自行决定：本尊用 spawnedInstanceId()，僵尸用固定串。
  */
 async function createSupervisorHarness(input: {
+  platform?: NodeJS.Platform;
   respond: (harness: SupervisorHarness) => Promise<Response>;
   startupTimeoutMs?: number;
   pollIntervalMs?: number;
@@ -124,6 +125,7 @@ async function createSupervisorHarness(input: {
     controlUrl: "http://127.0.0.1:8765",
     spawnProcess: spawnSpy as unknown as typeof spawn,
     fetchImpl: fetchSpy as unknown as typeof fetch,
+    platform: input.platform,
     startupTimeoutMs: input.startupTimeoutMs,
     pollIntervalMs: input.pollIntervalMs ?? 1,
     healthRequestTimeoutMs: input.healthRequestTimeoutMs ?? 100,
@@ -513,6 +515,7 @@ describe("backend supervisor", () => {
 
   it("stop 超时后 forceStop 会再次发出进程树终止请求", async () => {
     const harness = await createSupervisorHarness({
+      platform: "win32",
       respond: async current => healthResponse(current.spawnedInstanceId())
     });
 

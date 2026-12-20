@@ -34,6 +34,9 @@ import { createTurnSubmissionService } from "./services/turnSubmissionService";
 import { createTurnSubmissionsClient } from "./services/turnSubmissionsClient";
 import { createWindowsSelectedContentFileDropPort } from "./services/selectedContentFileDropPort";
 import { createWindowsSelectionCapturePort } from "./services/windowsSelectionCapturePort";
+import { getMacDesktopNative } from "./services/macDesktopNative";
+import { createMacDesktopPermissions } from "./services/macDesktopPermissions";
+import { createMacSelectionCapturePort, MacAccessibilityRequiredError } from "./services/macSelectionCapturePort";
 import { createShortcutStatusClient } from "./services/shortcuts/shortcutStatusClient";
 import {
   createSelectedContentCaptureService
@@ -124,8 +127,10 @@ let startupProgressWindow: StartupProgressWindow | null = null;
  * 调度、缓存与防抖由 environmentSnapshotService 承担，避免交互链路同步等待重采集。
  */
 const environmentImageEncoder = createEnvironmentImageEncoder();
+const macPermissions = process.platform === "darwin" ? createMacDesktopPermissions() : null;
 const environmentCaptureService = createEnvironmentCaptureService({
   activeWindow: createActiveWindowTitleProvider(),
+  canCaptureScreen: macPermissions?.canCaptureScreen,
   imageEncoder: environmentImageEncoder
 });
 
@@ -174,8 +179,16 @@ const selectedContentCaptureService = createSelectedContentCaptureService({
   platform: process.platform,
   attachmentDir: managedMaterialAssetStore.rootDir,
   managedAssetStore: managedMaterialAssetStore,
-  clipboard: createElectronSelectedContentClipboardPort(clipboard, createWindowsSelectedContentFileDropPort()),
-  selectionCapture: createWindowsSelectionCapturePort(),
+  clipboard: createElectronSelectedContentClipboardPort(
+    clipboard, process.platform === "win32" ? createWindowsSelectedContentFileDropPort() : undefined
+  ),
+  selectionCapture: macPermissions
+    ? createMacSelectionCapturePort({
+        native: getMacDesktopNative,
+        isTrusted: macPermissions.canCaptureSelection,
+        isQuitting: () => appLifecycle.isAppQuitting()
+      })
+    : createWindowsSelectionCapturePort(),
   fileStore: createDiskSelectedContentFileStore(),
   logger: console
 });
@@ -205,6 +218,7 @@ let runtimeShellActivityStatus: RuntimeShellActivityStatus = {
 };
 
 const appLifecycle = registerAppLifecycleHandlers({
+  canActivate: () => hasFinishedBootstrap,
   getRuntime: () => runtime,
   recreateRuntime,
   teardownBeforeQuit
@@ -445,6 +459,8 @@ function ensureDesktopServices(): DesktopServices {
    * 平台桥在整个应用生命周期内保持稳定，提前初始化可以避免重复创建系统资源。
    */
   const platformBridge = createPlatformBridge({
+    macPermissions,
+    requestQuit: () => { void requestGuardedAppQuit(); },
     appResourceRoot: app.isPackaged ? runtimeLayout.assetsRoot : resolveRepoRoot("assets")
   });
 
@@ -514,6 +530,7 @@ function ensureDesktopServices(): DesktopServices {
    * desktopShortcutRegistryService 统一注册所有桌面全局快捷键，并把注册状态回传给控制台。
    */
   let shortcutSequence = 0;
+  let isCapturingSelection = false;
   const sendShortcutFeedback = (feedback: ShortcutFeedback): void => {
     const avatarWindow = runtime?.avatarWindow;
     if (!avatarWindow || avatarWindow.isDestroyed()) return;
@@ -549,9 +566,12 @@ function ensureDesktopServices(): DesktopServices {
         runtime?.companionSummonController.toggleCompanionEntryVisibility();
       },
       async captureSelection() {
-        materialDeliveryFeedbackService.notifyMaterialProgress("正在读取所选内容…");
+        if (isCapturingSelection || appLifecycle.isAppQuitting()) return;
+        isCapturingSelection = true;
         try {
+          materialDeliveryFeedbackService.notifyMaterialProgress("正在读取所选内容…");
           const items = await selectedContentCaptureService.captureSelectedContent();
+          if (appLifecycle.isAppQuitting()) return;
           if (items.length === 0) {
             const feedback = materialDeliveryFeedbackService.notifyMaterialWarning("未检测到可添加的选中内容");
             materialDeliveryFeedbackService.notifySelectionFallbackIfHidden?.(feedback);
@@ -560,9 +580,14 @@ function ensureDesktopServices(): DesktopServices {
           const result = await materialCommandService.add(items);
           materialDeliveryFeedbackService.notifySelectionFallbackIfHidden?.(result?.feedback ?? null);
         } catch (error) {
-          const feedback = materialDeliveryFeedbackService.notifyMaterialWarning("添加选中内容失败，请重试");
+          const denied = error instanceof MacAccessibilityRequiredError;
+          const feedback = materialDeliveryFeedbackService.notifyMaterialWarning(denied
+            ? "请从 NearMate 菜单栏打开“辅助功能”并授权，再重新选择内容"
+            : "添加选中内容失败，请重试");
           materialDeliveryFeedbackService.notifySelectionFallbackIfHidden?.(feedback);
-          throw error;
+          if (!denied) throw error;
+        } finally {
+          isCapturingSelection = false;
         }
       }
     }

@@ -32,7 +32,7 @@ class BlockingStreamVoxEngine:
         self.release_stream = Event()
         self.shutdown_called = Event()
 
-    def list_roles(self) -> list[str]:
+    def list_voices(self) -> list[str]:
         """返回已存在的默认角色。"""
 
         return ["current-card-role"]

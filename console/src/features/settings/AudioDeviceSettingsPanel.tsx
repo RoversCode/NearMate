@@ -30,6 +30,12 @@ const AUDIO_DEVICE_STATUS_LABELS: Record<AudioDevice["status"], string> = {
   unknown: "状态未知"
 };
 
+function deviceStatusLabel(device: AudioDevice, coreAudio: boolean): string {
+  if (coreAudio && device.status === "unknown") return "已检测到";
+  if (coreAudio && device.status === "permission_or_busy") return "未授权";
+  return AUDIO_DEVICE_STATUS_LABELS[device.status];
+}
+
 type AudioDeviceSettingsPanelProps = {
   applyResult: AudioDeviceApplyResult | null;
   baseUrl: string;
@@ -279,6 +285,8 @@ export function AudioDeviceSettingsPanel({
     [devices]
   );
 
+  const coreAudio = devices?.capture_backend === "core_audio";
+  const microphonePermissionDenied = coreAudio && devices?.microphones.some(device => device.status === "permission_or_busy");
   const pendingSelection = useMemo<AudioDeviceSelectionPayload>(
     () => ({
       mode,
@@ -487,6 +495,18 @@ export function AudioDeviceSettingsPanel({
           <InlineBanner message={statusMessage} onDismiss={() => setStatusMessage(null)} tone={statusTone} />
         ) : null}
 
+        {coreAudio ? (
+          <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
+            {microphonePermissionDenied ? (
+              <p className="text-warning">
+                请在 macOS「系统设置 → 隐私与安全性 → 麦克风」中允许 NearMate 访问麦克风，然后重新打开应用。
+              </p>
+            ) : null}
+            <p>
+              允许系统音频录制可帮助消除其他应用的播放回声。未授权时，仍可用麦克风对话，回声消除只参考助手音轨。
+            </p>
+          </div>
+        ) : null}
         <form className="space-y-2" onSubmit={(event) => void handleSubmit(event)}>
           <SettingRow
             description="系统默认会自动跟随系统音频并在需要时尝试备用麦克风；手动选择会固定使用指定设备。"
@@ -508,14 +528,15 @@ export function AudioDeviceSettingsPanel({
             <div className="rounded-lg border bg-muted/40 px-4 py-3 text-sm" role="status">
               <p className="font-medium">当前自动使用系统默认设备</p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                麦克风：{defaultMicrophone ? `${defaultMicrophone.name.trim()}（${AUDIO_DEVICE_STATUS_LABELS[defaultMicrophone.status]}）` : isLoading ? "读取中…" : "暂未检测到可用麦克风"}
+                麦克风：{defaultMicrophone ? `${defaultMicrophone.name.trim()}（${deviceStatusLabel(defaultMicrophone, coreAudio)}）` : isLoading ? "读取中…" : "暂未检测到可用麦克风"}
                 {" · "}
-                回声消除参考：{defaultLoopback ? `${defaultLoopback.name.trim()}（${AUDIO_DEVICE_STATUS_LABELS[defaultLoopback.status]}）` : isLoading ? "读取中…" : "系统默认输出"}
+                回声消除参考：{defaultLoopback ? `${defaultLoopback.name.trim()}（${deviceStatusLabel(defaultLoopback, coreAudio)}）` : isLoading ? "读取中…" : "系统默认输出"}
               </p>
             </div>
           ) : (
             <>
               <DeviceSelectRow
+                coreAudio={coreAudio}
                 description={devices && devices.microphones.length > 0 ? "选择用于收音与语音唤醒的麦克风。" : "暂未发现可选择的麦克风。"}
                 devices={devices?.microphones ?? []}
                 disabled={areDevicesBusy}
@@ -525,6 +546,7 @@ export function AudioDeviceSettingsPanel({
                 value={selectedMicrophone !== null ? resolveDeviceOptionValue(selectedMicrophone) : microphoneId}
               />
               <DeviceSelectRow
+                coreAudio={coreAudio}
                 description={devices && devices.speaker_loopbacks.length > 0 ? "用于消除电脑播音回声，避免角色把自己说的话误听成你在说话。" : "暂未发现可选择的扬声器参考设备。"}
                 devices={devices?.speaker_loopbacks ?? []}
                 disabled={areDevicesBusy}
@@ -626,6 +648,7 @@ function findMatchingAudioDevice(
  * 渲染单个设备下拉选择行，设备状态全部以中文呈现。
  */
 function DeviceSelectRow({
+  coreAudio,
   devices,
   disabled,
   label,
@@ -634,6 +657,7 @@ function DeviceSelectRow({
   onChange,
   value
 }: {
+  coreAudio: boolean;
   devices: AudioDevice[];
   disabled: boolean;
   label: string;
@@ -664,7 +688,7 @@ function DeviceSelectRow({
           const optionValue = resolveDeviceOptionValue(device);
           return (
             <option key={optionValue} value={optionValue}>
-              {device.name.trim()} · {AUDIO_DEVICE_STATUS_LABELS[device.status]}
+              {device.name.trim()} · {deviceStatusLabel(device, coreAudio)}
             </option>
           );
         })}

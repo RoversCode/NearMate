@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from companion.capabilities.application_platform import APPLICATION_PLATFORMS, native_application_tool
 from companion.foreground_tools.catalog.metadata import (
     ToolFamilyMetadata,
     ToolLatencyClass,
@@ -9,13 +10,14 @@ from companion.foreground_tools.catalog.metadata import (
 )
 
 
+_APPLICATION_PLATFORM = APPLICATION_PLATFORMS[native_application_tool()]
 START_BACKGROUND_WORK_TOOL = "start_background_work"
 BACKGROUND_WORK_FAMILY_ID = "background_work"
 BACKGROUND_WORK_DISPLAY_NAME = "后台工作"
 START_BACKGROUND_WORK_CAPABILITY_DESCRIPTION = (
     "把目标已经明确的复杂动作交给自己的后台执行能力真实完成：在用户电脑上打开网页、操作应用和窗口、"
     "处理文件、运行代码或命令、播放媒体、联网收集资料，以及制作完整成果；只有一步的动作也算。"
-    "纯粹打开一个 Windows 已安装应用本身使用独立同步工具，不属于后台工作；"
+    f"纯粹打开一个 {_APPLICATION_PLATFORM} 已安装应用本身使用独立同步工具，不属于后台工作；"
     "提交后只会得到已开始、启动失败或拒绝的系统事实；同通道忙时会立即拒绝，且本工具不能当场保证最终完成。"
 )
 
@@ -38,7 +40,7 @@ def start_background_work_tool_schemas() -> list[dict[str, object]]:
                     "联网检索与收集资料、持续等待、操控系统或改变外部状态，"
                     "以及需要作为结果交付的完整翻译、总结、改写或写作。"
                     "做事不分大小，只有一步的动作（比如打开一个网站）也必须用它完成。"
-                    "唯一例外是只打开一个 Windows 已安装应用本身；这种请求使用独立同步工具。"
+                    f"唯一例外是只打开一个 {_APPLICATION_PLATFORM} 已安装应用本身；这种请求使用独立同步工具。"
                     "一旦还包含具体页面、文件、项目或应用内操作，必须把完整目标交给本工具，不能先预开应用。"
                     "goal 必须是你结合当前对话、语音识别文本、材料和现场语境确认后的权威目标；"
                     "关键输入、输出格式或验收条件仍有歧义时先向用户澄清，不得猜测后启动。"

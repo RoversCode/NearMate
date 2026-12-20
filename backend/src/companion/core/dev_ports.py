@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import socket
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
+
 from companion.core.runtime_paths import SHARED_ROOT
 
 
@@ -79,5 +81,9 @@ def ensure_port_available(host: str, port: int) -> None:
 
     address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(address_family, socket.SOCK_STREAM) as probe:
+        # macOS 上与 asyncio 的 TCP 服务保持一致，允许重启时复用 TIME_WAIT 地址。
+        # 不开启 SO_REUSEPORT，仍拒绝已被活动进程监听的端口。
+        if sys.platform == "darwin":
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((host, port))
         probe.listen(1)

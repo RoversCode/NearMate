@@ -25,6 +25,7 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
     .map((item) => item.estimated_size_bytes!);
   const smallestSize = availableSizes.length > 0 ? Math.min(...availableSizes) : null;
   const isCpuOnly = selection?.onnx_provider === "cpu" && selection?.llama_backend === "cpu";
+  const isMac = controller.capabilities?.backends.some(item => item.backend === "metal");
 
   const startBlockedReason = !configurationMatches
     ? "请先返回「检查电脑」确认运行方式与模型保存位置。"
@@ -39,7 +40,7 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
       <div className="space-y-2">
         <h2 className="text-xl font-semibold">为角色准备本地语音</h2>
         <p className="text-sm leading-6 text-muted-foreground">
-          只需下载一次。模型保存在你的电脑上，之后可以在控制台「语音与音色」页面更换；请保持 NearMate 运行，直到试听准备完成。
+          准备语音时会先检查本地文件。之后可以在控制台「语音与音色」页面更换模型。
         </p>
       </div>
       {showChoices ? (
@@ -67,10 +68,18 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium">{item.display_name}</span>
                     <span className="mt-1 block text-sm text-muted-foreground">
-                      {item.estimated_size_bytes === null
+                      {item.local_state === "downloaded"
+                        ? "已下载，可直接准备音色"
+                        : item.estimated_size_bytes === null
                         ? "下载大小尚未提供"
                         : `需下载 ${formatTtsBytes(item.estimated_size_bytes)}`}
-                      {isSmallest
+                      {isMac && item.model_id === "moss-tts-nano-onnx"
+                        ? " · 推荐用于实时对话"
+                        : isMac && item.model_id === "breeze-tts-2-gguf"
+                        ? " · 中英文，可调语气"
+                        : isMac && item.model_id === "s2-pro-4b-gguf"
+                        ? isCpuOnly ? " · 处理器模式合成较慢" : " · 44.1 kHz，支持情感表达"
+                        : isSmallest && item.local_state !== "downloaded"
                         ? isCpuOnly
                           ? " · 下载体积较小，更适合处理器运行"
                           : " · 下载体积较小，上手最快"
@@ -87,7 +96,9 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
             })}
           </fieldset>
           <p className="text-sm leading-6 text-muted-foreground">
-            {isCpuOnly
+            {isMac
+              ? "在 Mac 上可以先试听 MOSS 和 Qwen3-TTS 0.6B。选择模型后，试听满意再确认。"
+              : isCpuOnly
               ? "当前为处理器运行模式，建议优先尝试体积较小的模型以获得更快响应；最终音色由下一步试听确认。"
               : "不确定怎么选时，可以先试下载体积较小的选项；最终音色是否合适，由下一步试听确认。"}
           </p>
@@ -116,7 +127,7 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
               disabled={busy || !configurationMatches || !model?.download_available}
               onClick={() => void controller.start().then((started) => { if (started) setChoosingAgain(false); })}
             >
-              {busy ? "正在启动…" : "下载并准备语音"}
+              {busy ? "正在启动…" : model?.local_state === "downloaded" ? "准备并试听" : "下载并准备语音"}
             </Button>
           </div>
         </>

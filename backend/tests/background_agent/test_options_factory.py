@@ -811,3 +811,28 @@ async def test_retired_turn_callbacks_cannot_use_new_turn_materials(
     assert old_question.interrupt is True
     assert old_material_result["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert new_material_result == {}
+
+
+def test_posix_file_checks_do_not_collapse_parent_segments_across_links(tmp_path: Path) -> None:
+    import os
+    from companion.background_agent.material_access import resolve_allowed_task_path
+
+    if os.name != "posix":
+        pytest.skip("POSIX 链接解析顺序")
+    workspace = tmp_path / "工作区"
+    external = tmp_path / "outside" / "nested"
+    workspace.mkdir()
+    external.mkdir(parents=True)
+    (workspace / "linked").symlink_to(external, target_is_directory=True)
+    assert resolve_allowed_task_path(
+        "linked/../target.txt", str(workspace), (), recursive=False,
+    ) is None
+    (workspace / "normal").mkdir()
+    assert resolve_allowed_task_path(
+        "normal/../target.txt", str(workspace), (), recursive=False,
+    ) == workspace / "target.txt"
+    workspace.rename(tmp_path / "moved")
+    workspace.symlink_to(external, target_is_directory=True)
+    assert resolve_allowed_task_path(
+        "target.txt", str(workspace), (), recursive=False,
+    ) is None

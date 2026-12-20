@@ -1,5 +1,5 @@
 import { startTransition, useCallback, useEffect, useReducer, useRef, useState } from "react";
-import sharedDefaultSettings from "../../../../../shared/default-settings.json";
+import sharedDefaultSettings from "../../../../../shared/platformDefaults";
 import {
   readMaterialContextSnapshot,
   reduceMaterialContextSnapshot

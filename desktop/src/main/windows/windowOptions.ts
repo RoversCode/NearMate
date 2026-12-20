@@ -27,9 +27,14 @@ export const CHAT_WINDOW_SIZE = {
  */
 export function buildAvatarWindowOptions(
   preloadPath: string,
-  bootstrapArgument: string
+  bootstrapArgument: string,
+  platform: NodeJS.Platform = process.platform
 ): BrowserWindowConstructorOptions {
   return {
+    // NSPanel 可跟随空间切换。角色接收真实命中的首次点击，但不夺走编辑器的键盘焦点。
+    ...(platform === "darwin" ? {
+      type: "panel", focusable: false, acceptFirstMouse: true, roundedCorners: false, fullscreenable: false
+    } : {}),
     width: SAFE_DEFAULT_AVATAR_WINDOW_SIZE.width,
     height: SAFE_DEFAULT_AVATAR_WINDOW_SIZE.height,
     show: false,
@@ -57,9 +62,11 @@ export function buildAvatarWindowOptions(
  */
 export function buildPanelWindowOptions(
   preloadPath: string,
-  bootstrapArgument: string
+  bootstrapArgument: string,
+  platform: NodeJS.Platform = process.platform
 ): BrowserWindowConstructorOptions {
   return {
+    ...(platform === "darwin" ? { type: "panel", acceptFirstMouse: true, fullscreenable: false } : {}),
     width: PANEL_VIEW_SIZES.models.width,
     height: PANEL_VIEW_SIZES.models.height,
     show: false,
@@ -86,9 +93,11 @@ export function buildPanelWindowOptions(
  */
 export function buildChatWindowOptions(
   preloadPath: string,
-  bootstrapArgument: string
+  bootstrapArgument: string,
+  platform: NodeJS.Platform = process.platform
 ): BrowserWindowConstructorOptions {
   return {
+    ...(platform === "darwin" ? { acceptFirstMouse: true, roundedCorners: false } : {}),
     width: CHAT_WINDOW_SIZE.width,
     height: CHAT_WINDOW_SIZE.height,
     show: false,

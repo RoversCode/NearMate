@@ -298,3 +298,33 @@ async def test_computer_mcp_tool_remains_available(
     )
 
     assert decision == {}
+
+
+def test_macos_agent_uses_read_only_bundled_driver_and_venv_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    from types import SimpleNamespace
+    from companion.background_agent import executable_paths, options_factory
+
+    if os.name != "posix":
+        pytest.skip("POSIX 工具查找顺序")
+    package = tmp_path / "Application Support" / "cua_driver"
+    binary = package / "bin" / "cua-driver"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"fixture")
+    binary.chmod(0o555)
+    python = tmp_path / "python" / "bin" / "python3"
+    monkeypatch.setattr(executable_paths, "find_spec", lambda _: SimpleNamespace(origin=str(package / "__init__.py")))
+    monkeypatch.setattr(executable_paths, "sys", SimpleNamespace(executable=str(python)))
+    monkeypatch.setattr(options_factory, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setenv("PATH", "/usr/bin::.:/bin:/usr/bin")
+    assert executable_paths.bundled_macos_cua_binary() == binary
+    granted, _ = _build_options(tmp_path / "granted", granted=True)
+    plain, _ = _build_options(tmp_path / "plain", granted=False)
+    assert granted.env["PATH"].split(os.pathsep) == [
+        str(binary.parent), str(python.parent), "/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/local/bin",
+    ]
+    assert plain.env["PATH"].split(os.pathsep)[0] == str(python.parent)
+    assert str(binary.parent) not in plain.env["PATH"]
+    assert binary.stat().st_mode & 0o777 == 0o555

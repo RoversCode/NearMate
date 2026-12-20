@@ -21,7 +21,21 @@ type AvatarWindowPresentationPort = Pick<
   "setAlwaysOnTop" | "setIgnoreMouseEvents" | "show" | "hide"
 > & {
   showInactive?(): void;
+  webContents?: Pick<BrowserWindow["webContents"], "isDestroyed" | "send">;
 };
+
+// macOS 上非激活 NSPanel 的 hide/showInactive 可能不触发 visibilitychange 或原生 hide/show。
+// 在真正执行显隐命令时同步，避免模型在隐藏窗口中继续按屏幕刷新率运行。
+const hiddenStages = new WeakSet<AvatarWindowPresentationPort>();
+function setStageVisible(window: AvatarWindowPresentationPort, visible: boolean): void {
+  const wasVisible = !hiddenStages.has(window);
+  if (wasVisible === visible) return;
+  if (visible) hiddenStages.delete(window);
+  else hiddenStages.add(window);
+  if (window.webContents && !window.webContents.isDestroyed()) {
+    window.webContents.send("avatar:stage-visibility-changed", visible);
+  }
+}
 
 /**
  * applyAvatarWindowPresentationMode 将桌宠展示模式投影到 Electron 原生窗口。
@@ -45,6 +59,7 @@ export function applyAvatarWindowPresentationMode(
     }
     window.setAlwaysOnTop(true, "floating");
     window.setIgnoreMouseEvents(true, { forward: true });
+    setStageVisible(window, true);
     return;
   }
 
@@ -52,8 +67,9 @@ export function applyAvatarWindowPresentationMode(
     /**
      * 收起桌宠前先恢复穿透并取消置顶，避免隐藏过程中短暂拦截其它窗口点击。
      */
-    window.setIgnoreMouseEvents(true, { forward: true });
+    window.setIgnoreMouseEvents(true, { forward: process.platform !== "darwin" });
     window.setAlwaysOnTop(false);
+    setStageVisible(window, false);
     window.hide();
     return;
   }

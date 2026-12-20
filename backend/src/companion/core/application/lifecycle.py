@@ -142,6 +142,15 @@ class ApplicationLifecycle:
         except Exception as exception:
             logger.warning("Control connection shutdown failed: %s", exception)
 
+        # Bridge 读写助手的稳定句柄。先结束桥接线程，保留会话路由消费助手退出时
+        # 产生的最后一批用量与交付事件，再断开房间，避免线程访问已解绑的句柄。
+        prepare_shutdown = getattr(self.livekit_session_service, "prepare_assistant_shutdown", None)
+        if callable(prepare_shutdown):
+            try:
+                await prepare_shutdown()
+            except Exception as exception:
+                logger.warning("Assistant bridge shutdown failed: %s", exception)
+
         await self.runtime_event_service.drain_once()
 
         try:

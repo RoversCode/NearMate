@@ -80,7 +80,7 @@ class AlignerConfig:
     llm_fn: str = "qwen3_aligner_llm.q4_k.gguf" 
     onnx_provider: str = 'auto'  # auto, CPU, CUDA, DML
     llm_use_gpu: bool = True
-    llm_backend: Literal["vulkan", "cuda", "cpu", "auto"] = "auto"
+    llm_backend: Literal["vulkan", "cuda", "metal", "cpu", "auto"] = "auto"
     n_ctx: int = 2048  # 对于 Aligner Decoder，每秒音频+文字，约占 30 个 token
     dml_pad_to: int = 40  # Encoder 填充时长
 
@@ -95,7 +95,7 @@ class ASREngineConfig:
 
     onnx_provider: str = 'auto'  # auto, CPU, CUDA, DML
     llm_use_gpu: bool = True
-    llm_backend: Literal["vulkan", "cuda", "cpu", "auto"] = "auto"
+    llm_backend: Literal["vulkan", "cuda", "metal", "cpu", "auto"] = "auto"
     dml_pad_to: int = 40        # 使用 DirectML 加速 onnx 时，Encoder 填充时长
     # 线程参数先统一收敛到引擎配置层，避免后续在 encoder / llama.cpp 中各自读取外部配置，
     # 这样可以把“业务层给出的 CPU 调优意图”稳定地下发到具体执行模块。

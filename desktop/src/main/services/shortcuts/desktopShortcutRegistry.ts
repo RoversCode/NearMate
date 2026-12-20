@@ -1,4 +1,5 @@
 import type { DesktopRuntimeSettingsSnapshot } from "../controlSettingsSync";
+import { normalizeAcceleratorKey } from "./accelerator";
 import type {
   ShortcutId,
   ShortcutStatus,
@@ -19,6 +20,7 @@ type ShortcutDefinition = {
 };
 
 type CreateDesktopShortcutRegistryServiceOptions = {
+  platform?: NodeJS.Platform;
   globalShortcut: GlobalShortcutLike;
   settingsSync: {
     subscribe(listener: (settings: DesktopRuntimeSettingsSnapshot) => void): () => void;
@@ -49,6 +51,7 @@ export function createDesktopShortcutRegistryService(
   options: CreateDesktopShortcutRegistryServiceOptions
 ): DesktopShortcutRegistryService {
   const logger = options.logger ?? console;
+  const platform = options.platform ?? process.platform;
   const now = options.now ?? (() => new Date().toISOString());
   const registeredAccelerators = new Set<string>();
   let appliedDefinitions: ShortcutDefinition[] | null = null;
@@ -72,17 +75,21 @@ export function createDesktopShortcutRegistryService(
 
     if (shouldReRegister) {
       unregisterAll();
-      const duplicatedAccelerators = duplicatedEnabledAccelerators(definitions);
+      const duplicatedAccelerators = duplicatedEnabledAccelerators(definitions, platform);
       items = definitions.map((definition) => {
         if (!definition.enabled) {
           return statusItem(settings.revision, definition, "disabled", "快捷键已关闭", now());
         }
 
-        if (duplicatedAccelerators.has(normalizeAcceleratorKey(definition.accelerator))) {
+        const key = normalizeAcceleratorKey(definition.accelerator, platform);
+        if (duplicatedAccelerators.has(key)) {
           return statusItem(settings.revision, definition, "internal_conflict", "与 NearMate 其它快捷键重复", now());
         }
+        if (platform === "darwin" && key === "c+cmd") {
+          return statusItem(settings.revision, definition, "unavailable", "⌘C 已用于复制选区，请更换组合键", now());
+        }
 
-        const registered = options.globalShortcut.register(definition.accelerator, () => {
+        const onPress = () => {
           logger.info?.("[companion-main] desktop shortcut pressed", definition.id, definition.accelerator);
           // 反馈必须先于 HTTP、选区读取等慢动作，声音只表示系统接到了这次按键。
           try {
@@ -97,8 +104,14 @@ export function createDesktopShortcutRegistryService(
           } catch (error) {
             logger.warn("[companion-main] desktop shortcut action failed", definition.id, error);
           }
-        });
+        };
 
+        let registered: boolean;
+        try {
+          registered = options.globalShortcut.register(definition.accelerator, onPress);
+        } catch {
+          return statusItem(settings.revision, definition, "unavailable", "当前系统不支持此组合键", now());
+        }
         if (!registered) {
           return statusItem(settings.revision, definition, "unavailable", "可能被系统或其他应用占用", now());
         }
@@ -215,13 +228,13 @@ function shortcutDefinitionsFromSettings(
 /**
  * 找出已启用快捷键中重复的组合键。
  */
-function duplicatedEnabledAccelerators(definitions: ShortcutDefinition[]): Set<string> {
+function duplicatedEnabledAccelerators(definitions: ShortcutDefinition[], platform: NodeJS.Platform): Set<string> {
   const counts = new Map<string, number>();
   for (const definition of definitions) {
     if (!definition.enabled) {
       continue;
     }
-    const key = normalizeAcceleratorKey(definition.accelerator);
+    const key = normalizeAcceleratorKey(definition.accelerator, platform);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
 
@@ -230,13 +243,6 @@ function duplicatedEnabledAccelerators(definitions: ShortcutDefinition[]): Set<s
       .filter(([, count]) => count > 1)
       .map(([accelerator]) => accelerator)
   );
-}
-
-/**
- * 归一化组合键用于 NearMate 内部重复判断。
- */
-function normalizeAcceleratorKey(accelerator: string): string {
-  return accelerator.trim().toLowerCase();
 }
 
 /**

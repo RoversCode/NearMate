@@ -526,9 +526,9 @@ function createDeferred<T>() {
   return { promise, resolve };
 }
 
-/** 让嵌套 HTTP 解析完成，同时保持当前 React 提交尚未结束。 */
+/** 留在外层 act 中，让当前任务内的响应体解析和所有派生 Promise 先排空。
+ * 不同 Node / Fetch 版本对 response.json() 的微任务数量没有相同保证。
+ */
 async function flushHttpMicrotasks(): Promise<void> {
-  for (let index = 0; index < 8; index += 1) {
-    await Promise.resolve();
-  }
+  await new Promise<void>(resolve => setTimeout(resolve, 0));
 }
