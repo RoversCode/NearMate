@@ -32,56 +32,41 @@ def run(args) -> None:
     import psutil
     import soundfile as sf
     from environment_fingerprint import environment_fingerprint
-    from streamvox.models import default_registry
-    from streamvox.models.base import RuntimeRequest
+    from streamvox import TTSEngine
 
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
-    adapter = default_registry.get(args.model)
-    plan = adapter.resolve_execution_plan(args.device, llama_backend=args.llama_backend)
     started = perf_counter()
-    runtime = adapter.load_runtime(
-        RuntimeRequest(
-            model_dir=Path(args.models) / args.model,
-            device=args.device,
-            n_ctx=2048,
-            verify_model_sha256=True,
-            execution_plan=plan,
-            text_preprocess_config=adapter.get_text_preprocess_config(),
-        )
+    engine = TTSEngine(
+        model=Path(args.models) / args.model,
+        device=args.device,
+        llama_backend=args.llama_backend,
+        voice_store_dir=output / "voices",
     )
     timings = {"load_seconds": perf_counter() - started}
     try:
         started = perf_counter()
-        prompt = adapter.make_prompt(
-            runtime=runtime,
-            role_name="numerical-validation",
-            sample_rate=24000,
-            audio_path=args.reference,
-            prompt_text=args.reference_text,
-        )
+        prompt = engine.create_voice("numerical-validation", audio_path=args.reference,
+                                     prompt_text=args.reference_text, persist=False)
         timings["reference_seconds"] = perf_counter() - started
-        serialized = adapter.serialize_prompt_asset(prompt)
-        np.savez(output / "prompt.npz", **serialized.arrays)
-        prompt = adapter.deserialize_prompt_asset(serialized)
+        np.savez(output / "prompt.npz", **prompt.prompt_arrays)
         started = perf_counter()
-        chunks = list(
-            adapter.synthesize(runtime=runtime, text=args.text, prompt=prompt)
-        )
+        chunks = list(engine.stream(args.text, voice=prompt, seed=42))
         timings["synthesis_seconds"] = perf_counter() - started
         audio = np.concatenate([np.asarray(chunk).reshape(-1) for chunk in chunks])
-        sf.write(output / "listening.wav", audio, runtime.sample_rate, subtype="FLOAT")
+        sf.write(output / "listening.wav", audio, engine.sample_rate, subtype="FLOAT")
         report = {
             "model": args.model,
             "text": args.text,
             "reference": args.reference,
             "reference_text": args.reference_text,
             "device": args.device,
+            "actual_backends": engine.actual_backends,
             "llama_backend": args.llama_backend,
             "python": sys.version,
             "timings": timings,
             "chunk_samples": [int(np.asarray(c).size) for c in chunks],
-            "sample_rate": runtime.sample_rate,
+            "sample_rate": engine.sample_rate,
             "audio_samples": int(audio.size),
             "rss_bytes_at_end": psutil.Process().memory_info().rss,
             "scope": "开发适配器与模型验证；商业授权端到端未验证；音频待用户试听",
@@ -99,13 +84,13 @@ def run(args) -> None:
                 {
                     "model": args.model,
                     "timings": timings,
-                    "audio_seconds": audio.size / runtime.sample_rate,
+                    "audio_seconds": audio.size / engine.sample_rate,
                 }
             ),
             flush=True,
         )
     finally:
-        runtime.shutdown()
+        engine.shutdown()
 
 
 if __name__ == "__main__":
@@ -119,7 +104,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--text", default="你好，我是你的语音伙伴。今天过得怎么样？")
     parser.add_argument("--device", default="gpu:0")
-    parser.add_argument("--llama-backend", default="cuda")
+    parser.add_argument("--llama-backend", default="metal" if sys.platform == "darwin" else "cuda")
     parser.add_argument("--output", required=True)
     parser.add_argument("--baseline", action="store_true")
     run(parser.parse_args())

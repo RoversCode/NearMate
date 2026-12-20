@@ -42,7 +42,7 @@ def test_breeze_settings_are_identical_in_preview_and_stream():
     options = {"instruction": "说得温柔一点。", "cfg_scale": 1.2, "temperature": 0.8, "depth_top_k": 36}
     raw = {**options, "mode": 1, "icl": True, "language": "chinese", "seed": 18}
     provider = StreamVoxTtsProvider(
-        engine=SimpleNamespace(runtime=SimpleNamespace(sample_rate=24000), list_roles=lambda: ["role"]),
+        engine=SimpleNamespace(runtime=SimpleNamespace(sample_rate=24000), list_voices=lambda: ["role"]),
         role_name="role",
         config=StreamVoxProviderConfig(model=MODEL, streamvox_seed=42, inference_options=raw),
     )

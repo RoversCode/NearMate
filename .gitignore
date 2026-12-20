@@ -104,4 +104,5 @@ website/dist/
 !website/.gitignore
 
 # Local native macOS builds
+/installer/macos/turn/build/
 /installer/macos/streamvox/build/

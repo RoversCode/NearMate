@@ -559,9 +559,9 @@
     {
       "model_id": "moss-tts-nano-onnx",
       "repository": "ChengHee/moss-tts-nano-onnx",
-      "revision": "1a02e96fb85101d2b204f1bdd0cf3e1569c7438f",
-      "manifest_sha256": "22047b7872604f1f781e32d5f7be6f2e72f712be53df8fc9c03a6cf475f254cf",
-      "size_bytes": 762372333,
+      "revision": "8795dc32c35bd6301b676965b7a4990deaa8bcac",
+      "manifest_sha256": "9cddfbe86872837ff186cfe5ab904e360e7a64acda0bcd05a80850aeaccd0775",
+      "size_bytes": 1148285142,
       "files": [
         {
           "path": "ckpt/MOSS-Audio-Tokenizer-Nano-ONNX/codec_browser_onnx_meta.json",
@@ -640,6 +640,30 @@
           "size_bytes": 3651,
           "sha256": "843487604b409adfcc15084ed7706230858d69012779c2f9e096b7a763e3f78c",
           "manifest_sha256": "843487604b409adfcc15084ed7706230858d69012779c2f9e096b7a763e3f78c"
+        },
+        {
+          "path": "ckpt/gguf/global.gguf",
+          "size_bytes": 170372256,
+          "sha256": "93b1da4cd994a37407ecc61c3e7e6124c70753c35cd2bde4235bda3656bfca7d",
+          "manifest_sha256": "93b1da4cd994a37407ecc61c3e7e6124c70753c35cd2bde4235bda3656bfca7d"
+        },
+        {
+          "path": "ckpt/gguf/local.gguf",
+          "size_bytes": 14209792,
+          "sha256": "1653bb3a2debbdc2be32b2da0df81d8024a4ec94a4d3876250036ea35c01e0b5",
+          "manifest_sha256": "1653bb3a2debbdc2be32b2da0df81d8024a4ec94a4d3876250036ea35c01e0b5"
+        },
+        {
+          "path": "ckpt/gguf/moss_embeddings_and_heads.safetensors",
+          "size_bytes": 201329748,
+          "sha256": "f52a05d4621e3099554bbb574db3612517ee70ffa975121892766ab88c394c8d",
+          "manifest_sha256": "f52a05d4621e3099554bbb574db3612517ee70ffa975121892766ab88c394c8d"
+        },
+        {
+          "path": "ckpt/gguf/moss_gguf_meta.json",
+          "size_bytes": 1013,
+          "sha256": "a2335e4e29bf4371cab8aad77757c9814b3f488c123d780e0c06a7f71b2b99b9",
+          "manifest_sha256": "a2335e4e29bf4371cab8aad77757c9814b3f488c123d780e0c06a7f71b2b99b9"
         }
       ],
       "manifest_mismatches": [],

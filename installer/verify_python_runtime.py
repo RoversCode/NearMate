@@ -107,10 +107,11 @@ def verify_voice_preprocessing() -> dict[str, object]:
         os.environ["NUMBA_CACHE_DIR"] = str(Path(temporary) / "numba")
         try:
             model_modules = (
-                "streamvox.models.qwen3.runtime",
-                "streamvox.models.s2_pro.runtime",
-                "streamvox.models.voxcpm2.runtime",
-                "streamvox.models.moss_tts_nano.runtime",
+                "streamvox.families.qwen3.runtime",
+                "streamvox.families.s2_pro.runtime",
+                "streamvox.families.breeze.runtime",
+                "streamvox.families.voxcpm2.runtime",
+                "streamvox.families.moss_tts_nano.runtime",
             )
             model_origins = {
                 name: str(Path(importlib.import_module(name).__spec__.origin).resolve())

@@ -80,9 +80,10 @@ def create_sme_session(path: Path):
     """不支持 SME 的系统以及没有编译扩展的构建继续使用原始 ONNX 图。"""
     import onnxruntime as ort
 
-    from companion.core.runtime_paths import NATIVE_ROOT
-
-    operator = NATIVE_ROOT / "libnearmate_turn.dylib"
+    try:
+        from nearmate_turn import LIBRARY as operator
+    except ImportError:
+        return None
     if (
         platform.machine() != "arm64"
         or path.name not in _DIGESTS

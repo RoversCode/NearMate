@@ -14,9 +14,11 @@ from companion.core.tts_setup_worker import download_pinned_model_files
 from companion.core.voice_setup_assets import (
     published_model_matches,
     read_model_catalog,
+    sha256_file,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+OLD_MOSS_MANIFEST = "22047b7872604f1f781e32d5f7be6f2e72f712be53df8fc9c03a6cf475f254cf"
 SOURCE = ROOT / "backend/data/streamvox/ckpts"
 INSTALLED = Path.home() / "Library/Application Support/NearMate/streamvox/ckpts"
 
@@ -38,15 +40,78 @@ def verified(root: Path, model: dict) -> bool:
     return published_model_matches(root, model, lambda: None, lambda _: None)
 
 
+def upgrade_moss(source: Path, destination: Path, model: dict) -> None:
+    """保留原有声码器与所有用户文件，以原子替换清单作为最后一步。"""
+    name = model["model_id"]
+    target = destination / name
+    old = target / "manifest.json"
+    backup = target / "manifest.v2.json"
+    if (
+        name != "moss-tts-nano-onnx"
+        or old.is_symlink() or not old.is_file()
+        or sha256_file(old) != OLD_MOSS_MANIFEST
+        or backup.is_symlink() or (backup.exists() and sha256_file(backup) != OLD_MOSS_MANIFEST)
+        or (target / "ckpt").is_symlink() or (target / "ckpt/gguf").is_symlink()
+        or not verified(source, model)
+    ):
+        raise ValueError(f"保留现有目录 {target}，请先在控制台修复模型或更换目录")
+    pending = []
+    for item in model["files"]:
+        relative = item["path"]
+        current = target / relative
+        if current.is_symlink() or not current.resolve().is_relative_to(target.resolve()):
+            raise ValueError("MOSS 目录含不安全的路径")
+        if current.exists():
+            if not current.is_file() or sha256_file(current) != item["sha256"]:
+                raise ValueError(f"保留已有文件，请先修复 {relative}")
+        elif not relative.startswith("ckpt/gguf/"):
+            raise ValueError(f"旧版模型不完整，缺少 {relative}")
+        else:
+            pending.append(item)
+
+    with tempfile.TemporaryDirectory(dir=target, prefix=".upgrade-") as tmp:
+        stage = Path(tmp)
+        for item in pending:
+            relative = item["path"]
+            staged = stage / relative
+            staged.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / name / relative, staged)
+            if sha256_file(staged) != item["sha256"]:
+                raise ValueError("MOSS 增量文件校验失败")
+        new = stage / "manifest.json"
+        shutil.copyfile(source / name / new.name, new)
+        if sha256_file(new) != model["manifest_sha256"]:
+            raise ValueError("MOSS 新版清单校验失败")
+        if not backup.exists():
+            with backup.open("xb") as handle:
+                handle.write(old.read_bytes())
+        if sha256_file(backup) != OLD_MOSS_MANIFEST:
+            raise ValueError("MOSS 旧清单备份不完整")
+        for item in pending:
+            relative = item["path"]
+            (target / relative).parent.mkdir(parents=True, exist_ok=True)
+            # 同一文件系统内链接，遇到其他进程已写入的同名文件会失败，不会覆盖。
+            (target / relative).hardlink_to(stage / relative)
+        if sha256_file(old) != OLD_MOSS_MANIFEST:
+            raise ValueError("MOSS 旧清单已被其他进程修改")
+        new.replace(old)
+        if not verified(destination, model):
+            shutil.copyfile(backup, new)
+            new.replace(old)
+            raise RuntimeError("MOSS 更新后校验失败，已恢复旧清单")
+    print("  已补齐 MOSS 的 GGUF 资产，原版清单保存在 manifest.v2.json", flush=True)
+
+
 def install(source: Path, destination: Path, model: dict) -> None:
-    """APFS 优先克隆已核验的文件，更新时不覆盖用户目录内的任何内容。"""
+    """APFS 优先克隆已核验的文件，已知旧版 MOSS 仅补齐缺失的 GGUF 资产并备份清单。"""
     name = model["model_id"]
     target = destination / name
     if target.is_symlink():
         raise ValueError(f"请检查模型目录的符号链接 {target}")
     if target.exists():
         if not verified(destination, model):
-            raise ValueError(f"保留现有目录 {target}，请先在控制台修复模型或更换目录")
+            upgrade_moss(source, destination, model)
+            return
         print("  已安装且校验通过")
         return
     destination.mkdir(parents=True, exist_ok=True)

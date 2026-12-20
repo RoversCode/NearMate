@@ -101,7 +101,7 @@ def test_realtime_tts_only_waits_for_a_segment_when_heavy_models_cannot_keep_up(
             yield np.full(44100, (i + 1) * 0.1, dtype=np.float32)
 
     engine = SimpleNamespace(
-        runtime=SimpleNamespace(sample_rate=44100), list_roles=lambda: ["role"], stream=stream
+        runtime=SimpleNamespace(sample_rate=44100), list_voices=lambda: ["role"], stream=stream
     )
     provider = tts_provider.StreamVoxTtsProvider(
         engine=engine, role_name="role", config=tts_provider.StreamVoxProviderConfig(model=model)
@@ -131,7 +131,7 @@ def test_slow_s2_interruption_discards_buffered_speech(monkeypatch):
 
     provider = tts_provider.StreamVoxTtsProvider(
         engine=SimpleNamespace(
-            runtime=SimpleNamespace(sample_rate=44100), list_roles=lambda: ["role"], stream=stream
+            runtime=SimpleNamespace(sample_rate=44100), list_voices=lambda: ["role"], stream=stream
         ),
         role_name="role",
         config=tts_provider.StreamVoxProviderConfig(model="s2-pro-4b-gguf"),
@@ -256,7 +256,7 @@ def test_macos_slow_first_chunk_can_resume_streaming_when_decode_is_fast(monkeyp
             yield np.full(2560, (step + 1) * 0.1, np.float32)
 
     engine = SimpleNamespace(
-        runtime=SimpleNamespace(sample_rate=16000), list_roles=lambda: ["role"], stream=stream
+        runtime=SimpleNamespace(sample_rate=16000), list_voices=lambda: ["role"], stream=stream
     )
     provider = tts_provider.StreamVoxTtsProvider(
         engine=engine, role_name="role", config=tts_provider.StreamVoxProviderConfig(model=model)
@@ -318,7 +318,7 @@ def test_qwen_cpu_waits_for_one_extra_chunk_before_playback(monkeypatch, backend
             yield np.full(samples, 0.1, np.float32)
 
     engine = SimpleNamespace(
-        runtime=SimpleNamespace(sample_rate=24000), list_roles=lambda: ["role"], stream=stream
+        runtime=SimpleNamespace(sample_rate=24000), list_voices=lambda: ["role"], stream=stream
     )
     provider = tts_provider.StreamVoxTtsProvider(
         engine=engine,
@@ -339,8 +339,8 @@ def test_existing_apple_voice_preloads_prompt_before_first_sentence(monkeypatch)
     prepared = []
     engine = SimpleNamespace(
         runtime=SimpleNamespace(sample_rate=44100),
-        list_roles=lambda: ["test"],
-        prepare_streaming_role=prepared.append,
+        list_voices=lambda: ["test"],
+        preload_voice=prepared.append,
     )
     tts_provider.StreamVoxTtsProvider(
         engine=engine,
@@ -363,7 +363,7 @@ def test_apple_stream_adapts_start_to_generation_speed(monkeypatch, first_rtf, n
     monkeypatch.setattr(sys, "platform", "darwin")
     now = [0.0]
     emitted = []
-    runtime = SimpleNamespace(sample_rate=44100, apple_worker=object(), apple_first_rtf=first_rtf)
+    runtime = SimpleNamespace(sample_rate=44100)
     sample = 2048 / runtime.sample_rate
 
     def stream(*args, **kwargs):
@@ -373,7 +373,8 @@ def test_apple_stream_adapts_start_to_generation_speed(monkeypatch, first_rtf, n
             emitted.append(i)
             yield np.full(2048 * count, (i + 1) * 0.01, np.float32)
 
-    engine = SimpleNamespace(runtime=runtime, list_roles=lambda: ["role"], stream=stream)
+    metrics = SimpleNamespace(first_chunk_ms=50 + first_rtf * (6 * 2048 / 44100 * 1000), prefill_ms=50)
+    engine = SimpleNamespace(runtime=runtime, last_telemetry=metrics, actual_backends={"mlx": ["vocoder"]}, list_voices=lambda: ["role"], stream=stream)
     provider = tts_provider.StreamVoxTtsProvider(
         engine=engine,
         role_name="role",
@@ -403,9 +404,10 @@ def test_breeze_busy_second_packet_does_not_cause_a_gap(monkeypatch):
             now[0] += step
             yield np.ones(3840, np.float32)
 
-    runtime = SimpleNamespace(apple_worker=object(), apple_first_rtf=0.81, sample_rate=24000)
+    runtime = SimpleNamespace(apple_first_rtf=0.81, sample_rate=24000)
+    metrics = SimpleNamespace(first_chunk_ms=50 + 0.81 * 160, prefill_ms=50)
     provider = tts_provider.StreamVoxTtsProvider(
-        engine=SimpleNamespace(runtime=runtime, list_roles=lambda: ["role"], stream=stream),
+        engine=SimpleNamespace(runtime=runtime, last_telemetry=metrics, actual_backends={"mlx": ["vocoder"]}, list_voices=lambda: ["role"], stream=stream),
         role_name="role",
         config=tts_provider.StreamVoxProviderConfig(model="breeze-tts-2-gguf"),
     )
@@ -481,13 +483,15 @@ def test_s2_slowdown_after_first_few_packets(monkeypatch, previous, signal, text
             yield np.ones(2048 * n, np.float32)
 
     runtime = SimpleNamespace(
-        apple_worker=object(), sample_rate=44100, apple_first_rtf=signal, apple_previous_rtf=previous
+        sample_rate=44100
     )
+    metrics = SimpleNamespace(first_chunk_ms=50 + signal * (5 * 2048 / 44100 * 1000), prefill_ms=50)
     provider = tts_provider.StreamVoxTtsProvider(
-        engine=SimpleNamespace(runtime=runtime, list_roles=lambda: ["role"], stream=stream),
+        engine=SimpleNamespace(runtime=runtime, last_telemetry=metrics, actual_backends={"mlx": ["vocoder"]}, list_voices=lambda: ["role"], stream=stream),
         role_name="role",
         config=tts_provider.StreamVoxProviderConfig(model="s2-pro-4b-gguf"),
     )
+    provider._mac_playout = tts_provider._MacPlayout("previous", 0.0, previous)
     monkeypatch.setattr(tts_provider, "time", SimpleNamespace(perf_counter=lambda: now[0]))
     chunks = iter(provider.stream_segment(text, "t"))
     lead = len(next(chunks).pcm16) / 88200
@@ -512,7 +516,7 @@ def test_qwen_cpu_long_sentence_accounts_for_a_slow_first_packet(monkeypatch):
 
     provider = tts_provider.StreamVoxTtsProvider(
         engine=SimpleNamespace(
-            runtime=SimpleNamespace(sample_rate=24000), list_roles=lambda: ["r"], stream=stream
+            runtime=SimpleNamespace(sample_rate=24000), list_voices=lambda: ["r"], stream=stream
         ),
         role_name="r",
         config=tts_provider.StreamVoxProviderConfig(model="qwen3-tts-clone-1.7b-gguf", llama_backend="cpu"),
@@ -577,7 +581,7 @@ def test_mac_long_speech_handles_temporary_contention(
     is_s2 = model == "s2-pro-4b-gguf"
     rate = 44100 if is_s2 else 24000
     runtime = SimpleNamespace(
-        apple_worker=object(), sample_rate=rate, apple_first_rtf=signal, apple_previous_rtf=previous
+        sample_rate=rate
     )
 
     def stream(*args, **kwargs):
@@ -589,11 +593,13 @@ def test_mac_long_speech_handles_temporary_contention(
                 samples = 2048 if is_s2 else 1920
             yield np.full(samples, 0.1, np.float32)
 
+    metrics = SimpleNamespace(first_chunk_ms=50 + signal * (5 * 2048 / 44100 * 1000 if is_s2 else 160), prefill_ms=50)
     provider = tts_provider.StreamVoxTtsProvider(
-        engine=SimpleNamespace(runtime=runtime, list_roles=lambda: ["r"], stream=stream),
+        engine=SimpleNamespace(runtime=runtime, last_telemetry=metrics, actual_backends={"mlx": ["vocoder"]}, list_voices=lambda: ["r"], stream=stream),
         role_name="r",
         config=tts_provider.StreamVoxProviderConfig(model=model),
     )
+    provider._mac_playout = tts_provider._MacPlayout("previous", 0.0, previous)
     monkeypatch.setattr(tts_provider, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
     chunks = iter(provider.stream_segment("先检查一下麦克风，然后打开日历。你还可以随时叫我停下来。", "t"))
     first = next(chunks)
@@ -613,7 +619,7 @@ def test_mac_only_reuses_unplayed_audio_in_the_same_reply(monkeypatch, same_repl
     """上一句还有足够的音频在播放时，下一句无需重新起播。换代或长停顿后应重新保护。"""
     monkeypatch.setattr(sys, "platform", "darwin")
     clock = [0.0]
-    runtime = SimpleNamespace(sample_rate=24000, apple_worker=object(), apple_first_rtf=0.96)
+    runtime = SimpleNamespace(sample_rate=24000)
     emitted = []
 
     def stream(*args, **kwargs):
@@ -622,8 +628,9 @@ def test_mac_only_reuses_unplayed_audio_in_the_same_reply(monkeypatch, same_repl
             emitted.append(True)
             yield np.full(3840, 0.1, np.float32)
 
+    metrics = SimpleNamespace(first_chunk_ms=50 + 0.96 * 160, prefill_ms=50)
     provider = tts_provider.StreamVoxTtsProvider(
-        engine=SimpleNamespace(runtime=runtime, list_roles=lambda: ["r"], stream=stream),
+        engine=SimpleNamespace(runtime=runtime, last_telemetry=metrics, actual_backends={"mlx": ["vocoder"]}, list_voices=lambda: ["r"], stream=stream),
         role_name="r",
         config=tts_provider.StreamVoxProviderConfig(model="breeze-tts-2-gguf"),
     )
@@ -642,7 +649,7 @@ def test_mac_breeze_observes_previous_decode_speed_without_counting_prefill(monk
     """Breeze 没有独立的逐帧历史速率，上一句慢速时同样要防止过早起播。"""
     monkeypatch.setattr(sys, "platform", "darwin")
     clock = [0.0]
-    runtime = SimpleNamespace(sample_rate=24000, apple_worker=object(), apple_first_rtf=0.912)
+    runtime = SimpleNamespace(sample_rate=24000)
 
     def stream(text, **kwargs):
         delays = [300] + [232] * 12 if text == "前句" else [
@@ -653,8 +660,9 @@ def test_mac_breeze_observes_previous_decode_speed_without_counting_prefill(monk
             clock[0] += delay / 1000
             yield np.full(3840, 0.125, np.float32)
 
+    metrics = SimpleNamespace(first_chunk_ms=50 + 0.912 * 160, prefill_ms=50)
     provider = tts_provider.StreamVoxTtsProvider(
-        engine=SimpleNamespace(runtime=runtime, list_roles=lambda: ["r"], stream=stream),
+        engine=SimpleNamespace(runtime=runtime, last_telemetry=metrics, actual_backends={"mlx": ["vocoder"]}, list_voices=lambda: ["r"], stream=stream),
         role_name="r",
         config=tts_provider.StreamVoxProviderConfig(model="breeze-tts-2-gguf"),
     )
@@ -670,3 +678,112 @@ def test_mac_breeze_observes_previous_decode_speed_without_counting_prefill(monk
         if packet.pcm16:
             assert clock[0] - start <= available
             available += len(packet.pcm16) / 48000
+
+
+def test_s2_metal_uses_measured_headroom_instead_of_full_second(monkeypatch):
+    """首包的成本接近实时，但稳定段仅落后几十毫秒。下一句不应多积压一秒。"""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    clock = [0.0]
+    intervals_ms = [280, 143, 180, 191, 182, 182, 181, 185, 198, 186, 189, 195, 196, 188,
+                    193, 186, 198, 183, 199, 187, 186, 195, 183, 188, 192, 209, 183, 184, 184, 182]
+
+    def stream(*args, **kwargs):
+        for i, delta in enumerate(intervals_ms):
+            clock[0] += delta / 1000
+            frames = (5, 3)[i] if i < 2 else 4
+            yield np.full(2048 * frames, 0.25, np.float32)
+
+    engine = SimpleNamespace(
+        runtime=SimpleNamespace(sample_rate=44100),
+        actual_backends={"mlx": ["slow", "fast", "codec_decoder"]},
+        last_telemetry=SimpleNamespace(first_chunk_ms=280, prefill_ms=40),
+        list_voices=lambda: ["r"], stream=stream,
+    )
+    provider = tts_provider.StreamVoxTtsProvider(
+        engine=engine, role_name="r",
+        config=tts_provider.StreamVoxProviderConfig(model="s2-pro-4b-gguf"),
+    )
+    monkeypatch.setattr(tts_provider, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
+    for generation in ("cold", "warm"):
+        before = clock[0]
+        packets = iter(provider.stream_segment("先检查一下麦克风，然后打开日历。你还可以随时叫我停下来。", generation))
+        first = next(packets)
+        start = clock[0]
+        assert start - before < (0.68 if generation == "cold" else 0.85)
+        available = len(first.pcm16) / 88200
+        for packet in packets:
+            if packet.pcm16:
+                assert clock[0] - start <= available
+                available += len(packet.pcm16) / 88200
+
+
+@pytest.mark.parametrize(
+    "initial_ms,prefill_ms,timestamps,limit",
+    [
+        (257, 171, [257, 360, 473, 589, 700], 260),
+        (359, 226, [359, 515, 703, 907, 1287, 1473, 1630, 1853, 1971, 2111, 2251, 2383,
+                    2503, 2628, 2759, 2879, 2997, 3128, 3251, 3377, 3510, 3632, 3758, 3882, 4018], 1100),
+    ],
+)
+def test_voxcpm_metal_observes_decode_speed_before_start(monkeypatch, initial_ms, prefill_ms, timestamps, limit):
+    """GPU 争用时曾在第 8 块前短缺约 374 ms，正常时首包应立即可听。"""
+    monkeypatch.setattr(sys, "platform", "darwin")
+    clock = [0.0]
+
+    def stream(*args, **kwargs):
+        for at in timestamps:
+            clock[0] = at / 1000
+            yield np.full(7680, 0.25, np.float32)
+
+    engine = SimpleNamespace(
+        runtime=SimpleNamespace(sample_rate=48000),
+        actual_backends={"llama": "metal", "mlx": ["locdit"]},
+        last_telemetry=SimpleNamespace(first_chunk_ms=initial_ms, prefill_ms=prefill_ms),
+        list_voices=lambda: ["r"], stream=stream,
+    )
+    provider = tts_provider.StreamVoxTtsProvider(
+        engine=engine, role_name="r", config=tts_provider.StreamVoxProviderConfig(model="voxcpm2-gguf"),
+    )
+    monkeypatch.setattr(tts_provider, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
+    chunks = iter(provider.stream_segment("先检查一下麦克风，然后打开日历。你还可以随时叫我停下来。", "turn"))
+    first = next(chunks)
+    start = clock[0]
+    assert start * 1000 < limit
+    available = len(first.pcm16) / 96000
+    for item in chunks:
+        if item.pcm16:
+            assert clock[0] - start <= available
+            available += len(item.pcm16) / 96000
+
+
+def test_s2_steady_chunks_buffer_one_more_packet_near_real_time():
+    """复现上句接近实时、当句中途有两次停顿的包时序。"""
+    start = tts_provider._MacPlaybackStart(
+        model="s2-pro-4b-gguf", text_length=28, first_ms=5 * 2048000 / 44100,
+        initial_rtf=0.963, previous_rtf=0.97, previous_deficit_ms=0, startup_ms=262,
+    )
+    arrivals = [262, 397, 583, 765, 941, 1145, 1340, 1532, 1737, 1944, 2138, 2328, 2541, 2733,
+                2921, 3242, 3443, 3749, 3942, 4141, 4342, 4554, 4742, 4928, 5121, 5328, 5510, 5725,
+                5918, 6101, 6298, 6436]
+    assert start.needs_buffer()
+    began = None
+    total = 0.0
+    for i, at in enumerate(arrivals):
+        frames = (5, 3)[i] if i < 2 else (2 if i == len(arrivals) - 1 else 4)
+        duration = frames * 2048000 / 44100
+        if began is not None:
+            assert at <= began + total
+        total += duration
+        if i and began is None and start.ready(i + 1, at - arrivals[0], total, duration):
+            began = at
+    assert began == 765
+
+
+def test_breeze_reserves_a_short_packet_when_switching_to_longer_sentences():
+    """160 ms 首包已慢，前句虽快也不应立即播放。下一包 80 ms 足够覆盖 21 ms 的缺口。"""
+    start = tts_provider._MacPlaybackStart(
+        model="breeze-tts-2-gguf", text_length=19, first_ms=160.0,
+        initial_rtf=0.81, previous_rtf=0.87, previous_deficit_ms=0, startup_ms=191.1,
+    )
+    assert start.needs_buffer()
+    assert start.ready(count=2, decode_ms=63, total_ms=240, latest_ms=80)

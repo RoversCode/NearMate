@@ -143,3 +143,13 @@ def test_msvc_verification_rejects_link_to_identical_external_material(
     finally:
         target.rmdir()
         external.rename(target)
+
+
+def test_installer_imports_all_streamvox3_families() -> None:
+    """在构建前发现 SDK 中的模块更名，使用合成波形检查依赖，无需载入模型权重。"""
+    report = verify_python_runtime.verify_voice_preprocessing()
+    assert set(report["model_origins"]) == {
+        f"streamvox.families.{family}.runtime"
+        for family in ("qwen3", "s2_pro", "breeze", "moss_tts_nano", "voxcpm2")
+    }
+    assert report["resampled_samples"] == 3200 and report["mel_shape"][0] == 40

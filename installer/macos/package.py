@@ -86,6 +86,8 @@ def copy_dependencies(target: Path) -> None:
         "--no-annotate",
     )
     names = {"streamvox"}
+    if platform.machine() == "arm64":
+        names.add("nearmate-turn")
     for line in requirements.splitlines():
         if not line or line.startswith(("#", ".", "-")):
             continue

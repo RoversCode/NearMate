@@ -169,9 +169,11 @@ async def _configure(client: httpx.AsyncClient, children):
                 break
             except httpx.ConnectError:
                 await asyncio.sleep(0.2)
-    models = Path.home() / "Library/Application Support/NearMate/streamvox/ckpts"
+    default_models = Path.home() / "Library/Application Support/NearMate/streamvox/ckpts"
+    models = Path(os.environ.get("NEARMATE_TEST_MAC_TTS_DIR", str(default_models))).resolve()
     tts = "bootstrap/tts/"
     selection = (await request(tts + "probe", "POST"))["recommendation"]
+    assert selection["llama_backend"] == "metal"
     await request(
         tts + "configuration",
         "PUT",
@@ -190,6 +192,11 @@ async def _configure(client: httpx.AsyncClient, children):
                 state.get("error")
             )
             await asyncio.sleep(0.25)
+    actual = state["actual_backends"]
+    if MODEL == "moss-tts-nano-onnx":
+        assert actual.get("llama") == "metal" and "codec_decode_step" in actual["onnx_sessions"]
+    else:
+        assert actual.get("mlx")
     task = tts + "tasks/" + task_id
     preview = (await client.get(task + "/preview")).raise_for_status().content
     assert preview[:4] == b"RIFF" and len(preview) > 2048

@@ -15,6 +15,7 @@ import time
 from typing import Callable
 from uuid import uuid4
 
+from companion.audio.streamvox_engine import streamvox_device
 from companion.background_agent.config_commit_lock import BackgroundAgentConfigCommitLock
 from companion.core.application.errors import StateConflict, is_safe_chinese_error_message
 from companion.core.execution_config import (
@@ -41,7 +42,7 @@ PREVIEW_TEXT = '我在这里，听见你说话了。'
 def _model_backend_note(model_id: str) -> str | None:
     if runtime_profile_defaults().name == "macos":
         if model_id == "moss-tts-nano-onnx":
-            return "MOSS 使用 CPU，适合在 Mac 上进行低延迟语音对话。"
+            return "Apple Silicon 默认使用 Metal 运行 MOSS 的两个 GGUF 模型，音频编解码使用 ONNX。"
         if model_id == "s2-pro-4b-gguf":
             return "Apple Silicon 推荐 Metal 实时合成。仅用 CPU 时可能需要等待完整句子。"
         if model_id == "breeze-tts-2-gguf":
@@ -752,7 +753,7 @@ class TtsSetupService:
         if saved is not None:
             self.settings.streamvox_model_dir = saved.model_directory
             selection = self._effective_selection(saved.selection)
-            self.settings.streamvox_device = 'cpu' if selection.onnx_provider == 'cpu' else 'gpu'
+            self.settings.streamvox_device = streamvox_device(selection.onnx_provider, selection.llama_backend)
             self.settings.streamvox_llama_backend = selection.llama_backend
 
     @staticmethod

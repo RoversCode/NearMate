@@ -19,10 +19,10 @@ $profiles = if ($Profile -eq "all") { @("cuda", "universal") } else { @($Profile
 # 环境变量未定义时也传递显式空值，避免 PowerShell 丢弃 null 参数后错位绑定后续参数。
 if ($null -eq $ModelCatalog) { $ModelCatalog = "" }
 if ($null -eq $GitRuntime) { $GitRuntime = "" }
-$expectedStreamVoxName = "streamvox-2.1.2-cp312-none-win_amd64.whl"
-$expectedStreamVoxSha256 = "34EE8813E1CCF090BBF646BA00300AAE386CBBDAA50AE7AA1FEF3F88BFE6FD26"
-$expectedStreamVoxSize = 242868095
-$streamVoxUrl = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/$expectedStreamVoxName"
+$expectedStreamVoxName = "streamvox-3.0.0-cp312-none-win_amd64.whl"
+$expectedStreamVoxSha256 = "9C6B19D72878C42F87A0C2D64EA45ECD058272195C0D8F7C10917819B232B4D7"
+$expectedStreamVoxSize = 242973770
+$streamVoxUrl = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/$expectedStreamVoxName"
 $wheelRoot = Join-Path $repoRoot ".artifacts\wheels"
 
 function Assert-File([string]$Path, [string]$Description) {
@@ -178,7 +178,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 }
 
 # NearMate 只消费公开固定 wheel；缺少本地缓存时下载发行物，不进入上游仓库或触发编译。
-Prepare-FixedWheel $StreamVoxWheel $expectedStreamVoxName $expectedStreamVoxSha256 $expectedStreamVoxSize $streamVoxUrl "StreamVox 2.1.2 wheel"
+Prepare-FixedWheel $StreamVoxWheel $expectedStreamVoxName $expectedStreamVoxSha256 $expectedStreamVoxSize $streamVoxUrl "StreamVox 3.0.0 wheel"
 
 if (-not $SkipNodeInstall) {
     Push-Location $repoRoot

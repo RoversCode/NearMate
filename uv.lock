@@ -1,6 +1,11 @@
 version = 1
 revision = 3
 requires-python = "==3.12.*"
+resolution-markers = [
+    "sys_platform != 'darwin'",
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "platform_machine != 'arm64' and sys_platform == 'darwin'",
+]
 conflicts = [[
     { package = "virtual-companion", extra = "windows-cuda" },
     { package = "virtual-companion", extra = "windows-universal" },
@@ -648,12 +653,16 @@ name = "mlx"
 version = "0.33.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mlx-metal", marker = "sys_platform == 'darwin'" },
+    { name = "mlx-metal", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8a/c0/3a36d97dac560ffd1fb7d36d4ffd702c1808881fb0a2b9dedeede2f2aadb/mlx-0.33.0-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:974ab0b9e187299e15bae3d12faf7978d6980e062e4df0bceb66fdb7981144ce", size = 688576, upload-time = "2026-12-18T07:27:23.401Z" },
     { url = "https://files.pythonhosted.org/packages/e1/1d/07fa0b9571a0514e7894c35db0ee01c5ff86bad408fa923d9b962e2258d5/mlx-0.33.0-cp312-cp312-macosx_26_0_arm64.whl", hash = "sha256:ee09bb5d64c33fac8fbd19dbe3ce5af2f97eedd9bf1402ad0fda36cf6dc887f5", size = 688611, upload-time = "2026-12-18T07:27:24.964Z" },
     { url = "https://files.pythonhosted.org/packages/b5/6e/ecc57f56a3fa9f0426c63aaa1def2e02d27a26fb43c24fec349ea479f48e/mlx-0.33.0-cp312-cp312-macosx_27_0_arm64.whl", hash = "sha256:a5bfc218a80489e212fbb80759775671f40faf520176df9369ee72070ef03b6f", size = 688610, upload-time = "2026-12-18T07:27:26.681Z" },
+    { url = "https://files.pythonhosted.org/packages/80/ff/9e5ef623851bf99c39606a507fc28293e82bb93f6f215d6cf1fed53c8e04/mlx-0.33.0-cp312-cp312-manylinux_2_39_aarch64.whl", hash = "sha256:a11b05b6d38a76eb7295463758c2fa2a5b10c35427e8ef691d9dcbe02145c0e2", size = 709399, upload-time = "2026-12-18T07:27:28.175Z" },
+    { url = "https://files.pythonhosted.org/packages/da/cc/357b2aab466d3d52f6a5979164833140af584f428846a922021037ba531b/mlx-0.33.0-cp312-cp312-manylinux_2_39_x86_64.whl", hash = "sha256:178e7ce4a3d64fbd42569f2361fdb266b1715b0644c9534518bddb85338a0a60", size = 809401, upload-time = "2026-12-18T07:27:29.943Z" },
+    { url = "https://files.pythonhosted.org/packages/49/a0/a013bfe7176b05fc1790357a22110e02c640625830918397b3aa283e29cc/mlx-0.33.0-cp312-cp312-win_amd64.whl", hash = "sha256:346294d03e704544502f96e9d93e3d0d28930b531e31ed6fa144b057ae9ad473", size = 667001, upload-time = "2026-12-18T07:27:31.282Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/c3/200948d519cc12a99ef701246c0fc6dabcd83ddc7402872c51e7ddb25d5e/mlx-0.33.0-cp312-cp312-win_arm64.whl", hash = "sha256:97503f17ef7ad54206aa776fbb08319575afc19c5cadb0d9fdf282e6a9a79b72", size = 660109, upload-time = "2026-12-18T07:27:32.906Z" },
 ]
 
 [[package]]
@@ -736,6 +745,11 @@ wheels = [
 ]
 
 [[package]]
+name = "nearmate-turn"
+version = "1.0.0"
+source = { directory = "installer/macos/turn" }
+
+[[package]]
 name = "numba"
 version = "0.65.1"
 source = { registry = "https://pypi.org/simple" }
@@ -805,7 +819,7 @@ name = "nvidia-cudnn-cu12"
 version = "9.1.0.70"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas-cu12" },
+    { name = "nvidia-cublas-cu12", marker = "sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9f/fd/713452cd72343f682b1c7b9321e23829f00b842ceaedcda96e742ea0b0b3/nvidia_cudnn_cu12-9.1.0.70-py3-none-manylinux2014_x86_64.whl", hash = "sha256:165764f44ef8c61fcdfdfdbe769d687e06374059fbb388b6c89ecb0e28793a6f", size = 664752741, upload-time = "2024-04-22T15:24:15.253Z" },
@@ -856,12 +870,12 @@ name = "onnxruntime-directml"
 version = "1.21.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "coloredlogs" },
-    { name = "flatbuffers" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "protobuf" },
-    { name = "sympy" },
+    { name = "coloredlogs", marker = "sys_platform != 'darwin'" },
+    { name = "flatbuffers", marker = "sys_platform != 'darwin'" },
+    { name = "numpy", marker = "sys_platform != 'darwin'" },
+    { name = "packaging", marker = "sys_platform != 'darwin'" },
+    { name = "protobuf", marker = "sys_platform != 'darwin'" },
+    { name = "sympy", marker = "sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6d/c4/a13a6f300d413fa4779b56dded2aa75f2baf1a86eba7c51afe54b99d63d8/onnxruntime_directml-1.21.1-cp312-cp312-win_amd64.whl", hash = "sha256:ebef3f6ec3bf02bf7758401020f9a20b767acbb47fbb4c9fbf461fe94b13ab70", size = 24032361, upload-time = "2025-04-18T12:00:50.176Z" },
@@ -872,12 +886,12 @@ name = "onnxruntime-gpu"
 version = "1.21.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "coloredlogs" },
-    { name = "flatbuffers" },
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "protobuf" },
-    { name = "sympy" },
+    { name = "coloredlogs", marker = "sys_platform != 'darwin'" },
+    { name = "flatbuffers", marker = "sys_platform != 'darwin'" },
+    { name = "numpy", marker = "sys_platform != 'darwin'" },
+    { name = "packaging", marker = "sys_platform != 'darwin'" },
+    { name = "protobuf", marker = "sys_platform != 'darwin'" },
+    { name = "sympy", marker = "sys_platform != 'darwin'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/b4/0ee7be1326a1aa19ee8d87b7474b0248736627f430dd0d314e65fac56d6c/onnxruntime_gpu-1.21.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:968123d2668add079548980999edfd35fb6317cad9c35c0798fc0665591003f0", size = 280812383, upload-time = "2025-04-18T12:08:20.998Z" },
@@ -995,6 +1009,12 @@ sdist = { url = "https://files.pythonhosted.org/packages/aa/c6/d1ddf4abb55e93ceb
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e7/36/5ee6e05c9bd427237b11b3937ad82bb8ad2752d72c6969314590dd0c2f6e/psutil-7.2.2-cp36-abi3-macosx_10_9_x86_64.whl", hash = "sha256:ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486", size = 129090, upload-time = "2026-01-28T18:15:22.168Z" },
     { url = "https://files.pythonhosted.org/packages/80/c4/f5af4c1ca8c1eeb2e92ccca14ce8effdeec651d5ab6053c589b074eda6e1/psutil-7.2.2-cp36-abi3-macosx_11_0_arm64.whl", hash = "sha256:1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979", size = 129859, upload-time = "2026-01-28T18:15:23.795Z" },
+    { url = "https://files.pythonhosted.org/packages/b5/70/5d8df3b09e25bce090399cf48e452d25c935ab72dad19406c77f4e828045/psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9", size = 155560, upload-time = "2026-01-28T18:15:25.976Z" },
+    { url = "https://files.pythonhosted.org/packages/63/65/37648c0c158dc222aba51c089eb3bdfa238e621674dc42d48706e639204f/psutil-7.2.2-cp36-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b0726cecd84f9474419d67252add4ac0cd9811b04d61123054b9fb6f57df6e9e", size = 156997, upload-time = "2026-01-28T18:15:27.794Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/13/125093eadae863ce03c6ffdbae9929430d116a246ef69866dad94da3bfbc/psutil-7.2.2-cp36-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:fd04ef36b4a6d599bbdb225dd1d3f51e00105f6d48a28f006da7f9822f2606d8", size = 148972, upload-time = "2026-01-28T18:15:29.342Z" },
+    { url = "https://files.pythonhosted.org/packages/04/78/0acd37ca84ce3ddffaa92ef0f571e073faa6d8ff1f0559ab1272188ea2be/psutil-7.2.2-cp36-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b58fabe35e80b264a4e3bb23e6b96f9e45a3df7fb7eed419ac0e5947c61e47cc", size = 148266, upload-time = "2026-01-28T18:15:31.597Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl", hash = "sha256:eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988", size = 137737, upload-time = "2026-01-28T18:15:33.849Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/c7/7bb2e321574b10df20cbde462a94e2b71d05f9bbda251ef27d104668306a/psutil-7.2.2-cp37-abi3-win_arm64.whl", hash = "sha256:8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee", size = 134617, upload-time = "2026-01-28T18:15:36.514Z" },
 ]
 
 [[package]]
@@ -1118,7 +1138,7 @@ name = "pyobjc-framework-cocoa"
 version = "12.2.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pyobjc-core" },
+    { name = "pyobjc-core", marker = "sys_platform == 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/75/76/49c6da2c6a831020b4854ba20079d5a1030474bffc776b7b73c2eeff8c15/pyobjc_framework_cocoa-12.2.2.tar.gz", hash = "sha256:c96c0ef69a71afbbb0e6a7d594b455c5fe47d62e0db376ee7a2b4b828c16ace9", size = 3132831, upload-time = "2026-08-11T19:44:02.288Z" }
 wheels = [
@@ -1389,8 +1409,31 @@ wheels = [
 
 [[package]]
 name = "sentencepiece"
+version = "0.2.1"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "platform_machine != 'arm64' and sys_platform == 'darwin'",
+]
+sdist = { url = "https://files.pythonhosted.org/packages/15/15/2e7a025fc62d764b151ae6d0f2a92f8081755ebe8d4a64099accc6f77ba6/sentencepiece-0.2.1.tar.gz", hash = "sha256:8138cec27c2f2282f4a34d9a016e3374cd40e5c6e9cb335063db66a0a3b71fad", size = 3228515, upload-time = "2025-08-12T07:00:51.718Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/be/32ce495aa1d0e0c323dcb1ba87096037358edee539cac5baf8755a6bd396/sentencepiece-0.2.1-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:57cae326c8727de58c85977b175af132a7138d84c764635d7e71bbee7e774133", size = 1943152, upload-time = "2025-08-12T06:59:40.048Z" },
+    { url = "https://files.pythonhosted.org/packages/88/7e/ff23008899a58678e98c6ff592bf4d368eee5a71af96d0df6b38a039dd4f/sentencepiece-0.2.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:56dd39a3c4d6493db3cdca7e8cc68c6b633f0d4195495cbadfcf5af8a22d05a6", size = 1325651, upload-time = "2025-08-12T06:59:41.536Z" },
+    { url = "https://files.pythonhosted.org/packages/19/84/42eb3ce4796777a1b5d3699dfd4dca85113e68b637f194a6c8d786f16a04/sentencepiece-0.2.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:d9381351182ff9888cc80e41c632e7e274b106f450de33d67a9e8f6043da6f76", size = 1253645, upload-time = "2025-08-12T06:59:42.903Z" },
+    { url = "https://files.pythonhosted.org/packages/89/fa/d3d5ebcba3cb9e6d3775a096251860c41a6bc53a1b9461151df83fe93255/sentencepiece-0.2.1-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:99f955df238021bf11f0fc37cdb54fd5e5b5f7fd30ecc3d93fb48b6815437167", size = 1316273, upload-time = "2025-08-12T06:59:44.476Z" },
+    { url = "https://files.pythonhosted.org/packages/04/88/14f2f4a2b922d8b39be45bf63d79e6cd3a9b2f248b2fcb98a69b12af12f5/sentencepiece-0.2.1-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0cdfecef430d985f1c2bcbfff3defd1d95dae876fbd0173376012d2d7d24044b", size = 1387881, upload-time = "2025-08-12T06:59:46.09Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/b8/903e5ccb77b4ef140605d5d71b4f9e0ad95d456d6184688073ed11712809/sentencepiece-0.2.1-cp312-cp312-win32.whl", hash = "sha256:a483fd29a34c3e34c39ac5556b0a90942bec253d260235729e50976f5dba1068", size = 999540, upload-time = "2025-08-12T06:59:48.023Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/81/92df5673c067148c2545b1bfe49adfd775bcc3a169a047f5a0e6575ddaca/sentencepiece-0.2.1-cp312-cp312-win_amd64.whl", hash = "sha256:4cdc7c36234fda305e85c32949c5211faaf8dd886096c7cea289ddc12a2d02de", size = 1054671, upload-time = "2025-08-12T06:59:49.895Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/02/c5e3bc518655d714622bec87d83db9cdba1cd0619a4a04e2109751c4f47f/sentencepiece-0.2.1-cp312-cp312-win_arm64.whl", hash = "sha256:daeb5e9e9fcad012324807856113708614d534f596d5008638eb9b40112cd9e4", size = 1033923, upload-time = "2025-08-12T06:59:51.952Z" },
+]
+
+[[package]]
+name = "sentencepiece"
 version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "sys_platform != 'darwin'",
+]
 sdist = { url = "https://files.pythonhosted.org/packages/cc/33/ea3cb3839607eb175da835244a798f797f478c5ddf0e8ecdf57ea85a4c70/sentencepiece-0.2.2.tar.gz", hash = "sha256:3d2b5e824b5622038dc7b490897efe05ebbbb9e7350fc142f3ecc8789ef9bdf6", size = 8218435, upload-time = "2026-07-12T08:39:34.701Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b8/13/7a562289c8d5b49ebdf3f9c1e8ab67cf14a8743b1d90c8f406bfdec36b72/sentencepiece-0.2.2-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:1edb10e520e4bddf74d85b0f5ae74cc2d60c2b448885080bfb618bc2b3a49f6b", size = 2188384, upload-time = "2026-07-12T08:38:28.486Z" },
@@ -1414,23 +1457,13 @@ wheels = [
 [[package]]
 name = "sherpa-onnx"
 version = "1.12.20"
-source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }
-dependencies = [
-    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" } },
-]
-wheels = [
-    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl", hash = "sha256:da97ade4fcc7708ad874b3f095c97bba7ea7aefd2f2560336d195c9b81a92922" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "sherpa-onnx-core", specifier = "==1.12.20" }]
-
-[[package]]
-name = "sherpa-onnx"
-version = "1.12.20"
 source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" }
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "platform_machine != 'arm64' and sys_platform == 'darwin'",
+]
 dependencies = [
-    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" } },
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 wheels = [
     { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl", hash = "sha256:06d9d2d7ec558ab2394fdfe879d9397588f7211d199f92a512f93790b9e9612f" },
@@ -1440,19 +1473,43 @@ wheels = [
 requires-dist = [{ name = "sherpa-onnx-core", specifier = "==1.12.20" }]
 
 [[package]]
-name = "sherpa-onnx-core"
+name = "sherpa-onnx"
 version = "1.12.20"
-source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }
-wheels = [
-    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl", hash = "sha256:1661d049a2a9083ce6a19da816a0bac6e72cc0a9d24e33367dab545be8fbaee5" },
+source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }
+resolution-markers = [
+    "sys_platform != 'darwin'",
 ]
+dependencies = [
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform != 'darwin'" },
+]
+wheels = [
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl", hash = "sha256:da97ade4fcc7708ad874b3f095c97bba7ea7aefd2f2560336d195c9b81a92922" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "sherpa-onnx-core", specifier = "==1.12.20" }]
 
 [[package]]
 name = "sherpa-onnx-core"
 version = "1.12.20"
 source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" }
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "platform_machine != 'arm64' and sys_platform == 'darwin'",
+]
 wheels = [
     { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl", hash = "sha256:4278ecc1783771e6b47683d1f255997132667cc145290735fa1e3a8f412a117e" },
+]
+
+[[package]]
+name = "sherpa-onnx-core"
+version = "1.12.20"
+source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }
+resolution-markers = [
+    "sys_platform != 'darwin'",
+]
+wheels = [
+    { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl", hash = "sha256:1661d049a2a9083ce6a19da816a0bac6e72cc0a9d24e33367dab545be8fbaee5" },
 ]
 
 [[package]]
@@ -1571,54 +1628,43 @@ wheels = [
 
 [[package]]
 name = "streamvox"
-version = "2.1.2"
-source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }
+version = "3.0.0"
+source = { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.0.0.tar.gz" }
+resolution-markers = [
+    "platform_machine != 'arm64' and sys_platform == 'darwin'",
+]
 dependencies = [
-    { name = "cn2an" },
-    { name = "gguf" },
-    { name = "hyperpyyaml" },
-    { name = "inflect" },
-    { name = "langdetect" },
-    { name = "librosa" },
-    { name = "modelscope" },
-    { name = "munch" },
-    { name = "numpy" },
-    { name = "requests" },
-    { name = "sentencepiece" },
-    { name = "soundfile" },
-    { name = "srt" },
-    { name = "tokenizers" },
+    { name = "audioread", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "cn2an", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "gguf", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "hyperpyyaml", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "inflect", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "langdetect", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "modelscope", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "munch", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "numpy", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "onnxruntime", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "psutil", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "requests", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "scipy", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sentencepiece", version = "0.2.1", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "soundfile", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "soxr", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "srt", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "tokenizers", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
-wheels = [
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl", hash = "sha256:34ee8813e1ccf090bbf646ba00300aae386cbbdaa50ae7aa1fef3f88bfe6fd26" },
-]
-
-[package.optional-dependencies]
-directml = [
-    { name = "onnxruntime-directml", marker = "sys_platform == 'win32'" },
-]
-llama-cuda = [
-    { name = "nvidia-cublas-cu12" },
-    { name = "nvidia-cuda-runtime-cu12" },
-]
-onnx-cuda = [
-    { name = "nvidia-cublas-cu12" },
-    { name = "nvidia-cuda-nvrtc-cu12" },
-    { name = "nvidia-cuda-runtime-cu12" },
-    { name = "nvidia-cudnn-cu12" },
-    { name = "nvidia-cufft-cu12" },
-    { name = "nvidia-curand-cu12" },
-    { name = "onnxruntime-gpu" },
-]
+sdist = { hash = "sha256:5ad4b37bb4b15a5622874a4534fbdc8e06789c21c28edf1af9442211001e7dea" }
 
 [package.metadata]
 requires-dist = [
+    { name = "audioread", specifier = ">=3,<4" },
     { name = "cn2an", specifier = "==0.5.23" },
     { name = "gguf", specifier = "==0.18.0" },
     { name = "hyperpyyaml", specifier = ">=1.2.3" },
     { name = "inflect", specifier = "==7.5.0" },
     { name = "langdetect", specifier = "==1.0.9" },
-    { name = "librosa", specifier = "==0.11.0" },
+    { name = "librosa", marker = "sys_platform != 'darwin'", specifier = "==0.11.0" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.33.0" },
     { name = "modelscope", specifier = "==1.30.0" },
     { name = "munch", specifier = "==4.0.0" },
     { name = "numpy", specifier = ">=2.2.0,<3.0.0" },
@@ -1630,59 +1676,175 @@ requires-dist = [
     { name = "nvidia-cudnn-cu12", marker = "extra == 'onnx-cuda'", specifier = "==9.1.0.70" },
     { name = "nvidia-cufft-cu12", marker = "extra == 'onnx-cuda'", specifier = "==11.2.0.44" },
     { name = "nvidia-curand-cu12", marker = "extra == 'onnx-cuda'", specifier = "==10.3.5.119" },
+    { name = "onnxruntime", marker = "sys_platform == 'darwin'", specifier = "==1.21.1" },
     { name = "onnxruntime", marker = "extra == 'cpu'", specifier = "==1.21.1" },
     { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'directml'", specifier = "==1.21.1" },
     { name = "onnxruntime-gpu", marker = "extra == 'onnx-cuda'", specifier = "==1.21.1" },
+    { name = "psutil", marker = "sys_platform == 'darwin'", specifier = ">=7,<8" },
     { name = "requests", specifier = ">=2.32,<3" },
-    { name = "sentencepiece", specifier = ">=0.1.99" },
+    { name = "scipy", specifier = ">=1.12,<2" },
+    { name = "sentencepiece", marker = "sys_platform != 'darwin'", specifier = ">=0.1.99" },
+    { name = "sentencepiece", marker = "sys_platform == 'darwin'", specifier = "==0.2.1" },
     { name = "soundfile", specifier = "==0.13.1" },
+    { name = "soxr", specifier = ">=0.3.2,<2" },
     { name = "srt", specifier = "==3.5.3" },
     { name = "tokenizers", specifier = ">=0.22.2" },
 ]
-provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu"]
+provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu", "macos"]
 
 [[package]]
 name = "streamvox"
-version = "2.1.2+macos"
-source = { directory = "installer/macos/streamvox" }
+version = "3.0.0"
+source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-macosx_15_0_arm64.whl" }
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
 dependencies = [
-    { name = "cn2an" },
-    { name = "gguf" },
-    { name = "hyperpyyaml" },
-    { name = "inflect" },
-    { name = "langdetect" },
-    { name = "librosa" },
-    { name = "modelscope" },
-    { name = "munch" },
-    { name = "numpy" },
-    { name = "psutil" },
-    { name = "requests" },
-    { name = "sentencepiece" },
-    { name = "soundfile" },
-    { name = "soxr" },
-    { name = "srt" },
-    { name = "tokenizers" },
+    { name = "audioread", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "cn2an", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "gguf", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "hyperpyyaml", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "inflect", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "langdetect", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "mlx", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "modelscope", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "munch", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "numpy", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "onnxruntime", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "psutil", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "requests", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "scipy", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sentencepiece", version = "0.2.1", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "soundfile", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "soxr", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "srt", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "tokenizers", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+]
+wheels = [
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-macosx_15_0_arm64.whl", hash = "sha256:b35f62205553f6abd470c86610611881dc9c86a2263b91a693c9e323763574ba" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "audioread", specifier = ">=3,<4" },
     { name = "cn2an", specifier = "==0.5.23" },
     { name = "gguf", specifier = "==0.18.0" },
     { name = "hyperpyyaml", specifier = ">=1.2.3" },
     { name = "inflect", specifier = "==7.5.0" },
     { name = "langdetect", specifier = "==1.0.9" },
-    { name = "librosa", specifier = "==0.11.0" },
+    { name = "librosa", marker = "sys_platform != 'darwin'", specifier = "==0.11.0" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.33.0" },
     { name = "modelscope", specifier = "==1.30.0" },
     { name = "munch", specifier = "==4.0.0" },
     { name = "numpy", specifier = ">=2.2.0,<3.0.0" },
-    { name = "psutil", specifier = ">=7,<8" },
+    { name = "nvidia-cublas-cu12", marker = "extra == 'llama-cuda'", specifier = "==12.4.2.65" },
+    { name = "nvidia-cublas-cu12", marker = "extra == 'onnx-cuda'", specifier = "==12.4.2.65" },
+    { name = "nvidia-cuda-nvrtc-cu12", marker = "extra == 'onnx-cuda'", specifier = "==12.4.99" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "extra == 'llama-cuda'", specifier = "==12.4.99" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "extra == 'onnx-cuda'", specifier = "==12.4.99" },
+    { name = "nvidia-cudnn-cu12", marker = "extra == 'onnx-cuda'", specifier = "==9.1.0.70" },
+    { name = "nvidia-cufft-cu12", marker = "extra == 'onnx-cuda'", specifier = "==11.2.0.44" },
+    { name = "nvidia-curand-cu12", marker = "extra == 'onnx-cuda'", specifier = "==10.3.5.119" },
+    { name = "onnxruntime", marker = "sys_platform == 'darwin'", specifier = "==1.21.1" },
+    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = "==1.21.1" },
+    { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'directml'", specifier = "==1.21.1" },
+    { name = "onnxruntime-gpu", marker = "extra == 'onnx-cuda'", specifier = "==1.21.1" },
+    { name = "psutil", marker = "sys_platform == 'darwin'", specifier = ">=7,<8" },
     { name = "requests", specifier = ">=2.32,<3" },
-    { name = "sentencepiece", specifier = ">=0.1.99" },
+    { name = "scipy", specifier = ">=1.12,<2" },
+    { name = "sentencepiece", marker = "sys_platform != 'darwin'", specifier = ">=0.1.99" },
+    { name = "sentencepiece", marker = "sys_platform == 'darwin'", specifier = "==0.2.1" },
     { name = "soundfile", specifier = "==0.13.1" },
-    { name = "soxr", specifier = ">=1.1,<2" },
+    { name = "soxr", specifier = ">=0.3.2,<2" },
     { name = "srt", specifier = "==3.5.3" },
     { name = "tokenizers", specifier = ">=0.22.2" },
 ]
+provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu", "macos"]
+
+[[package]]
+name = "streamvox"
+version = "3.0.0"
+source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" }
+resolution-markers = [
+    "sys_platform != 'darwin'",
+]
+dependencies = [
+    { name = "audioread", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "cn2an", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "gguf", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "hyperpyyaml", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "inflect", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "langdetect", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "librosa", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "modelscope", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "munch", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "numpy", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "requests", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "scipy", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sentencepiece", version = "0.2.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "soundfile", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "soxr", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "srt", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "tokenizers", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+]
+wheels = [
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl", hash = "sha256:9c6b19d72878c42f87a0c2d64ea45ecd058272195c0d8f7c10917819b232b4d7" },
+]
+
+[package.optional-dependencies]
+directml = [
+    { name = "onnxruntime-directml", marker = "sys_platform == 'win32'" },
+]
+llama-cuda = [
+    { name = "nvidia-cublas-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "sys_platform != 'darwin'" },
+]
+onnx-cuda = [
+    { name = "nvidia-cublas-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "nvidia-cuda-nvrtc-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "nvidia-cudnn-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "nvidia-cufft-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "nvidia-curand-cu12", marker = "sys_platform != 'darwin'" },
+    { name = "onnxruntime-gpu", marker = "sys_platform != 'darwin'" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "audioread", specifier = ">=3,<4" },
+    { name = "cn2an", specifier = "==0.5.23" },
+    { name = "gguf", specifier = "==0.18.0" },
+    { name = "hyperpyyaml", specifier = ">=1.2.3" },
+    { name = "inflect", specifier = "==7.5.0" },
+    { name = "langdetect", specifier = "==1.0.9" },
+    { name = "librosa", marker = "sys_platform != 'darwin'", specifier = "==0.11.0" },
+    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.33.0" },
+    { name = "modelscope", specifier = "==1.30.0" },
+    { name = "munch", specifier = "==4.0.0" },
+    { name = "numpy", specifier = ">=2.2.0,<3.0.0" },
+    { name = "nvidia-cublas-cu12", marker = "extra == 'llama-cuda'", specifier = "==12.4.2.65" },
+    { name = "nvidia-cublas-cu12", marker = "extra == 'onnx-cuda'", specifier = "==12.4.2.65" },
+    { name = "nvidia-cuda-nvrtc-cu12", marker = "extra == 'onnx-cuda'", specifier = "==12.4.99" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "extra == 'llama-cuda'", specifier = "==12.4.99" },
+    { name = "nvidia-cuda-runtime-cu12", marker = "extra == 'onnx-cuda'", specifier = "==12.4.99" },
+    { name = "nvidia-cudnn-cu12", marker = "extra == 'onnx-cuda'", specifier = "==9.1.0.70" },
+    { name = "nvidia-cufft-cu12", marker = "extra == 'onnx-cuda'", specifier = "==11.2.0.44" },
+    { name = "nvidia-curand-cu12", marker = "extra == 'onnx-cuda'", specifier = "==10.3.5.119" },
+    { name = "onnxruntime", marker = "sys_platform == 'darwin'", specifier = "==1.21.1" },
+    { name = "onnxruntime", marker = "extra == 'cpu'", specifier = "==1.21.1" },
+    { name = "onnxruntime-directml", marker = "sys_platform == 'win32' and extra == 'directml'", specifier = "==1.21.1" },
+    { name = "onnxruntime-gpu", marker = "extra == 'onnx-cuda'", specifier = "==1.21.1" },
+    { name = "psutil", marker = "sys_platform == 'darwin'", specifier = ">=7,<8" },
+    { name = "requests", specifier = ">=2.32,<3" },
+    { name = "scipy", specifier = ">=1.12,<2" },
+    { name = "sentencepiece", marker = "sys_platform != 'darwin'", specifier = ">=0.1.99" },
+    { name = "sentencepiece", marker = "sys_platform == 'darwin'", specifier = "==0.2.1" },
+    { name = "soundfile", specifier = "==0.13.1" },
+    { name = "soxr", specifier = ">=0.3.2,<2" },
+    { name = "srt", specifier = "==3.5.3" },
+    { name = "tokenizers", specifier = ">=0.22.2" },
+]
+provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu", "macos"]
 
 [[package]]
 name = "sympy"
@@ -1871,9 +2033,10 @@ dependencies = [
     { name = "langdetect" },
     { name = "librosa" },
     { name = "livekit" },
-    { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "mlx", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "modelscope" },
     { name = "munch" },
+    { name = "nearmate-turn", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "numpy" },
     { name = "onnxruntime", marker = "sys_platform != 'win32' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "openai" },
@@ -1881,21 +2044,22 @@ dependencies = [
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pymupdf" },
-    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin'" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform == 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "pypinyin" },
     { name = "python-multipart" },
     { name = "pywin32", marker = "sys_platform == 'win32' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "pyyaml" },
-    { name = "sentencepiece" },
-    { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin'" },
-    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin'" },
+    { name = "sentencepiece", version = "0.2.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl" }, marker = "sys_platform == 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "soundcard" },
     { name = "sounddevice" },
     { name = "soundfile" },
     { name = "soxr" },
     { name = "srt" },
-    { name = "streamvox", version = "2.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }, marker = "sys_platform != 'darwin'" },
-    { name = "streamvox", version = "2.1.2+macos", source = { directory = "installer/macos/streamvox" }, marker = "sys_platform == 'darwin'" },
+    { name = "streamvox", version = "3.0.0", source = { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.0.0.tar.gz" }, marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (platform_machine == 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.0.0", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-macosx_15_0_arm64.whl" }, marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.0.0", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" }, marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "tokenizers" },
     { name = "transformers" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1915,12 +2079,12 @@ dev = [
 windows-cuda = [
     { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
     { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "streamvox", version = "2.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }, extra = ["llama-cuda", "onnx-cuda"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.0.0", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" }, extra = ["llama-cuda", "onnx-cuda"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 windows-universal = [
     { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
     { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "streamvox", version = "2.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" }, extra = ["directml"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-universal') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.0.0", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" }, extra = ["directml"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-universal') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 
 [package.metadata]
@@ -1941,6 +2105,7 @@ requires-dist = [
     { name = "mlx", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", specifier = "==0.33.0" },
     { name = "modelscope", specifier = "==1.30.0" },
     { name = "munch", specifier = "==4.0.0" },
+    { name = "nearmate-turn", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", directory = "installer/macos/turn" },
     { name = "numpy", specifier = ">=2.2.0,<3.0.0" },
     { name = "onnxruntime", marker = "sys_platform != 'win32'", specifier = "==1.21.1" },
     { name = "openai", specifier = ">=1.0,<3.0" },
@@ -1955,7 +2120,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20,<1.0" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = "==312" },
     { name = "pyyaml", specifier = ">=6.0,<7.0" },
-    { name = "sentencepiece", specifier = ">=0.2.2" },
+    { name = "sentencepiece", marker = "sys_platform != 'darwin'", specifier = ">=0.2.2" },
     { name = "sherpa-onnx", marker = "sys_platform == 'darwin'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-macosx_10_15_universal2.whl" },
     { name = "sherpa-onnx", marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" },
     { name = "sherpa-onnx", marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" },
@@ -1967,10 +2132,11 @@ requires-dist = [
     { name = "soundfile", specifier = "==0.13.1" },
     { name = "soxr", specifier = ">=1.1.0,<2.0" },
     { name = "srt", specifier = "==3.5.3" },
-    { name = "streamvox", extras = ["directml"], marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" },
-    { name = "streamvox", extras = ["llama-cuda", "onnx-cuda"], marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" },
-    { name = "streamvox", marker = "sys_platform != 'darwin'", url = "https://github.com/RoversCode/StreamVox/releases/download/v2.1.2/streamvox-2.1.2-cp312-none-win_amd64.whl" },
-    { name = "streamvox", marker = "sys_platform == 'darwin'", directory = "installer/macos/streamvox" },
+    { name = "streamvox", marker = "sys_platform != 'darwin'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" },
+    { name = "streamvox", marker = "platform_machine != 'arm64' and sys_platform == 'darwin'", url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.0.0.tar.gz" },
+    { name = "streamvox", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-macosx_15_0_arm64.whl" },
+    { name = "streamvox", extras = ["directml"], marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" },
+    { name = "streamvox", extras = ["llama-cuda", "onnx-cuda"], marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl" },
     { name = "tokenizers", specifier = ">=0.22.2" },
     { name = "transformers", specifier = "==4.57.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30,<1.0" },
@@ -2031,7 +2197,7 @@ name = "winrt-runtime"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions" },
+    { name = "typing-extensions", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/16/dd/acdd527c1d890c8f852cc2af644aa6c160974e66631289420aa871b05e65/winrt_runtime-3.2.1.tar.gz", hash = "sha256:c8dca19e12b234ae6c3dadf1a4d0761b51e708457492c13beb666556958801ea", size = 21721, upload-time = "2025-06-06T14:40:27.593Z" }
 wheels = [
@@ -2045,7 +2211,7 @@ name = "winrt-windows-devices-enumeration"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "winrt-runtime" },
+    { name = "winrt-runtime", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/dd/75835bfbd063dffa152109727dedbd80f6e92ea284855f7855d48cdf31c9/winrt_windows_devices_enumeration-3.2.1.tar.gz", hash = "sha256:df316899e39bfc0ffc1f3cb0f5ee54d04e1d167fbbcc1484d2d5121449a935cf", size = 23538, upload-time = "2025-06-06T14:41:26.787Z" }
 wheels = [
@@ -2059,7 +2225,7 @@ name = "winrt-windows-foundation"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "winrt-runtime" },
+    { name = "winrt-runtime", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0c/55/098ce7ea0679efcc1298b269c48768f010b6c68f90c588f654ec874c8a74/winrt_windows_foundation-3.2.1.tar.gz", hash = "sha256:ad2f1fcaa6c34672df45527d7c533731fdf65b67c4638c2b4aca949f6eec0656", size = 30485, upload-time = "2025-06-06T14:41:53.344Z" }
 wheels = [
@@ -2073,7 +2239,7 @@ name = "winrt-windows-foundation-collections"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "winrt-runtime" },
+    { name = "winrt-runtime", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ef/62/d21e3f1eeb8d47077887bbf0c3882c49277a84d8f98f7c12bda64d498a07/winrt_windows_foundation_collections-3.2.1.tar.gz", hash = "sha256:0eff1ad0d8d763ad17e9e7bbd0c26a62b27215016393c05b09b046d6503ae6d5", size = 16043, upload-time = "2025-06-06T14:41:53.983Z" }
 wheels = [
@@ -2087,7 +2253,7 @@ name = "winrt-windows-media-capture"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "winrt-runtime" },
+    { name = "winrt-runtime", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0b/18/8aaf51ea330b2a927bec30e6abcbdf9679e8599ece55d8972a56a9133174/winrt_windows_media_capture-3.2.1.tar.gz", hash = "sha256:62b7bcb9ee9c53ffa25b07dd91ff07c5612395131d625c7dd4426e12f088ebde", size = 66500, upload-time = "2025-06-06T14:42:25.417Z" }
 wheels = [
@@ -2101,7 +2267,7 @@ name = "winrt-windows-media-mediaproperties"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "winrt-runtime" },
+    { name = "winrt-runtime", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d1/50/fca7c5b2d186125b97b7e7a8e9d5fb706ef69e3d99c8583d127f574fd327/winrt_windows_media_mediaproperties-3.2.1.tar.gz", hash = "sha256:a58fd53c18b1735e061ebb17cb8f77474f72dad902cb4245326f1f468079bec9", size = 24545, upload-time = "2025-06-06T14:42:40.405Z" }
 wheels = [
@@ -2115,7 +2281,7 @@ name = "winrt-windows-storage"
 version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "winrt-runtime" },
+    { name = "winrt-runtime", marker = "sys_platform != 'darwin' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/cc/a6/430d4881d214647e2e6c95bb2894bb9202c98bff5f82eca6ba5b5e5d09a1/winrt_windows_storage-3.2.1.tar.gz", hash = "sha256:c7d1c2326fd842babbf98d944d4991b7592ee8433c762af0a8b47696437fae0b", size = 48309, upload-time = "2025-06-06T14:43:17.793Z" }
 wheels = [

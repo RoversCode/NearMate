@@ -24,24 +24,31 @@ def sdk_engine_with_test_adapter(model: str, recorded: list[dict]):
         不加载大模型、通过真实 SDK 输出浮点波形的引擎。
     """
 
-    from streamvox import TTSEngine
+    from streamvox import TTSEngine, VoiceProfile
+    from streamvox.backends.device import BackendStatus
 
+    profile = VoiceProfile(
+        voice_id="current-card-role", model=model, kind="prompt", sample_rate=24_000,
+        references=(SimpleNamespace(audio_sha256="c" * 64),),
+    )
     engine = TTSEngine.__new__(TTSEngine)
-    engine.prompt_cache = SimpleNamespace(roles={'current-card-role': object()}, load=lambda *args: object())
+    engine._closed = False
     engine.model = model
-    engine.runtime = SimpleNamespace(sample_rate=24_000, gguf_backend='cpu', onnx_backend='cpu')
-    engine.llama_backend = 'cpu'
-    engine.onnx_provider = 'cpu'
+    engine.voices = SimpleNamespace(get=lambda *a, **kw: profile, list_ids=lambda: [profile.voice_id])
+    engine.runtime = SimpleNamespace(sample_rate=24_000, backend_status=BackendStatus(llama_backend="metal"))
+    engine.sample_rate = 24_000
+    engine.runtime_info = SimpleNamespace(metadata={"engine_mode": "gguf"})
+    engine.llama_backend = "metal"
+    engine.onnx_provider = "cpu"
 
-    def synthesize(_runtime, _text, _prompt, **kwargs):
-        """记录真实 stream 下沉的参数，输出覆盖正负幅度与裁剪边界的波形。"""
+    def synthesize(_runtime, *, text, voice, adapters, telemetry, **kwargs):
+        assert voice is profile
         recorded.append(kwargs)
         yield np.array([-2.0, -1.0, -0.25, 0.0, 0.25, 1.0, 2.0], dtype=np.float32)
 
-    engine.adapter = SimpleNamespace(normalize_synthesize_kwargs=lambda **kwargs: kwargs, synthesize=synthesize)
-    engine.make_prompt = Mock()
-    engine.del_roles = Mock()
-    engine.get_prompt_data = Mock(return_value=SimpleNamespace(references=[SimpleNamespace(audio_sha256='c' * 64)]))
+    engine.family = SimpleNamespace(normalize_synthesize_kwargs=lambda **kwargs: kwargs, synthesize=synthesize)
+    engine.create_voice = Mock(return_value=profile)
+    engine.preload_voice = Mock()
     engine.shutdown = Mock()
     return engine
 
@@ -49,7 +56,7 @@ def sdk_engine_with_test_adapter(model: str, recorded: list[dict]):
 def test_installed_sdk_stream_really_returns_float32():
     """实际执行 SDK 的 stream，避免再次根据遗留注解把波形误判为字节。"""
     engine = sdk_engine_with_test_adapter('qwen3-tts-clone-0.6b-gguf', [])
-    chunk = next(iter(engine.stream('测试', role_name='current-card-role')))
+    chunk = next(iter(engine.stream('测试', voice='current-card-role')))
     assert isinstance(chunk, np.ndarray)
     assert chunk.dtype == np.float32
     assert chunk.tolist() == [-2.0, -1.0, -0.25, 0.0, 0.25, 1.0, 2.0]
@@ -66,7 +73,7 @@ def test_installed_sdk_stream_really_returns_float32():
 def test_setup_preview_matches_formal_sdk_parameters_and_pcm(tmp_path, monkeypatch, model, options):
     """六款模型的配置试听与正式试听应给 SDK 相同参数，并写出完全相同的 PCM16。"""
     import streamvox
-    import streamvox.download
+    import streamvox.assets.download
 
     recorded = []
     engine = sdk_engine_with_test_adapter(model, recorded)
@@ -84,14 +91,14 @@ def test_setup_preview_matches_formal_sdk_parameters_and_pcm(tmp_path, monkeypat
     monkeypatch.setattr('companion.core.native_runtime_env.configure_native_runtime_environment', lambda: None)
 
     download = Mock(side_effect=AssertionError('已经校验的本地模型不应再次下载'))
-    monkeypatch.setattr(streamvox.download, 'download_model', download)
+    monkeypatch.setattr(streamvox.assets.download, 'download_model', download)
     connection = Mock()
     preview_path = tmp_path / 'preview.wav'
     job = {'model': {'model_id': model, 'manifest_sha256': hashlib.sha256(manifest.read_bytes()).hexdigest()},
            'model_directory': str(model_directory.parent), 'voice_directory': str(tmp_path / 'voices'),
            'role_name': 'current-card-role', 'reference_snapshot': str(tmp_path / 'reference.wav'),
            'preview_path': str(preview_path), 'preview_text': '测试',
-           'context': {'execution': {'onnx_provider': 'cpu', 'llama_backend': 'cpu'},
+           'context': {'execution': {'onnx_provider': 'cpu', 'llama_backend': 'metal'},
                        'prompt_text': '参考文本', 'inference_options': options, 'seed': 17}}
 
     run_tts_setup_job(job, connection, Event())
@@ -99,7 +106,9 @@ def test_setup_preview_matches_formal_sdk_parameters_and_pcm(tmp_path, monkeypat
     verification = next(call.args[0]['progress'] for call in connection.send.call_args_list
                         if call.args[0].get('progress', {}).get('current_file') == 'weights.gguf')
     assert verification == {'phase': 'verify', 'current_file': 'weights.gguf', 'completed_bytes': 0, 'total_bytes': None}
-    engine.del_roles.assert_called_once_with('current-card-role')
+    engine.create_voice.assert_called_once_with(
+        'current-card-role', audio_path=job['reference_snapshot'], prompt_text='参考文本', persist=True, overwrite=True,
+    )
     download.assert_not_called()
     provider = StreamVoxTtsProvider(engine=engine, config=StreamVoxProviderConfig(
         model=model, role_name='current-card-role', streamvox_seed=17, inference_options=options))

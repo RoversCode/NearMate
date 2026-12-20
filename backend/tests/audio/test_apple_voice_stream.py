@@ -1,4 +1,4 @@
-"""在 Apple Silicon 上直接对照原始权重、参考图和分块音频。"""
+"""在 Apple Silicon 上检查 SDK 的打包布局和 NearMate 六款音色的预热、打断与重播。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 VOICES = ROOT / "backend/data/streamvox/ckpts"
 S2 = VOICES / "s2-pro-4b-gguf/ckpt"
-BREEZE = VOICES / "breeze-tts-2-gguf/ckpt"
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or platform.machine() != "arm64" or os.getenv("NEARMATE_TEST_MAC_MODELS") != "1",
     reason="需要原始模型、Apple Silicon 和 NEARMATE_TEST_MAC_MODELS=1",
@@ -25,7 +24,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.mark.parametrize("group_size", [64, 128])
 def test_weight_packing_preserves_row_boundaries_and_improves_error(bits, group_size):
     import mlx.core as mx
-    from companion.audio.apple.voice_transformer import pack_q8
+    from streamvox.backends.apple.voice_transformer import pack_q8
 
     rng = np.random.default_rng(2026)
     blocks = rng.integers(-127, 128, (129, 80, 34), dtype=np.int8)
@@ -52,7 +51,7 @@ def test_weight_packing_preserves_row_boundaries_and_improves_error(bits, group_
 
 def test_calibrated_packing_does_not_cross_groups_or_mix_rows():
     import mlx.core as mx
-    from companion.audio.apple.voice_transformer import pack_q8
+    from streamvox.backends.apple.voice_transformer import pack_q8
 
     rng = np.random.default_rng(781)
     blocks = rng.integers(-127, 128, (3, 12, 34), dtype=np.int8)
@@ -74,7 +73,7 @@ def test_calibrated_packing_does_not_cross_groups_or_mix_rows():
 
 
 def test_unrecognized_gguf_cannot_run_specialized_graph(tmp_path):
-    from companion.audio.apple.voice_transformer import VoiceTransformer
+    from streamvox.backends.apple.voice_transformer import VoiceTransformer
 
     file = tmp_path / "fast_hf_q8_0.gguf"
     file.write_bytes(b"GGUF" + b"\\0" * 100)
@@ -84,7 +83,7 @@ def test_unrecognized_gguf_cannot_run_specialized_graph(tmp_path):
 
 def test_qwen_and_ernie_rotary_layout_and_s2_candidate_set():
     import mlx.core as mx
-    from companion.audio.apple.voice_transformer import VoiceTransformer
+    from streamvox.backends.apple.voice_transformer import VoiceTransformer
 
     def group_sizes(layer):
         return tuple(
@@ -109,331 +108,78 @@ def test_qwen_and_ernie_rotary_layout_and_s2_candidate_set():
         model.close()
 
 
-def test_breeze_encoder_respects_padding_and_two_directions():
-    from companion.audio.apple.breeze_text import BreezeTextEncoder
-    from streamvox.models.breeze.ort import OrtGraph
-
-    path = BREEZE / "text_encoder.onnx"
-    ref = OrtGraph(path, "cpu")
-    rng = np.random.default_rng(940)
-    examples = []
-    try:
-        for n in (8, 37, 265):
-            ids = rng.integers(10, 200000, (2, n), dtype=np.int64)
-            ids[:, 1] = 256000
-            mask = np.ones_like(ids)
-            mask[0, -4:] = 0
-            feeds = {"input_ids": ids, "attention_mask": mask}
-            examples.append((feeds, ref.run(feeds)["embeddings"]))
-    finally:
-        ref.close()
-    import mlx.core as mx
-
-    before = mx.get_active_memory()
-    encoder = BreezeTextEncoder(path)
-    try:
-        assert mx.get_active_memory() - before < 900 * 1024**2
-        for feeds, expected in examples:
-            actual = encoder.run(feeds)["embeddings"]
-            similarity = np.sum(actual * expected, axis=-1) / (
-                np.linalg.norm(actual, axis=-1) * np.linalg.norm(expected, axis=-1)
-            )
-            assert np.isfinite(similarity).all() and np.min(similarity) > 0.99995
-    finally:
-        encoder.close()
-
-
-def test_breeze_codec_keeps_every_streaming_state_and_resets():
-    import mlx.core as mx
-    from companion.audio.apple.breeze_codec import BreezeCodec
-    from streamvox.models.breeze.ort import OrtGraph
-
-    path = BREEZE / "decoder_step.onnx"
-    spec = json.loads((BREEZE / "codec_metadata.json").read_text())["state_specs"]
-    ref = OrtGraph(path, "cpu")
-    codec = BreezeCodec(path)
-    rng = np.random.default_rng(2026)
-    initial = {s["name"]: np.zeros(s["shape"], dtype=np.float32) for s in spec}
-    a = b = initial
-    try:
-        for i in range(76):
-            feeds = {
-                "codes": rng.integers(0, 2048, size=(1, 1, 16), dtype=np.int64),
-                "position": np.array([i], np.int64),
-            }
-            expected = ref.run({**feeds, **a})
-            actual = codec.run({**feeds, **b})
-            assert actual["audio"].shape == (1, 1920)
-            assert np.isfinite(actual["audio"]).all()
-            assert np.corrcoef(actual["audio"].ravel(), expected["audio"].ravel())[0, 1] > 0.993
-            a = {k: expected["next_" + k] for k in a}
-            b = {k: actual["next_" + k] for k in b}
-            if i == 0:
-                first = feeds, actual["audio"]
-        reset = codec.run({**first[0], **initial})
-        np.testing.assert_allclose(reset["audio"], first[1], atol=1e-5)
-        assert all(isinstance(x, mx.array) for x in b.values())
-    finally:
-        codec.close()
-        ref.close()
-
-
-def test_s2_resume_after_serialization_cross_thread_and_legacy_cache(tmp_path, monkeypatch):
+@pytest.mark.parametrize("model", [
+    "moss-tts-nano-onnx", "s2-pro-4b-gguf", "breeze-tts-2-gguf",
+    "qwen3-tts-clone-0.6b-gguf", "qwen3-tts-clone-1.7b-gguf", "voxcpm2-gguf",
+])
+def test_saved_voice_uses_metal_and_survives_interruption(model, tmp_path, monkeypatch):
+    """覆盖已确认音色首次升级、跨线程关闭流和重播，不访问用户目录。"""
     from concurrent.futures import ThreadPoolExecutor
+    from contextlib import closing
+    import hashlib
+    import shutil
 
     import yaml
-    from streamvox import TTSEngine
-    from streamvox.models.s2_pro.runtime import (
-        deserialize_prompt_asset,
-        serialize_prompt_asset,
-    )
+    from companion.audio.providers.tts_provider import StreamVoxProviderConfig, StreamVoxTtsProvider
+    from companion.core.character_voice_service import CharacterVoiceService
+    from companion.core.voice_setup_assets import read_model_catalog
 
-    monkeypatch.setenv("STREAMVOX_HOME", str(tmp_path))
-    monkeypatch.delenv("NEARMATE_MAC_TTS_REFERENCE", raising=False)
-    engine = TTSEngine(
-        model=str(S2.parent),
-        device="cpu",
-        llama_backend="metal",
-        onnx_provider="cpu",
-        verify_model_sha256=True,
-    )
-    try:
-        assert engine.runtime_info.metadata.get("apple_streaming") is True
-        role = ROOT / "backend/data/character-cards/huohua"
-        binding = yaml.safe_load((role / "card.yaml").read_text())["meta"]["voice_binding"]
-        prompt = engine.make_prompt(
-            role_name="sample",
-            audio_path=str(role / "voice/reference.wav"),
-            prompt_text=binding["prompt_text"],
-            persist=True,
-        )
-        engine.prepare_streaming_role("sample")
-        assert engine.runtime.decoder.metal_thread is True
-        assert prompt.decoder_tail_codes.size == 0
-        assert len(prompt.slow_prefix_state) < 64 * 1024
-        recovered = deserialize_prompt_asset(serialize_prompt_asset(prompt))
-
-        def speak(asset):
-            chunks = list(engine.stream("我听见了。", role_name=asset))
-            assert 0 < len(chunks[0]) <= 8 * 2048 and all(np.isfinite(c).all() for c in chunks)
-            return np.concatenate(chunks)
-
-        first = speak(recovered)
-        assert first.size > 12000
-        recovered.slow_prefix_state = b"legacy-state"
-        with ThreadPoolExecutor(max_workers=1) as worker:
-            again = worker.submit(speak, recovered).result(timeout=60)
-        np.testing.assert_allclose(first, again, atol=1e-4)
-        # 已准备同名角色时每句不再读取一次大体积的历史状态。删除后不能播旧音色。
-        interrupted = engine.stream("我想与你谈谈今天的计划。", role_name="sample")
-        next(interrupted)
-        interrupted.close()
-        with monkeypatch.context() as changes:
-            changes.setattr(engine.prompt_cache, "load", lambda *_: pytest.fail("重复读取音色"))
-            np.testing.assert_allclose(first, speak("sample"), atol=1e-4)
-        engine.del_roles("sample")
-        with pytest.raises(ValueError, match="does not exist"):
-            speak("sample")
-        assert not engine.runtime.decoder.stream_subscribers
-    finally:
-        engine.shutdown()
-
-
-def test_s2_small_chunks_preserve_ort_audio_and_convolution_history(monkeypatch):
-    """同一组语音码以 6+4+... 代替 21 帧送入时，音频和历史边界应连续。"""
-    from streamvox.models.s2_pro.codec import TrueStreamingCodecDecoderOrtRuntime
-
-    def decoder(providers):
-        return TrueStreamingCodecDecoderOrtRuntime(
-            S2,
-            providers=providers,
-            decode_name="codec_decode_stream.onnx",
-            meta_name="codec_true_streaming_meta.json",
-        )
-
-    monkeypatch.delenv("NEARMATE_MAC_TTS_REFERENCE", raising=False)
-    codes = np.random.default_rng(7).integers(0, 4096, (1, 10, 53), dtype=np.int64)
-    ref = decoder(["CPUExecutionProvider"])
-    expected = ref.decode_codes(codes)
-    fast = decoder(["MLX", "CPUExecutionProvider"])
-    assert fast.apple is not None
-    actual = [fast.decode_codes(codes[..., :6])]
-    for i in range(6, codes.shape[-1], 4):
-        actual.append(fast.decode_codes(codes[..., i : i + 4]))
-    actual = np.concatenate(actual, axis=-1)
-    assert fast.apple is not None
-    import mlx.core as mx
-
-    assert isinstance(fast._metal_state["quantizer_post_transformer_k_cache"], mx.array)
-    assert actual.shape == expected.shape == (1, 1, 53 * 2048)
-    assert np.isfinite(actual).all()
-    assert np.corrcoef(actual.ravel(), expected.ravel())[0, 1] > 0.995
-    snapshot = fast.snapshot_decode_state()
-    assert {key: state.shape for key, state in snapshot.items()} == {
-        key: state.shape for key, state in ref.snapshot_decode_state().items()
+    monkeypatch.setenv("STREAMVOX_HOME", str(tmp_path / "isolated"))
+    monkeypatch.setenv("NEARMATE_RUNTIME_PROFILE", "macos")
+    card = ROOT / "backend/data/character-cards/huohua"
+    binding = yaml.safe_load((card / "card.yaml").read_bytes())["meta"]["voice_binding"]
+    reference = card / binding["reference_audio_path"]
+    pin = read_model_catalog(ROOT / "installer/model-catalog.json")[model]
+    selection = {"onnx_provider": "cpu", "llama_backend": "metal"}
+    execution = tmp_path / "execution.json"
+    execution.write_text(json.dumps({"schema_version": 1, "selection": selection, "model_directory": str(VOICES)}))
+    context = {
+        "card_id": "huohua", "role_name": "test", "model_id": model,
+        "model_revision": pin["revision"], "manifest_sha256": pin["manifest_sha256"],
+        "reference_audio_sha256": hashlib.sha256(reference.read_bytes()).hexdigest(),
+        "prompt_text": binding["prompt_text"], "seed": 42, "inference_options": {}, "execution": selection,
     }
-    ref.restore_decode_state(snapshot)
-    continuation = ref.decode_codes(codes[..., :4])
-
-    # 模拟图执行失败，检查 CPU 在同一个位置继续，不能重放开头。
-    def fail(*args):
-        raise RuntimeError("forced fallback")
-
-    monkeypatch.setattr(fast.apple, "run", fail)
-    resumed = fast.decode_codes(codes[..., :4])
-    assert fast.apple is None and fast._metal_state is None
-    np.testing.assert_allclose(resumed, continuation, atol=1e-5)
-
-
-@pytest.mark.parametrize("cfg", [True, False])
-@pytest.mark.parametrize("top_k,top_p", [(0, 0.93), (3, 1.0), (127, 0.55)])
-def test_breeze_sampling_retains_top_k_ties_and_official_order(cfg, top_k, top_p):
-    import mlx.core as mx
-    from companion.audio.apple.breeze_depth import depth_probabilities
-    from streamvox.models.breeze.sampling import sampling_probabilities
-
-    rng = np.random.default_rng(335)
-    for scores in (rng.standard_normal(2048).astype("f"), np.ones(2048, "f")):
-        reference = sampling_probabilities(scores, temperature=0.7, top_k=top_k, top_p=top_p, cfg_depth=cfg)
-        actual = depth_probabilities(mx.array(scores), 0.7, top_k, top_p, cfg)
-        actual = np.asarray(actual)
-        if not np.array_equal(actual > 0, reference > 0):
-            # 串行与并行 float32 前缀和在 0.93 附近相差约 7e-7。只允许边界
-            # 的一个候选不同，并以 float64 的累计概率复核，没有改动的项占比相同。
-            assert cfg and top_k == 0
-            assert np.count_nonzero((actual > 0) != (reference > 0)) == 1
-            full = sampling_probabilities(scores, temperature=0.7, top_k=0, top_p=1, cfg_depth=True)
-            order = np.argsort(-full, kind="stable")
-            cumulative = np.cumsum(full[order], dtype=np.float64)
-            assert np.min(np.abs(cumulative - top_p)) < 1e-6
-            full[order[1:][cumulative[:-1] > top_p]] = 0
-            reference = full / full.sum()
-        np.testing.assert_allclose(actual, reference, atol=1e-6)
-
-
-def test_breeze_cross_thread_instruction_reset_and_cancellation(tmp_path, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-
-    import yaml
-    from streamvox import TTSEngine
-
-    monkeypatch.setenv("STREAMVOX_HOME", str(tmp_path))
-    monkeypatch.delenv("NEARMATE_MAC_TTS_REFERENCE", raising=False)
-    engine = TTSEngine(
-        model=str(BREEZE.parent),
-        device="cpu",
-        llama_backend="metal",
-        onnx_provider="cpu",
-        verify_model_sha256=True,
+    fingerprint = hashlib.sha256(json.dumps(
+        context, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode()).hexdigest()
+    context.update(fingerprint=fingerprint, reference_audio=str(reference))
+    setup = tmp_path / "voice-setup.json"
+    setup.write_text(json.dumps({"schema_version": 2, "phase": "ready", "is_ready": True,
+                                 "model_id": model, "role_name": "test", "context": context}))
+    directory = tmp_path / "voices" / fingerprint
+    legacy = directory / "prompts" / model / "test.npz"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(b"legacy")
+    shutil.copyfile(reference, directory / ("reference" + reference.suffix))
+    config = StreamVoxProviderConfig(
+        model=model, role_name="test", streamvox_seed=42, device="gpu", **selection,
+        model_directory=VOICES / model, voice_directory=directory,
+        execution_config_path=execution, voice_setup_path=setup,
     )
+    provider = StreamVoxTtsProvider(config=config)
     try:
-        assert engine.runtime_info.metadata.get("apple_streaming") is True
-        assert engine.runtime_info.metadata["text_encoder_backend"] == "mlx"
-        assert engine.runtime_info.metadata["generation_backend"] == "mlx"
-        role = ROOT / "backend/data/character-cards/huohua"
-        binding = yaml.safe_load((role / "card.yaml").read_text())["meta"]["voice_binding"]
-        prompt = engine.make_prompt(
-            role_name="sample",
-            audio_path=str(role / "voice/reference.wav"),
-            prompt_text=binding["prompt_text"],
-            persist=True,
-        )
-        engine.prepare_streaming_role("sample")
-        assert engine.runtime.audio_encoder is None
+        assert legacy.read_bytes() == b"legacy"
+        assert provider.list_roles() == ["test"]
+        actual = provider.runtime_state()["actual_backends"]
+        assert actual.get("mlx") or actual.get("llama") == "metal"
+        if model == "moss-tts-nano-onnx":
+            assert provider._engine.runtime_info.metadata["engine_mode"] == "gguf"
+        profile = provider.get_prompt_data(role_name="test")
+        assert profile.references and profile.references[0].prompt_text == binding["prompt_text"]
+        prompt, digest = CharacterVoiceService(hub=None, assistant_process_supervisor=None).prompt_data_signature(profile)
+        assert prompt == binding["prompt_text"].strip() and digest == profile.references[0].audio_sha256
 
-        def stream(**options):
-            return engine.stream("我听见了。", role_name=prompt, seed=42, max_new_tokens=6, **options)
+        def stream():
+            return provider.stream_segment("请帮我打开日历。", "turn")
 
-        interrupted = stream()
-        try:
-            first = next(interrupted)
-            assert np.isfinite(first).all()
-        finally:
-            interrupted.close()
-
-        def speak(**options):
-            chunks = list(stream(**options))
-            assert len(chunks) and all(np.isfinite(c).all() for c in chunks)
-            return np.concatenate(chunks)
-
-        with ThreadPoolExecutor(max_workers=1) as worker:
-            repeated = worker.submit(speak).result(timeout=90)
-            np.testing.assert_allclose(first, repeated[: first.size], atol=1e-4)
-            assert (
-                worker.submit(speak, instruction="轻声说", cfg_scale=2.0, depth_top_p=0.87, chunk_frames=3)
-                .result(timeout=90)
-                .size
-                > 0
-            )
-            assert worker.submit(speak, do_sample=False).result(timeout=90).size > 0
-        np.testing.assert_allclose(speak(), repeated, atol=1e-4)
+        with closing(stream()) as first:
+            start = next(first).pcm16
+        assert start
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            result = executor.submit(lambda: list(stream())).result(timeout=120)
+        assert result[-1].is_final
+        pcm = b"".join(item.pcm16 for item in result)
+        assert pcm.startswith(start) and any(pcm)
+        assert b"".join(item.pcm16 for item in stream()) == pcm
     finally:
-        engine.shutdown()
-
-
-def test_breeze_mapped_audio_embedding_preserves_original_table():
-    from companion.audio.apple.breeze_stream import BreezeAudioEmbedding
-    from streamvox.models.breeze.ort import OrtGraph
-
-    path = BREEZE / "audio_embedding.onnx"
-    ref, fast = OrtGraph(path, "cpu"), BreezeAudioEmbedding(path)
-    rng = np.random.default_rng(77)
-    try:
-        for frames in (1, 9, 191):
-            codes = rng.integers(0, 2051, (1, frames, 16), dtype=np.int64)
-            codes[0, 0, :] = 2049
-            feeds = {"codes": codes}
-            expected = ref.run(feeds)["embeddings"]
-            np.testing.assert_allclose(fast.run(feeds)["embeddings"], expected, rtol=2e-6, atol=1e-6)
-    finally:
-        fast.close()
-        ref.close()
-
-
-def test_breeze_backbone_prefill_incremental_and_two_sequences():
-    from companion.audio.apple.breeze_backbone import BreezeBackbone
-    from streamvox.models.breeze.llama import LlamaDecoder
-
-    path = BREEZE / "backbone.gguf"
-    ref = LlamaDecoder(path, backend="metal", n_ctx=256, n_seq_max=2, embeddings=True)
-    steps = []
-    rng = np.random.default_rng(734)
-    try:
-        for length, positions, seq, output in [
-            (124, [0], [0], False),
-            (10, [124], [0], True),
-            (19, [0], [1], True),
-            (1, [134, 19], [0, 1], True),
-            (1, [135, 20], [0, 1], True),
-        ]:
-            feeds = {
-                "embeddings": rng.normal(0, 0.1, (len(seq), length, 2048)).astype(np.float32),
-                "positions": positions,
-                "sequence_ids": seq,
-                "output": output,
-            }
-            steps.append((feeds, ref.decode(**feeds)))
-    finally:
-        ref.close()
-
-    model = BreezeBackbone(path, 256)
-    try:
-        for inputs, reference in steps:
-            actual = model.decode(**inputs)
-            for name in ("hidden", "logits"):
-                if reference[name] is None:
-                    assert actual[name] is None
-                else:
-                    scores, target = actual[name], reference[name]
-                    similarities = (scores * target).sum(-1) / (
-                        np.linalg.norm(scores, axis=-1) * np.linalg.norm(target, axis=-1)
-                    )
-                    assert np.min(similarities) > 0.998, (name, similarities)
-        model.remove_sequence(0, 124)
-        restored = model.decode(**steps[1][0])
-        model.reset()
-        model.decode(**steps[0][0])
-        actual = model.decode(**steps[1][0])
-        np.testing.assert_allclose(restored["logits"], actual["logits"], atol=1e-4)
-    finally:
-        model.close()
+        provider._engine.shutdown()

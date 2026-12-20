@@ -72,7 +72,7 @@ https://github.com/user-attachments/assets/57d22044-e02c-4726-94b5-f83983805162
 
 ## 下载与安装
 
-**macOS** 用户请看 [Mac 版使用与构建指南](MACOS.md)。已有本机构建时直接打开 `dist/macos-arm64/NearMate.app`。Apple Silicon 使用 Metal、MLX 和 CPU 执行本地模型。语音选项包含 S2-Pro 4B 与 Breeze TTS 2，支持角色音色、试听和流式对话。
+**macOS** 用户请看 [Mac 版使用与构建指南](MACOS.md)。已有本机构建时直接打开 `dist/macos-arm64/NearMate.app`。Apple Silicon 默认通过 [StreamVox 3.0.0](https://github.com/RoversCode/StreamVox/releases/tag/v3.0.0) 使用 Metal 和 MLX 加速语音合成，支持 MOSS、S2-Pro 4B、Breeze TTS 2、VoxCPM2 和两种规格的 Qwen3-TTS。支持角色音色、试听和流式对话。
 
 ### Windows
 

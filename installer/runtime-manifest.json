@@ -69,7 +69,7 @@
     {"model": "qwen3-tts-clone-1.7b-gguf", "revision": "1db24515f4aab94863de4ab655ffdc0841b699a3", "manifest_sha256": "89e25e038a62f8f72372745fdeb16306ae48688f3c829f10b6eb06955eb7ff5e", "size_bytes": 2443728199},
     {"model": "s2-pro-4b-gguf", "revision": "3fe6a5ed0cbfd4fae5ba7123f55af938c2da7523", "manifest_sha256": "80f9cc6a8847364114c057718399fb591af4fc49aeb70f41110b250cd8995266", "size_bytes": 8547471149},
     {"model": "voxcpm2-gguf", "revision": "eef238f8269eea1b0829f400b7a3fe4d8d24c032", "manifest_sha256": "851ac019f454e15d0fed9cc0afbf7277d5c87362db177f316d31e1334bdbf1e8", "size_bytes": 4591260277},
-    {"model": "moss-tts-nano-onnx", "revision": "1a02e96fb85101d2b204f1bdd0cf3e1569c7438f", "manifest_sha256": "22047b7872604f1f781e32d5f7be6f2e72f712be53df8fc9c03a6cf475f254cf", "size_bytes": 762392375}
+    {"model": "moss-tts-nano-onnx", "revision": "8795dc32c35bd6301b676965b7a4990deaa8bcac", "manifest_sha256": "9cddfbe86872837ff186cfe5ab904e360e7a64acda0bcd05a80850aeaccd0775", "size_bytes": 1148307709}
   ],
   "user_data_policy": "%APPDATA%\\NearMate",
   "livekit": {

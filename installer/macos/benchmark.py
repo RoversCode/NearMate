@@ -248,12 +248,16 @@ def voice(model: Path, backend: str, rounds: int, work: Path, role: str, phrase:
     binding = yaml.safe_load((card / "card.yaml").read_text(encoding="utf-8"))["meta"]["voice_binding"]
     start = time.perf_counter()
     engine = TTSEngine(
-        model=str(model), device="cpu", llama_backend=backend, onnx_provider="cpu", verify_model_sha256=True
+        model=str(model), device="gpu" if backend == "metal" else "cpu",
+        llama_backend=backend, onnx_provider="cpu", verify_model_sha256=True,
+        precision="lossless" if os.getenv("NEARMATE_MAC_TTS_REFERENCE") == "1" else None,
     )
     loaded = time.perf_counter()
     try:
-        engine.make_prompt(
-            role_name="benchmark",
+        from companion.audio.streamvox_engine import check_moss_backend
+        check_moss_backend(engine, model.name, backend)
+        engine.create_voice(
+            voice_id="benchmark",
             audio_path=str(card / binding["reference_audio_path"]),
             prompt_text=binding["prompt_text"],
             persist=True,
@@ -297,6 +301,8 @@ def voice(model: Path, backend: str, rounds: int, work: Path, role: str, phrase:
             )
             runs.append(
                 {
+                    "sdk_first_pcm_ms": round(engine.last_telemetry.first_chunk_ms, 1),
+                    "sdk_prefill_ms": round(engine.last_telemetry.prefill_ms, 1),
                     "first_pcm_ms": round(first * 1000, 1),
                     "gate_open_ms": round(gate_at * 1000, 1),
                     "estimated_first_sound_ms": round(speech_at * 1000, 1),
@@ -314,7 +320,10 @@ def voice(model: Path, backend: str, rounds: int, work: Path, role: str, phrase:
         report = {
             "llama": engine.actual_backends.get("llama"),
             "rate": rate,
-            "apple_streaming": bool(engine.runtime_info.metadata.get("apple_streaming")),
+            "apple_streaming": bool(engine.actual_backends.get("mlx")),
+            "backends": engine.actual_backends,
+            "engine_mode": engine.runtime_info.metadata.get("engine_mode"),
+            "precision": engine.precision.value,
             "chunk_traces": traces,
             "load_and_check_seconds": round(loaded - start, 3),
             "prompt_seconds": round(prompt_ready - loaded, 3),

@@ -11,6 +11,7 @@ from companion.core.assistant_process_supervisor import AssistantProcessSupervis
 from companion.core.application.errors import StateConflict
 from companion.core.broadcast import BroadcastHub
 from companion.core.settings import Settings
+from companion.audio.streamvox_engine import streamvox_device
 from companion.core.streamvox_runtime_config import (
     StreamVoxRuntimeConfiguration,
     read_prepared_character_voice,
@@ -109,6 +110,9 @@ class CharacterVoiceService:
 
         references = tuple(getattr(prompt_data, "references", ()))
         first_reference = references[0] if references else None
+        if normalized_prompt_text is None:
+            text = getattr(first_reference, "prompt_text", None)
+            normalized_prompt_text = text.strip() if isinstance(text, str) else None
         audio_sha256 = getattr(first_reference, "audio_sha256", None)
         normalized_audio_sha256 = audio_sha256.strip() if isinstance(audio_sha256, str) else None
         return normalized_prompt_text or None, normalized_audio_sha256 or None
@@ -292,8 +296,7 @@ class CharacterVoiceService:
             runtime_state = runtime.switch_streamvox_config(
                 model=expected_model,
                 device=(
-                    "gpu" if prepared.onnx_provider in {"directml", "cuda"}
-                    else "cpu"
+                    streamvox_device(prepared.onnx_provider, prepared.llama_backend)
                 ) if prepared is not None else getattr(current_settings, "streamvox_device", "auto"),
                 llama_backend=prepared.llama_backend if prepared is not None else getattr(current_settings, "streamvox_llama_backend", None),
                 role_name=expected_role,
@@ -466,8 +469,7 @@ class CharacterVoiceService:
         if not references:
             raise StateConflict("当前音色缺少参考音频素材，无法直接捕获到角色卡。")
         first_reference = references[0]
-        prompt_text_items = list(getattr(prompt_data, "prompt_text", []))
-        first_prompt_text = prompt_text_items[0] if prompt_text_items else None
+        first_prompt_text, _ = self.prompt_data_signature(prompt_data)
         if not isinstance(first_prompt_text, str) or not first_prompt_text.strip():
             raise StateConflict("当前音色缺少参考文本，无法直接捕获到角色卡。")
 

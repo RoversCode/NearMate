@@ -37,7 +37,7 @@ function main() {
     throw new Error("请先运行 pnpm macos:setup。");
   }
   if (command === "build") {
-    // 本地 SDK 以静态 wheel 发布，更新源码补丁后确保产物与当前版本一致。
+    // 构建前同步已锁定的 StreamVox 官方 wheel 和本地语音断句扩展。
     run("uv", "sync", "--frozen", "--python", "3.12.13", "--managed-python", "--extra", "dev");
   }
   run("uv", "pip", "check", "--python", python);
