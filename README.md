@@ -72,7 +72,7 @@ https://github.com/user-attachments/assets/57d22044-e02c-4726-94b5-f83983805162
 
 ## 下载与安装
 
-**macOS** 用户请看 [Mac 版使用与构建指南](MACOS.md)。已有本机构建时直接打开 `dist/macos-arm64/NearMate.app`。Apple Silicon 默认通过 [StreamVox 3.0.0](https://github.com/RoversCode/StreamVox/releases/tag/v3.0.0) 使用 Metal 和 MLX 加速语音合成，支持 MOSS、S2-Pro 4B、Breeze TTS 2、VoxCPM2 和两种规格的 Qwen3-TTS。支持角色音色、试听和流式对话。
+**macOS** 用户请看 [Mac 版使用与构建指南](MACOS.md)。已有本机构建时直接打开 `dist/macos-arm64/NearMate.app`。Apple Silicon 默认通过 [StreamVox 3.1.1](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.1) 使用 Metal 和 MLX 加速语音合成，支持 MOSS、S2-Pro 4B、Breeze TTS 2、VoxCPM2 和两种规格的 Qwen3-TTS。支持角色音色、试听和流式对话。适配的 Mac 会按需下载并校验原生权重。低延迟对话建议先试 MOSS 或 Qwen3-TTS 0.6B。「语音与音色」页面会根据[实测首响、持续速度和播放缺口](MACOS.md#如何读实时对话判断)显示是否支持实时对话。
 
 ### Windows
 

@@ -94,13 +94,19 @@ def test_mac_agent_tools_run_without_homebrew_or_personal_settings(tmp_path):
     platform.machine() != "arm64" or os.getenv("NEARMATE_TEST_MAC_MODELS") != "1",
     reason="需要 Apple Silicon 与完整的实时语音资源",
 )
-def test_seed_recordings_have_identical_cpu_and_metal_transcripts(tmp_path):
+def test_seed_recordings_use_the_packaged_metal_encoder(tmp_path):
     from installer.macos.verify import bundle_environment
 
     python = RUNTIME / "python/bin/python3.12"
     probe = Path(__file__).with_name("macos_packaged_asr.py")
     reference = None
-    for backend in ("cpu", "metal"):
+    # 原生包不再重复携带 ONNX 编码器。仅旧的通用包有两条可比较的路径。
+    models = RUNTIME / "backend/ckpt/qwen_asr"
+    native = (models / "asr_front.mlx.json").is_file()
+    if native:
+        assert (models / "asr_back.mlx.json").is_file()
+        assert not list(models.glob("qwen3_asr_encoder*.onnx"))
+    for backend in (("metal",) if native else ("cpu", "metal")):
         work = tmp_path / backend
         work.mkdir()
         output = work / "transcripts.json"

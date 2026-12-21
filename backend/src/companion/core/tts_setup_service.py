@@ -42,11 +42,11 @@ PREVIEW_TEXT = '我在这里，听见你说话了。'
 def _model_backend_note(model_id: str) -> str | None:
     if runtime_profile_defaults().name == "macos":
         if model_id == "moss-tts-nano-onnx":
-            return "Apple Silicon 默认使用 Metal 运行 MOSS 的两个 GGUF 模型，音频编解码使用 ONNX。"
+            return "Apple Silicon 默认用 Metal 运行 MOSS 的全局和局部模型，兼容原有 GGUF 音色。"
         if model_id == "s2-pro-4b-gguf":
-            return "Apple Silicon 推荐 Metal 实时合成。仅用 CPU 时可能需要等待完整句子。"
+            return "Apple Silicon 默认使用 Metal。在 16 GB M5 上，持续生成慢于播放，长句需等待缓冲。Built with Fish Audio。"
         if model_id == "breeze-tts-2-gguf":
-            return "支持中英文和语气指令。Apple Silicon 推荐 Metal，使用完整的 16 个声码本。"
+            return "支持中英文和语气指令。Apple Silicon 使用 Metal 和完整的 16 个声码本，长句可能需要缓冲。"
         return None
     return "DirectML 模式下音频解码固定使用 CPU" if model_id == "moss-tts-nano-onnx" else None
 
@@ -117,6 +117,7 @@ class TtsSetupService:
         self._download_state_path = self._state_path.with_name(f'{self._state_path.stem}-model-download.json')
         self._configuration_path = Path(settings.execution_config_path)
         self._catalog = read_model_catalog(Path(settings.model_catalog_path))
+        self._universal = read_model_catalog(Path(settings.model_catalog_path), universal=True)
         try:
             self._state = json.loads(self._state_path.read_text(encoding='utf-8'))
             if not isinstance(self._state, dict):
@@ -225,7 +226,7 @@ class TtsSetupService:
         Args:
             无。
         Returns:
-            五个固定模型的本地文件状态，以及独立的模型下载任务快照。
+            各个固定模型的本地文件状态，以及独立的模型下载任务快照。
         """
 
         models = []
@@ -237,21 +238,60 @@ class TtsSetupService:
             current_model = None
             if self._state.get('confirmed_context_fingerprint'):
                 current_model = current_card.meta.voice_binding.streamvox_model if current_card else self._state.get('model_id')
+            device = None
+            if runtime_profile_defaults().name == "macos" and any(
+                m.get("format") == "streamvox.apple.1" for m in self._catalog.values()
+            ):
+                from streamvox.assets.apple import detect
+
+                device = detect()
             for model_id, name in MODEL_NAMES.items():
                 pin = self._catalog.get(model_id)
                 verification = self._state if self._state.get('model_id') == model_id else self._download_state
                 installation = inspect_model_installation(root, pin, verification) if pin else {
                     'local_state': 'unavailable', 'installed_size_bytes': None,
                     'total_size_bytes': None, 'integrity_status': 'not_verified'}
-                models.append({'model_id': model_id, 'display_name': name, 'sdk_version': sdk_version,
-                           'repository': pin['repository'] if pin else None,
-                           'estimated_size_bytes': pin['size_bytes'] if pin else None,
-                           'bundle_version': pin['revision'] if pin else None,
-                           'manifest_sha256': pin['manifest_sha256'] if pin else None,
-                           'download_available': pin is not None,
-                           'verification_status': '已绑定官方发行校验清单，下载后会自动校验文件完整性。' if pin else '当前安装缺少该模型清单，请修复或重新安装 NearMate 资源。',
-                           'backend_note': _model_backend_note(model_id),
-                           'is_current': model_id == current_model, **installation})
+                is_native = bool(pin and pin.get("format") == "streamvox.apple.1")
+                upgrade = (
+                    is_native and model_id == current_model and self._state.get("phase") == "ready"
+                    and self._confirmed_universal(model_id) is not None
+                )
+                realtime = None
+                if is_native and not upgrade and device is not None:
+                    from companion.audio.apple.conversation import assessment
+
+                    realtime = assessment(pin, device=device, active=model_id == current_model)
+                display_name = (
+                    "StreamVox 24k Dual Apple（源自 Breeze TTS 2）"
+                    if is_native and model_id == "breeze-tts-2-gguf"
+                    else name
+                )
+                if not pin:
+                    verification_status = "当前安装缺少该模型清单，请修复或重新安装 NearMate 资源。"
+                elif is_native:
+                    verification_status = (
+                        f"Apple Silicon 专用权重，{pin['precision']}。下载后会自动校验 SHA-256。"
+                    )
+                else:
+                    verification_status = "已绑定发行校验清单，下载后会自动校验文件完整性。"
+                models.append(
+                    {
+                        "model_id": model_id,
+                        "display_name": display_name,
+                        "sdk_version": sdk_version,
+                        "repository": pin["repository"] if pin else None,
+                        "estimated_size_bytes": pin["size_bytes"] if pin else None,
+                        "bundle_version": pin["revision"] if pin else None,
+                        "manifest_sha256": pin["manifest_sha256"] if pin else None,
+                        "download_available": pin is not None,
+                        "verification_status": verification_status,
+                        "backend_note": _model_backend_note(model_id),
+                        **({"apple_upgrade": True} if upgrade else {}),
+                        **({"realtime": realtime} if realtime else {}),
+                        "is_current": model_id == current_model,
+                        **installation,
+                    }
+                )
             return {'provider': 'local_streamvox', 'models': models, 'configured_model': self._state.get('model_id'),
                     'download_task': self.download_status_payload()}
 
@@ -659,13 +699,38 @@ class TtsSetupService:
         if process.is_alive():
             raise RuntimeError('语音配置进程未能退出，请关闭 NearMate 后重试')
 
+    def _confirmed_universal(self, model_id: str) -> dict | None:
+        """只有旧版通用清单和提交都匹配时，才能保留已确认的音色并提示可升级。"""
+        old = self._universal.get(model_id)
+        context = self._state.get("context")
+        if (
+            old
+            and self._state.get("model_id") == model_id
+            and isinstance(context, dict)
+            and context.get("model_revision") == old["revision"]
+            and context.get("manifest_sha256") == old["manifest_sha256"]
+        ):
+            return old
+        return None
+
     def _verify_context(self) -> None:
         """发现素材、模型文件或执行选择变化时拒绝旧试听与语音就绪状态。"""
 
         configuration = read_execution_configuration(self._configuration_path)
-        model = self._catalog.get(self._state.get('model_id'))
-        if configuration is None or model is None or not isinstance(self._state.get('context'), dict):
+        model_id = self._state.get("model_id")
+        model = self._catalog.get(model_id)
+        context = self._state.get("context")
+        if configuration is None or model is None or not isinstance(context, dict):
             raise StateConflict('模型或执行配置失效，请重新准备语音')
+        # 只允许已确认的通用提交在首次引入原生推荐项后继续使用。
+        # 即使清单内容相同，提交变化仍必须通过正式的重新确认流程。
+        if model.get("format") == "streamvox.apple.1":
+            model = self._confirmed_universal(model_id) or model
+        # 较早的通用包只持久化 fingerprint，仍由下方完整上下文重算进行核对。
+        if ("model_revision" in context and context["model_revision"] != model["revision"]) or (
+            "manifest_sha256" in context and context["manifest_sha256"] != model["manifest_sha256"]
+        ):
+            raise StateConflict("模型版本已变化，请重新准备语音")
         card = self._active_card_provider()
         binding = card.meta.voice_binding
         if self._state.get('phase') == 'ready' and (

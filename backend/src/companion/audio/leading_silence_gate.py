@@ -50,6 +50,7 @@ class LeadingSilenceGate:
         self._scan_offset_bytes = 0
         # 输入 chunk 序号按 TTS provider 推给门控的非空 PCM16 块计数，用于定位首响出现位置。
         self._input_chunk_count = 0
+        self.voice_start_sample: int | None = None
         self.completed = False
 
     def push(self, pcm16: bytes) -> list[bytes]:
@@ -75,6 +76,7 @@ class LeadingSilenceGate:
         voice_start_byte = self._find_first_voice_byte()
         if voice_start_byte is None:
             return []
+        self.voice_start_sample = voice_start_byte // PCM16_SAMPLE_WIDTH_BYTES
 
         # 首响很快出现时保留原始起音；只有超过预算的长静音才裁掉更早部分。
         start_byte = 0

@@ -6,14 +6,10 @@ import time
 import codecs
 import dataclasses
 import numpy as np
-import multiprocessing as mp
-from pathlib import Path
 from collections import deque
 from typing import Optional, List
 
 from .schema import (
-    MsgType,
-    StreamingMessage,
     DecodeResult,
     ASREngineConfig,
     TranscribeResult,
@@ -21,7 +17,8 @@ from .schema import (
     ForcedAlignResult,
 )
 from .utils import normalize_language_name, validate_language
-from .encoder import QwenAudioEncoder
+from .encoder import QwenAudioEncoder, encoder_window
+from .native_prompt import prompt_parts, transcribe_chunk
 from .hotwords import HotwordRadar, load_hotwords
 from . import llama
 from .llama_backend import resolve_llama_backend_policy
@@ -37,6 +34,19 @@ class ASRS_Segment:
     audio_end: float
     text: str = ""
     items: List[ForcedAlignItem] = None
+
+
+def qwen_stop_tokens(model: llama.LlamaModel, turn_end: int) -> frozenset[int]:
+    """Qwen3-ASR 的 generation_config 同时声明了回合结束和文本结束。
+
+    GGUF 的单值 eos_token 可能只包含其中一个。对自定义词表，只有完整的
+    单个特殊 token 才能作为终点，避免在普通的左尖括号处误停。
+    """
+    end = model.tokenize("<|endoftext|>", add_special=False, parse_special=True)
+    stops = {model.eos_token, turn_end}
+    if len(end) == 1 and end[0] >= 0:
+        stops.add(end[0])
+    return frozenset(stops)
 
 
 class QwenASREngine:
@@ -120,6 +130,7 @@ class QwenASREngine:
         # 这些特殊 token 会在 _build_prompt_embd 里反复使用，初始化时缓存下来可以减少重复查表。
         self.ID_IM_START = self.model.token_to_id("<|im_start|>")
         self.ID_IM_END = self.model.token_to_id("<|im_end|>")
+        self.stop_tokens = qwen_stop_tokens(self.model, self.ID_IM_END)
         self.ID_AUDIO_START = self.model.token_to_id("<|audio_start|>")
         self.ID_AUDIO_END = self.model.token_to_id("<|audio_end|>")
         self.ID_ASR_TEXT = self.model.token_to_id("<asr_text>")
@@ -200,7 +211,7 @@ class QwenASREngine:
         # 2. 区块 B: 音频之后的所有内容 (Instruction + Assistant Header + History)
         # language 会以文本控制指令的形式追加在 assistant header 后面。
         # prefix_text 则承载历史 chunk 的稳定文本，让当前 chunk 解码时拥有跨段上下文。
-        suffix_head = f"assistant\n"
+        suffix_head = "assistant\n"
         if language:
             suffix_head += f"language {language}"
 
@@ -299,7 +310,7 @@ class QwenASREngine:
         last_sampled_token = sampler.sample(self.ctx.ptr)
         for _ in range(512):  # Max new tokens per chunk
             # 命中结束 token 说明该 chunk 的当前轮输出已经自然终止。
-            if last_sampled_token in [self.model.eos_token, self.ID_IM_END]:
+            if last_sampled_token in self.stop_tokens:
                 break
 
             if self.ctx.decode_token(last_sampled_token) != 0:
@@ -482,13 +493,8 @@ class QwenASREngine:
         for i in range(num_chunks):
             # 1. 编码第 i 片段
             s, e = i * samples_per_chunk, min((i + 1) * samples_per_chunk, total_len)
-            chunk_data = audio[s:e]
-            if len(chunk_data) < samples_per_chunk:
-                # 最后一个 chunk 常常不足 chunk_size，这里补零是为了保持编码器输入长度规则化。
-                # 后续通过真实 audio_end 仍然能保留正确的物理时间范围。
-                chunk_data = np.pad(
-                    chunk_data, (0, samples_per_chunk - len(chunk_data))
-                )
+            native_window = getattr(self.encoder, "accepts_partial_window", False) is True
+            chunk_data = encoder_window(self.encoder, audio[s:e], samples_per_chunk)
 
             audio_feature, enc_time = self.encoder.encode(chunk_data)
             stats["encode_time"] += enc_time
@@ -504,22 +510,53 @@ class QwenASREngine:
     
             # 当前 chunk 的 prompt 里不仅有当前音频，还会串上若干历史 chunk 的音频 embedding。
             # 这是该工程减少切块断裂感的关键技巧。
-            full_embd = self._build_prompt_embd(
-                combined_audio, prefix_text, context, language
-            )
-
             should_apply_hotwords = (
                 apply_hotwords
                 and self.hotword_radar is not None
                 and self.hotword_radar.enabled
             )
-            res = self._decode(
-                full_embd,
-                prefix_text,
-                rollback_num,
-                was_last,
-                collect_top_k=self.config.hotword_top_k if should_apply_hotwords else 0,
-            )
+
+            def decode_chunk(requested_language, *, probe=False):
+                if native_window:
+                    left, right = prompt_parts(context, requested_language, prefix_text)
+                    # 录音包含多个窗口时，后续解码要能直接续写稳定文本。
+                    # 尚未得到稳定前缀的窗口也要避免把语种标记写入后续历史。
+                    if num_chunks > 1 and not requested_language and not prefix_text and not probe:
+                        right += "<asr_text>"
+                    full_embd = np.concatenate(
+                        (
+                            self.embedding_table[self.model.tokenize(left)],
+                            combined_audio,
+                            self.embedding_table[self.model.tokenize(right)],
+                        )
+                    ).astype(np.float32, copy=False)
+                else:
+                    full_embd = self._build_prompt_embd(
+                        combined_audio, prefix_text, context, requested_language
+                    )
+                return self._decode(
+                    full_embd,
+                    prefix_text,
+                    rollback_num,
+                    was_last or probe,
+                    collect_top_k=self.config.hotword_top_k if should_apply_hotwords else 0,
+                )
+
+            if native_window:
+                # 检查时保留与 combined_audio 相同的历史，避免最后一小段静音
+                # 覆盖前一段尚未确认的尾字。探测解码不回退语种标记。
+                history_start = s - len(asr_memory) * samples_per_chunk
+                no_transcript = num_chunks > 1 and not prefix_text
+                res = transcribe_chunk(
+                    decode_chunk,
+                    audio[history_start:e],
+                    language,
+                    self.ID_ASR_TEXT,
+                    num_chunks == 1,
+                    window_probe=(lambda: decode_chunk(None, probe=True)) if no_transcript else None,
+                )
+            else:
+                res = decode_chunk(language)
 
             if should_apply_hotwords and res.text:
                 # 热词雷达只在完整 chunk 文本生成后做后处理。

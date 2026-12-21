@@ -34,7 +34,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def read_model_catalog(path: Path) -> dict[str, dict]:
+def read_model_catalog(path: Path, *, universal: bool = False) -> dict[str, dict]:
     """读取发行固定的各个模型提交和文件摘要；缺少清单时禁止下载。"""
 
     try:
@@ -64,6 +64,13 @@ def read_model_catalog(path: Path) -> dict[str, dict]:
                 raise ValueError("模型资产缺少合法大小或摘要")
             seen.add(relative)
         result[model_id] = item
+    if not universal:
+        from companion.runtime_assets.apple import product_pins
+
+        for name, pin in product_pins(payload).items():
+            if name not in result:
+                raise ValueError("Mac 检查点缺少对应通用模型")
+            result[name] = pin
     return result
 
 
@@ -241,7 +248,10 @@ def model_download_space_required(root: Path, model: dict) -> int:
         # 缓存仍由下载器验证；这里只按已有占用估算增量，损坏文件重下时会给出实际磁盘错误。
         present = max((candidate.stat().st_size for candidate in (path, partial) if candidate.is_file()), default=0)
         remaining += max(0, item['size_bytes'] - min(present, item['size_bytes']))
-    return model['size_bytes'] + remaining + 256 * 1024 * 1024
+    # SDK 在同一卷内把 Apple 下载快照硬链接至发布目录，切换后立即清理快照。
+    # 通用下载器会复制一份完整的权重，需要额外预留磁盘空间。
+    publish_bytes = 0 if model.get("format") == "streamvox.apple.1" else model["size_bytes"]
+    return publish_bytes + remaining + 256 * 1024 * 1024
 
 
 def voice_context(card, cards_root: Path, model: dict, configuration: ExecutionConfiguration) -> dict:

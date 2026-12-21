@@ -4,8 +4,10 @@ NearMate 构建不依赖私有目录或上游源码。`build_profile.ps1` 使用
 
 | 输入 | 固定来源与版本 | 许可与处理 |
 | --- | --- | --- |
-| StreamVox | `RoversCode/StreamVox` v3.0.0 公开 wheel；URL、大小与摘要见 [安装构建](README.md) 和 `uv.lock` | Apache-2.0；CUDA 使用 `llama-cuda,onnx-cuda`，Universal 使用 `directml` |
+| StreamVox | `RoversCode/StreamVox` v3.1.1 公开 wheel；URL、大小与摘要见 [安装构建](README.md) 和 `uv.lock` | Apache-2.0；CUDA 使用 `llama-cuda,onnx-cuda`，Universal 使用 `directml` |
 | ASR native | 公开 wheel 的 `streamvox/bin` 与 `native-manifest.json` | llama.cpp b8683（commit `d0a6dfeb28a09831d904fc4d910ddb740da82834`）DLL 与既有 ASR 相同；OpenMP 使用 SDK 固定 LLVM 15.0.5 运行库，保留其 Apache-2.0 WITH LLVM-exception 来源 |
+| Apple Silicon 语音识别 | [StreamVox-Qwen3-ASR-0.6B-Apple](https://www.modelscope.cn/models/ChengHee/StreamVox-Qwen3-ASR-0.6B-Apple) | Apache-2.0。原生包以预合并的 MLX 编码器替代两份 ONNX 编码器，沿用一份 F16 GGUF，保留 Silero VAD。 |
+| Apple Silicon 语音合成 | [合成清单](model-catalog.json) 和 [SDK 变体](https://github.com/RoversCode/StreamVox/blob/v3.1.1/streamvox/assets/apple-models.json) | 用户按需下载。模型许可、来源、署名和商业限制见 [使用条件](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/model-licenses.md)。 |
 | 唤醒 | k2-fsa/sherpa-onnx `kws-models` 中 `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2` | Apache-2.0；只提取原有 chunk-16 模型、tokens 和公开测试关键词基准，不提取归档其它内容；角色关键词仍由运行配置生成 |
 | 声纹 | k2-fsa/sherpa-onnx `speaker-recongition-models` 中 `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` | Apache-2.0；固定原有模型与摘要 |
 | Smart Turn | `pipecat-ai/smart-turn-v3` commit `f766f81d3cfdf7737ac64aad813d91bbfd56bf93` 的 `smart-turn-v3.2-gpu.onnx` | BSD-2-Clause；保留原有 v3.2 模型，执行仍固定 CPU |
@@ -17,7 +19,7 @@ NearMate 构建不依赖私有目录或上游源码。`build_profile.ps1` 使用
 | MSVC | Microsoft 14.42.34433.0 固定官方下载归档 | `prepare_msvc_download.ps1` 准备源目录；`prepare_msvc_runtime.ps1` 再核对 10 个 DLL 的摘要、文件版本与 Microsoft 签名，原中英文许可不变 |
 | FFmpeg / LiveKit | 既有 `prepare_ffmpeg_runtime.ps1` / `prepare_livekit_runtime.ps1` 固定 URL 与摘要 | 保留 GPL v3 / Apache-2.0 原许可与来源说明 |
 
-18 个实时模型文件的精确下载 URL、归档成员、大小与摘要统一登记在 [realtime-assets.json](realtime-assets.json)。首选国内公开镜像为 [ChengHee/NearMate](https://modelscope.cn/models/ChengHee/NearMate)，固定提交为 `4f9433aea2530e76553134d257775be4d01bc7b9`；每份文件的首选 URL 都使用该不可变提交，不跟随 `master`。原固定下载地址与唤醒归档保留为后备。Qwen ASR 的独立依赖附件文件名为：
+Windows 通用清单中 18 个实时模型文件的精确下载 URL、归档成员、大小与摘要统一登记在 [realtime-assets.json](realtime-assets.json)。首选国内公开镜像为 [ChengHee/NearMate](https://modelscope.cn/models/ChengHee/NearMate)，固定提交为 `4f9433aea2530e76553134d257775be4d01bc7b9`；每份文件的首选 URL 都使用该不可变提交，不跟随 `master`。原固定下载地址与唤醒归档保留为后备。Qwen ASR 的独立依赖附件文件名为：
 
 - `qwen3_asr_encoder_frontend.fp16.onnx`
 - `qwen3_asr_encoder_backend.fp16.onnx`

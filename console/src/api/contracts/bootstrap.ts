@@ -47,6 +47,19 @@ export type TtsModelDescriptor = {
   manifest_sha256?: string | null;
   download_available: boolean;
   backend_note?: string | null;
+  apple_upgrade?: boolean;
+  realtime?: {
+    supported: boolean;
+    source: "session" | "reference";
+    device: string;
+    same_hardware: boolean;
+    samples: number;
+    rtf: number;
+    hot_packet_ms?: number;
+    memory_note?: string;
+    onset_ms: number;
+    interruptions: number;
+  };
   local_state?: "unknown" | "not_downloaded" | "incomplete" | "downloaded" | "unavailable";
   installed_size_bytes?: number | null;
   total_size_bytes?: number | null;

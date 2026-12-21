@@ -3,3 +3,12 @@ Copyright 2026 RoversCode
 
 NearMate 自有代码按 Apache License, Version 2.0 发布。
 第三方代码、原生运行库、模型与素材沿用原许可；详见 THIRD_PARTY_NOTICES.md。
+
+Apple Silicon 可选模型
+这些模型单独下载，许可及变更说明随各自的模型包提供。下列声明适用于对应的模型材料。
+
+Built with Fish Audio
+This model is licensed under the Fish Audio Research License, Copyright © 39 AI, INC. All Rights Reserved.
+
+Derived from Breeze TTS 2 by BreezeBlue and licensed for research and non-commercial use only.
+Breeze TTS 2 is licensed under the BreezeBlue Research and Non-Commercial License Agreement. Copyright (c) 2026 RESONIA, INC. All Rights Reserved.

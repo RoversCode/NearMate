@@ -20,7 +20,9 @@ import httpx
 import numpy as np
 import pytest
 
-APP = Path(__file__).resolve().parents[3] / "dist/macos-arm64/NearMate.app"
+APP = Path(os.environ.get(
+    "NEARMATE_TEST_MAC_APP", Path(__file__).resolve().parents[3] / "dist/macos-arm64/NearMate.app"
+)).resolve()
 ANSWER = "我想听你讲一个关于海边的故事。"
 MODEL = os.getenv("NEARMATE_TEST_MAC_SESSION_MODEL", "moss-tts-nano-onnx")
 pytestmark = pytest.mark.skipif(
@@ -181,7 +183,12 @@ async def _configure(client: httpx.AsyncClient, children):
     )
     catalog = await request(tts + "models")
     # 必须使用已安装模型，测试不得意外触发下载。
-    assert any(row["model_id"] == MODEL and row["local_state"] == "downloaded" for row in catalog["models"])
+    current = next(row for row in catalog["models"] if row["model_id"] == MODEL)
+    assert current["local_state"] == "downloaded"
+    native = current["repository"].endswith("-Apple")
+    if native:
+        assert current["realtime"]["source"] == "reference"
+        assert current["realtime"]["hot_packet_ms"] > 0
     task_id = (await request(tts + "tasks", "POST", {"model_id": MODEL}))["task_id"]
     async with asyncio.timeout(180):
         while True:
@@ -193,7 +200,13 @@ async def _configure(client: httpx.AsyncClient, children):
             )
             await asyncio.sleep(0.25)
     actual = state["actual_backends"]
-    if MODEL == "moss-tts-nano-onnx":
+    if native:
+        assert actual.get("mlx") and not actual.get("onnx_sessions")
+        if MODEL == "moss-tts-nano-onnx":
+            assert set(actual["mlx"]) == {"global_lm", "local_lm", "audio_heads", "codec_encoder", "codec_decoder"}
+        if MODEL == "voxcpm2-gguf":
+            assert actual["llama"] == "metal"
+    elif MODEL == "moss-tts-nano-onnx":
         assert actual.get("llama") == "metal" and "codec_decode_step" in actual["onnx_sessions"]
     else:
         assert actual.get("mlx")
@@ -245,6 +258,7 @@ async def _conversation(client, events, session):
             while "assistant.audio_finished" not in messages:
                 item = json.loads(await events.recv())
                 messages[item["type"]] = item["payload"]
+        assert "assistant.tts_timing" not in messages
         assert messages["assistant.text_final"]["text"] == ANSWER
         await asyncio.sleep(0.65)  # 接收 RTP 管线末尾的帧
         pcm = np.frombuffer(b"".join(frames), dtype=np.int16)
@@ -287,6 +301,23 @@ async def _conversation(client, events, session):
         heard, reply = await receive_response(last_speech_at, "末帧输入语音提交")
         assert "".join(c for c in heard if c.isalnum()) == ANSWER.rstrip("。")
         assert reply.size >= 16000
+        if MODEL == "moss-tts-nano-onnx":
+            # 再提交一轮，让主进程能用三个完成的开头句段替换参考机数据。
+            frames.clear()
+            voice_arrivals.clear()
+            started = clock()
+            more = str(uuid.uuid4())
+            (await client.post("turn-submissions", json={"submission_id": more, "message_text": question})).raise_for_status()
+            (await client.put(f"turn-submissions/{more}/context", json={})).raise_for_status()
+            text, _ = await receive_response(started, "第三轮文字提交")
+            assert text == question
+            result = (await client.get("bootstrap/tts/models")).raise_for_status().json()
+            current = next(r for r in result["models"] if r["model_id"] == MODEL)
+            if current["repository"].endswith("-Apple"):
+                latest = current["realtime"]
+                assert latest["source"] == "session" and latest["samples"] >= 3
+                assert latest["rtf"] > 0 and latest["onset_ms"] > 0
+                print("本次会话实时性", latest)
     finally:
         for task in tasks:
             task.cancel()

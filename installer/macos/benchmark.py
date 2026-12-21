@@ -337,6 +337,23 @@ def voice(model: Path, backend: str, rounds: int, work: Path, role: str, phrase:
         engine.shutdown()
 
 
+def reference_models(model_root: Path, models: list[str] | None) -> list[str]:
+    """要求对照组来自通用 GGUF，防止误把预转换的 MLX 当作原始路径。"""
+    names = list(models or ("s2-pro-4b-gguf", "breeze-tts-2-gguf"))
+    for name in names:
+        path = model_root / name / "manifest.json"
+        if not path.is_file():
+            raise FileNotFoundError(f"缺少 {name} 的对照模型，请用 --models 指向已下载的通用目录")
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            manifest.get("model") != name
+            or "apple" in manifest
+            or not any(item.get("path", "").endswith(".gguf") for item in manifest.get("assets", []))
+        ):
+            raise ValueError(f"{name} 的对照实验需要原始 GGUF，请用 --models 指向通用目录")
+    return names
+
+
 def measure_suite(args, model_root: Path) -> None:
     from companion.core.native_runtime_env import configure_native_runtime_environment
 
@@ -348,6 +365,8 @@ def measure_suite(args, model_root: Path) -> None:
             raise ValueError(f"未知模型 {name}，可选模型有 {', '.join(MODEL_NAMES)}")
     if args.reference:
         os.environ["NEARMATE_MAC_TTS_REFERENCE"] = "1"
+    if os.getenv("NEARMATE_MAC_TTS_REFERENCE") == "1":
+        args.model = reference_models(model_root, [args.worker] if args.worker else args.model)
     if args.worker:
         path = model_root / args.worker
         if not (path / "manifest.json").is_file():

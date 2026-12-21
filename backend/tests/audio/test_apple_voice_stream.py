@@ -12,7 +12,9 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
-VOICES = ROOT / "backend/data/streamvox/ckpts"
+SOURCE = ROOT / "backend/data/streamvox/ckpts"
+INSTALLED = Path.home() / "Library/Application Support/NearMate/streamvox/ckpts"
+VOICES = Path(os.environ.get("NEARMATE_TEST_MAC_TTS_DIR", str(SOURCE if SOURCE.is_dir() else INSTALLED))).resolve()
 S2 = VOICES / "s2-pro-4b-gguf/ckpt"
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or platform.machine() != "arm64" or os.getenv("NEARMATE_TEST_MAC_MODELS") != "1",
@@ -85,25 +87,30 @@ def test_qwen_and_ernie_rotary_layout_and_s2_candidate_set():
     import mlx.core as mx
     from streamvox.backends.apple.voice_transformer import VoiceTransformer
 
-    def group_sizes(layer):
-        return tuple(
-            width // layer[index][1].shape[1] for index, width in ((1, 2560), (4, 4096), (6, 2560), (7, 9728))
-        )
+    def check_weights(layers):
+        # 3.1 保留通用 GGUF Q8_0，原生清单则固定离线校准的 8 位投影。
+        for layer in layers:
+            for index, width in ((1, 2560), (4, 4096), (6, 2560), (7, 9728)):
+                packed, scales, offsets = layer[index]
+                assert packed.dtype == mx.uint32 and packed.shape[-1] * 32 == width * 8
+                assert scales.shape == offsets.shape and scales.shape[-1] * 32 == width
 
-    model = VoiceTransformer(S2 / "slow_hf_q8_0.gguf")
+    native = (S2 / "s2_slow.mlx.json").is_file()
+
+    model = VoiceTransformer(S2 / ("s2_slow.mlx.json" if native else "slow_hf_q8_0.gguf"))
     try:
         assert model.head_rows == 4097
         assert model.head_dim == 128
         assert model.traditional is False
-        assert all(group_sizes(layer) == (64, 64, 64, 128) for layer in model.layers)
-        assert mx.get_active_memory() < 2850 * 1024**2
+        check_weights(model.layers)
+        assert mx.get_active_memory() < 4400 * 1024**2
     finally:
         model.close()
-    model = VoiceTransformer(S2 / "fast_hf_q8_0.gguf")
+    model = VoiceTransformer(S2 / ("s2_fast.mlx.json" if native else "fast_hf_q8_0.gguf"))
     try:
         assert model.head_rows == 4096
         assert model.traditional is True
-        assert all(group_sizes(layer) == (64, 64, 128, 128) for layer in model.layers)
+        check_weights(model.layers)
     finally:
         model.close()
 
@@ -129,7 +136,9 @@ def test_saved_voice_uses_metal_and_survives_interruption(model, tmp_path, monke
     card = ROOT / "backend/data/character-cards/huohua"
     binding = yaml.safe_load((card / "card.yaml").read_bytes())["meta"]["voice_binding"]
     reference = card / binding["reference_audio_path"]
-    pin = read_model_catalog(ROOT / "installer/model-catalog.json")[model]
+    native = "apple" in json.loads((VOICES / model / "manifest.json").read_bytes())
+    pin = read_model_catalog(ROOT / "installer/model-catalog.json", universal=not native)[model]
+    assert hashlib.sha256((VOICES / model / "manifest.json").read_bytes()).hexdigest() == pin["manifest_sha256"]
     selection = {"onnx_provider": "cpu", "llama_backend": "metal"}
     execution = tmp_path / "execution.json"
     execution.write_text(json.dumps({"schema_version": 1, "selection": selection, "model_directory": str(VOICES)}))
@@ -162,8 +171,10 @@ def test_saved_voice_uses_metal_and_survives_interruption(model, tmp_path, monke
         assert provider.list_roles() == ["test"]
         actual = provider.runtime_state()["actual_backends"]
         assert actual.get("mlx") or actual.get("llama") == "metal"
+        if native:
+            assert actual.get("mlx") and not actual.get("onnx_sessions")
         if model == "moss-tts-nano-onnx":
-            assert provider._engine.runtime_info.metadata["engine_mode"] == "gguf"
+            assert provider._engine.runtime_info.metadata["engine_mode"] == ("mlx" if native else "gguf")
         profile = provider.get_prompt_data(role_name="test")
         assert profile.references and profile.references[0].prompt_text == binding["prompt_text"]
         prompt, digest = CharacterVoiceService(hub=None, assistant_process_supervisor=None).prompt_data_signature(profile)

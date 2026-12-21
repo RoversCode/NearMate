@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { ConversationReadiness } from "./ConversationReadiness";
 import type { TtsModelDescriptor, TtsSetupTask } from "../../api/contracts/bootstrap";
 import { formatTtsBytes } from "./TtsTaskProgress";
 
@@ -29,22 +30,33 @@ export function TtsModelLibrary({ models, currentModelId, downloadTask, download
     {models.map(model => {
       const localState = model.local_state ?? "unknown";
       const isCurrent = model.model_id === currentModelId;
+      const canUpgrade = isCurrent && model.apple_upgrade === true;
       const isDownloading = downloadRunning && downloadTask?.model_id === model.model_id;
       const size = model.total_size_bytes ?? model.estimated_size_bytes;
       return <article key={model.model_id} aria-label={model.display_name} className={`flex flex-col gap-3 rounded-lg border p-4 ${isCurrent ? "border-primary/50 bg-primary/5" : "bg-background"}`}>
         <div className="flex items-start justify-between gap-2">
           <h3 className="font-medium">{model.display_name}</h3>
-          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${localState === "downloaded" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>{isDownloading ? "下载中" : LOCAL_STATE_LABELS[localState]}</span>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${localState === "downloaded" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>{canUpgrade ? "当前为通用版" : isDownloading ? "下载中" : LOCAL_STATE_LABELS[localState]}</span>
         </div>
-        <p className="text-sm text-muted-foreground">{size == null ? "大小待确认" : formatTtsBytes(size)}</p>
+        <p className="text-sm text-muted-foreground">{size == null ? "大小待确认" : formatTtsBytes(size)}
+          {["s2-pro-4b-gguf", "breeze-tts-2-gguf"].includes(model.model_id) ? " · 仅限研究与非商业使用" : null}
+        </p>
+        {canUpgrade ? (
+          <p className="text-xs leading-5 text-muted-foreground">
+            升级将暂停当前语音并替换为 Mac 权重，保留角色和参考录音。试听确认后即可继续使用。
+          </p>
+        ) : <ConversationReadiness value={model.realtime} />}
         <div className="mt-auto">
-          {isCurrent ? <Button type="button" variant="outline" disabled>当前使用</Button>
+          {canUpgrade ? <Button type="button" variant="outline" disabled={disabled}
+            onClick={() => onPrepare(model.model_id)}>升级并试听 Mac 版</Button>
+            : isCurrent ? <Button type="button" variant="outline" disabled>当前使用</Button>
             : localState === "downloaded" ? <Button type="button" variant="outline" aria-label={`准备并试听 ${model.display_name}`} disabled={disabled} onClick={() => onPrepare(model.model_id)}>准备并试听</Button>
               : <Button type="button" variant="outline" aria-label={`下载 ${model.display_name}`} disabled={disabled || model.download_available === false || localState === "unknown" || localState === "unavailable"} onClick={() => onDownload(model.model_id)}>{isDownloading ? "正在下载" : localState === "incomplete" ? "继续下载" : "下载模型"}</Button>}
         </div>
         <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer">模型信息</summary>
           <div className="mt-2 space-y-1 break-words">
+            {model.verification_status ? <p>{model.verification_status}</p> : null}
             {model.repository ? <p>来源：{model.repository}</p> : null}
             {model.backend_note ? <p>{model.backend_note}</p> : null}
             <p>文件完整性会在准备语音前再次校验。</p>

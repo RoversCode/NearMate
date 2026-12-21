@@ -927,6 +927,13 @@ class AssistantProcessBridge:
                             else None
                         ),
                     )
+            if event.type == "assistant.tts_timing":
+                # 计时到主进程即止，既不广播，也不触发播放结束或请求结算。
+                if not event.retired_runtime_event:
+                    from companion.audio.apple.conversation import record
+
+                    record(event.payload)
+                continue
             if event.type == "assistant.generation_started":
                 logger.info("助手开始生成回复 request_id=%s", request_id)
                 continue

@@ -33,6 +33,8 @@ def transcribe(backend: str, output: Path) -> None:
         # 推理过程中如果自动回落，不能将两次 CPU 的结果误认为跨后端一致。
         assert engine.model.actual_backend == backend
         assert engine.encoder.onnx_provider == provider
+        if (BACKEND_ROOT / "ckpt/qwen_asr/asr_front.mlx.json").is_file():
+            assert backend == "metal" and engine.encoder.accepts_partial_window
         output.write_text(json.dumps(texts, ensure_ascii=False), encoding="utf-8")
     finally:
         engine.shutdown()

@@ -696,3 +696,52 @@ def test_assistant_lane_keeps_incomplete_url_visible_but_hides_it_from_tts() -> 
 
     assert "".join(visible_chunks) == "请看 https:"
     assert tts_texts == ["请看链接"]
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_first_segment_timing_uses_playable_pcm_and_ignores_incomplete_streams(complete):
+    from companion.audio.providers.base import TtsChunk
+
+    delivered = []
+    saved = []
+    started = []
+
+    class MeasuredProvider(RecordingTtsProvider):
+        def begin_playback_measurement(self):
+            started.append(True)
+            return SimpleNamespace(
+                observe=lambda at, size, hz, gate: delivered.append((size, hz, gate.voice_start_sample)),
+                finish=lambda: saved.append(True) or {"audio_ms": 1000},
+            )
+
+        def stream_segment(self, text, generation_id):
+            yield TtsChunk(generation_id, bytes(16000), sample_rate=16000)
+            yield TtsChunk(generation_id, b"\x00\x40" * 8000, sample_rate=16000)
+            if complete:
+                yield TtsChunk(generation_id, b"", sample_rate=16000, is_final=True)
+
+    provider = MeasuredProvider("voxcpm2-gguf")
+    runner = AssistantOutputLanes(agent=NumericAgent(), tts_provider=provider, now=lambda: 1.0)
+    request = AssistantRequest(
+        request_id="test",
+        source_session_id="test",
+        interaction_session_id="test",
+        character_card=cast(CharacterCardDefinition, None),
+        user_call_name="用户",
+        user_self_intro="",
+        user_extra_notes="",
+        user_text="听一下",
+        source="system_notice",
+        source_turn_id=None,
+        requested_at=1.0,
+    )
+    runner._supervisor.start_generation(request)
+    context = runner._supervisor.current_context()
+    assert context is not None
+    for text in ("第一句", "第二句"):
+        runner._run_tts_segment(TtsSegmentWorkItem(context=context, text=text, streamvox_model="voxcpm2-gguf"))
+    assert started == [True]
+    assert delivered == [(22400, 16000, 8000)]
+    assert saved == ([True] if complete else [])
+    timings = [event for event in runner.drain_events() if event.type == "assistant.tts_timing"]
+    assert [event.payload["audio_ms"] for event in timings] == ([1000] if complete else [])

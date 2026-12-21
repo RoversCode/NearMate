@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import platform
+import sys
 from typing import Literal
 
 from companion.audio.bootstrap.asset_registry import resolve_local_audio_asset_paths
@@ -123,6 +125,23 @@ class QwenAsrConfig:
         return self.assets.required_files()
 
 
+def is_apple_silicon() -> bool:
+    """只为原生 Apple Silicon 进程解析 MLX 检查点。"""
+    return sys.platform == "darwin" and platform.machine() == "arm64"
+
+
+def qwen_assets(directory: Path) -> QwenAsrAssetsConfig:
+    """发现成对的原生编码器并保留原 F16 GGUF 解码器。"""
+    front, back = "asr_front.mlx.json", "asr_back.mlx.json"
+    if is_apple_silicon():
+        present = [(directory / name).is_file() for name in (front, back)]
+        if all(present):
+            return QwenAsrAssetsConfig(directory, front, back)
+        if any(present):
+            raise ValueError("Qwen3-ASR 原生编码器文件不完整，请校验语音模型。")
+    return QwenAsrAssetsConfig(model_dir=directory)
+
+
 def build_qwen_asr_config_from_model_dir(model_dir: Path | str) -> QwenAsrConfig:
     """从模型目录构建仓库内 Qwen ASR 业务配置。"""
 
@@ -140,7 +159,7 @@ def build_qwen_asr_config_from_model_dir(model_dir: Path | str) -> QwenAsrConfig
         error_label="实时 ASR 模型目录",
     )
     return QwenAsrConfig(
-        assets=QwenAsrAssetsConfig(model_dir=repo_local_model_dir),
+        assets=qwen_assets(repo_local_model_dir),
     )
 
 

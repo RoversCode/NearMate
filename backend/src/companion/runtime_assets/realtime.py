@@ -8,6 +8,7 @@ import re
 import tarfile
 from uuid import uuid4
 
+from .apple import realtime_manifest
 from .control import CancellationCheck, ProgressCallback, ProgressReporter, check_cancelled
 from .io import (
     assert_no_reparse_points, copy_stream, copy_verified_asset, download_fixed_asset,
@@ -38,6 +39,7 @@ def prepare_realtime_assets(
     payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict) or payload.get("schema_version") != 1 or not isinstance(payload.get("assets"), list) or not payload["assets"]:
         raise ValueError("实时模型清单缺少 schema_version=1 或非空 assets")
+    payload = realtime_manifest(payload)
     assert_no_reparse_points(destination)
     assert_no_reparse_points(cache_root)
     if source_root is not None:
@@ -100,6 +102,20 @@ def prepare_realtime_assets(
             # 优先使用逐文件镜像；只有全部地址下载失败，才允许改用清单登记的固定归档。
             urls = record.get("urls", [])
             archive = record.get("archive")
+            if urls and record.get("apple_native"):
+                # The downloader checks a private temporary file before
+                # committing it. No second copy of the ASR GGUF is needed.
+                download_fixed_asset(
+                    urls,
+                    target,
+                    size,
+                    digest,
+                    progress=progress,
+                    is_cancelled=is_cancelled,
+                    relative_name=relative,
+                )
+                reporter.report(f"资源准备完成：{relative}", force=True)
+                continue
             if urls:
                 cached = safe_asset_path(cache_root, f"{digest}/{Path(relative).name}")
                 try:

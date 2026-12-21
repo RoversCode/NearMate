@@ -219,6 +219,15 @@ def get_feat_extract_output_lengths(input_lengths):
     output_lengths = ((feat_lengths - 1) // 2 + 1 - 1) // 2 + 1 + (input_lengths // 100) * 13
     return int(output_lengths)
 
+def encoder_window(encoder, audio: np.ndarray, samples_per_chunk: int) -> np.ndarray:
+    """极短的独立请求给模型留两秒声学窗口。保留全部真实样本，其他后端仍用定长输入。"""
+    dynamic = getattr(encoder, "accepts_partial_window", False) is True
+    length = min(samples_per_chunk, 2 * 16_000) if dynamic else samples_per_chunk
+    if len(audio) >= length:
+        return audio
+    return np.pad(audio, (0, length - len(audio)))
+
+
 class QwenAudioEncoder:
     """Qwen3 音频编码器 (Split Frontend + Backend)"""
     def __init__(
@@ -239,12 +248,13 @@ class QwenAudioEncoder:
         
         self._apple = None
         self._cpu_paths = (frontend_path, backend_path, intra_threads, inter_threads)
+        self._mlx_only = any(str(path).endswith(".mlx.json") for path in (frontend_path, backend_path))
         if (
             sys.platform == "darwin" and platform.machine() == "arm64"
             and onnx_provider in {"auto", "mlx"}
         ):
             try:
-                from companion.audio.apple.qwen_encoder import AppleQwenEncoder
+                from streamvox.backends.apple.qwen_asr import AppleQwenEncoder
 
                 self.mel_extractor = FastWhisperMel()
                 self.input_dtype = np.float16
@@ -254,12 +264,22 @@ class QwenAudioEncoder:
                 logger.info("[Encoder] MLX Metal 已执行 Qwen3-ASR FP16 编码器")
                 return
             except (ImportError, OSError, RuntimeError, ValueError, MemoryError):
+                if self._mlx_only:
+                    self.shutdown()
+                    raise
                 logger.exception("[Encoder] MLX 编码器不可用，改用原始 CPU ONNX 模型")
                 self.shutdown()
                 self.onnx_provider = "cpu"
         elif onnx_provider == "mlx":
             self.onnx_provider = "cpu"
+        if self._mlx_only:
+            raise ValueError("ASR 原生检查点要求使用 MLX Metal 编码器。")
         self._init_onnx(frontend_path, backend_path, intra_threads, inter_threads)
+
+    @property
+    def accepts_partial_window(self) -> bool:
+        """原生 MLX 检查点使用实际音频长度，通用模型保留原始分块行为。"""
+        return self._mlx_only and self._apple is not None
 
     def shutdown(self) -> None:
         """释放 MLX 的编译图和设备内存，可重复调用。"""
@@ -423,6 +443,8 @@ class QwenAudioEncoder:
             try:
                 return self._apple.encode(mel), time.time() - t0
             except (RuntimeError, ValueError, MemoryError):
+                if self._mlx_only:
+                    raise
                 logger.exception("[Encoder] Metal 执行失败，本次及后续请求改用 CPU")
                 self.shutdown()
                 self.onnx_provider = "cpu"

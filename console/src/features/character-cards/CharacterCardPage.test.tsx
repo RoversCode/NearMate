@@ -1006,6 +1006,36 @@ describe("CharacterCardPage", () => {
     });
   });
 
+  it("MOSS 长句分段保留其余推理设置，JSON 输入错误时不改草稿", () => {
+    render(
+      <CharacterCardPage
+        activeCard={createCharacterCardPayload()}
+        cardsPayload={createCharacterCardsPayload()}
+        isLoading={false}
+        onActivate={vi.fn()}
+        onClone={vi.fn()}
+        onSave={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /火花/ }));
+    fireEvent.click(screen.getByRole("button", { name: "语音绑定" }));
+    fireEvent.change(screen.getByLabelText("语音模型"), { target: { value: "moss-tts-nano-onnx" } });
+    const field = screen.getByLabelText("模型专属推理参数（JSON）") as HTMLTextAreaElement;
+    const selector = screen.getByLabelText("MOSS 长句分段") as HTMLSelectElement;
+    fireEvent.change(field, { target: { value: '{"mode":1,"audio_top_k":30}' } });
+    fireEvent.change(selector, { target: { value: "50" } });
+    expect(JSON.parse(field.value)).toEqual({ mode: 1, audio_top_k: 30, max_length: 50 });
+    fireEvent.change(selector, { target: { value: "default" } });
+    expect(JSON.parse(field.value)).toEqual({ mode: 1, audio_top_k: 30 });
+    fireEvent.change(field, { target: { value: '{"max_length":63}' } });
+    expect(selector.value).toBe("custom");
+    fireEvent.change(field, { target: { value: "{invalid" } });
+    expect(selector.disabled).toBe(true);
+    expect(field.value).toBe("{invalid");
+    fireEvent.change(screen.getByLabelText("语音模型"), { target: { value: "voxcpm2-gguf" } });
+    expect(screen.queryByLabelText("MOSS 长句分段")).toBeNull();
+  });
+
   it("多行列表、新增示例与高级 JSON 草稿不会吞回车或弹回，且支持逐条删除与还原修改", async () => {
     const onSave = vi.fn(async () => undefined);
     const onDirtyChange = vi.fn();
