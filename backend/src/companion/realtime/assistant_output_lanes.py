@@ -904,7 +904,12 @@ class AssistantOutputLanes:
             # 每轮只测开头的完整句段，避免把上一句待播的 PCM 当成本句的缓冲余量。
             measure = getattr(self.tts_provider, "begin_playback_measurement", None)
             turn = measure() if callable(measure) and context.tts_leading_gate is None else None
-            for chunk in self.tts_provider.stream_segment(item.text, context.generation_id):
+            opening = getattr(self.tts_provider, "stream_opening", None)
+            if callable(opening) and context.tts_leading_gate is None:
+                context.tts_leading_gate, stream = opening(item.text, context.generation_id)
+            else:
+                stream = self.tts_provider.stream_segment(item.text, context.generation_id)
+            for chunk in stream:
                 if (
                     context.cancellation_event.is_set()
                     or not self._supervisor.is_current_context(context)
@@ -979,7 +984,9 @@ class AssistantOutputLanes:
         if context.tts_leading_gate is None:
             context.tts_leading_gate = LeadingSilenceGate(sample_rate=sample_rate)
 
-        results = context.tts_leading_gate.push(pcm16)
+        # 原生流在等待下一包的同时已经处理过开头。后续句段保留原始停顿。
+        gate = context.tts_leading_gate
+        results = [pcm16] if gate.completed else gate.push(pcm16)
 
         # TTS 首响门控首次释放，记录 marker
         if results and not context.tts_gate_released:

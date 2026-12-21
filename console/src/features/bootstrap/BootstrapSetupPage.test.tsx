@@ -99,6 +99,8 @@ describe("首次初始化分步引导", () => {
     expect(next.disabled).toBe(false);
     fireEvent.click(next);
     await screen.findByText("支持实时对话");
+    expect(screen.queryByText(/首响中位数不超过/)).toBeNull();
+    expect(screen.getByText(/首响延迟单独显示/)).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /MOSS/ }));
     fireEvent.click(screen.getByRole("button", { name: "准备并试听" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/tasks"))).toBe(true));

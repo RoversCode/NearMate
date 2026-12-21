@@ -4,10 +4,10 @@ NearMate 构建不依赖私有目录或上游源码。`build_profile.ps1` 使用
 
 | 输入 | 固定来源与版本 | 许可与处理 |
 | --- | --- | --- |
-| StreamVox | `RoversCode/StreamVox` v3.1.1 公开 wheel；URL、大小与摘要见 [安装构建](README.md) 和 `uv.lock` | Apache-2.0；CUDA 使用 `llama-cuda,onnx-cuda`，Universal 使用 `directml` |
+| StreamVox | `RoversCode/StreamVox` v3.1.2 公开 wheel；URL、大小与摘要见 [安装构建](README.md) 和 `uv.lock` | Apache-2.0；CUDA 使用 `llama-cuda,onnx-cuda`，Universal 使用 `directml` |
 | ASR native | 公开 wheel 的 `streamvox/bin` 与 `native-manifest.json` | llama.cpp b8683（commit `d0a6dfeb28a09831d904fc4d910ddb740da82834`）DLL 与既有 ASR 相同；OpenMP 使用 SDK 固定 LLVM 15.0.5 运行库，保留其 Apache-2.0 WITH LLVM-exception 来源 |
 | Apple Silicon 语音识别 | [StreamVox-Qwen3-ASR-0.6B-Apple](https://www.modelscope.cn/models/ChengHee/StreamVox-Qwen3-ASR-0.6B-Apple) | Apache-2.0。原生包以预合并的 MLX 编码器替代两份 ONNX 编码器，沿用一份 F16 GGUF，保留 Silero VAD。 |
-| Apple Silicon 语音合成 | [合成清单](model-catalog.json) 和 [SDK 变体](https://github.com/RoversCode/StreamVox/blob/v3.1.1/streamvox/assets/apple-models.json) | 用户按需下载。模型许可、来源、署名和商业限制见 [使用条件](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/model-licenses.md)。 |
+| Apple Silicon 语音合成 | [合成清单](model-catalog.json) 和 [SDK 变体](https://github.com/RoversCode/StreamVox/blob/v3.1.2/streamvox/assets/apple-models.json) | 用户按需下载。模型许可、来源、署名和商业限制见 [使用条件](https://github.com/RoversCode/StreamVox/blob/v3.1.2/docs/model-licenses.md)。 |
 | 唤醒 | k2-fsa/sherpa-onnx `kws-models` 中 `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20.tar.bz2` | Apache-2.0；只提取原有 chunk-16 模型、tokens 和公开测试关键词基准，不提取归档其它内容；角色关键词仍由运行配置生成 |
 | 声纹 | k2-fsa/sherpa-onnx `speaker-recongition-models` 中 `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` | Apache-2.0；固定原有模型与摘要 |
 | Smart Turn | `pipecat-ai/smart-turn-v3` commit `f766f81d3cfdf7737ac64aad813d91bbfd56bf93` 的 `smart-turn-v3.2-gpu.onnx` | BSD-2-Clause；保留原有 v3.2 模型，执行仍固定 CPU |

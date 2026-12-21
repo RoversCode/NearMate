@@ -1630,8 +1630,8 @@ wheels = [
 
 [[package]]
 name = "streamvox"
-version = "3.1.1"
-source = { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.1.tar.gz" }
+version = "3.1.2"
+source = { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.2.tar.gz" }
 resolution-markers = [
     "sys_platform != 'darwin' and sys_platform != 'win32'",
     "platform_machine != 'arm64' and sys_platform == 'darwin'",
@@ -1658,7 +1658,7 @@ dependencies = [
     { name = "srt", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32') or (sys_platform == 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "tokenizers", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32') or (sys_platform == 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
-sdist = { hash = "sha256:e00ffb3e2dab8c92b18de638812b0ff422ee136556ce422578d2d4b72e6f9446" }
+sdist = { hash = "sha256:6c8d1cce5ce5c515985b00e38e2672aa9c868b48768451c4e6d3fcb042e1f4c5" }
 
 [package.metadata]
 requires-dist = [
@@ -1699,8 +1699,8 @@ provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu", "macos"]
 
 [[package]]
 name = "streamvox"
-version = "3.1.1"
-source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-macosx_15_0_arm64.whl" }
+version = "3.1.2"
+source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-macosx_15_0_arm64.whl" }
 resolution-markers = [
     "platform_machine == 'arm64' and sys_platform == 'darwin'",
 ]
@@ -1726,7 +1726,7 @@ dependencies = [
     { name = "tokenizers", marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 wheels = [
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-macosx_15_0_arm64.whl", hash = "sha256:38edb77e658299559414dd7bc100b74b0dd33768d82d44704882ab1acf18730b" },
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-macosx_15_0_arm64.whl", hash = "sha256:7515133b532b8b3093e3a5286cc02f63b929432d41a781215fbd9696d8c8246f" },
 ]
 
 [package.metadata]
@@ -1768,8 +1768,8 @@ provides-extras = ["llama-cuda", "onnx-cuda", "directml", "cpu", "macos"]
 
 [[package]]
 name = "streamvox"
-version = "3.1.1"
-source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" }
+version = "3.1.2"
+source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" }
 resolution-markers = [
     "sys_platform == 'win32'",
 ]
@@ -1793,7 +1793,7 @@ dependencies = [
     { name = "tokenizers", marker = "sys_platform == 'win32' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 wheels = [
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl", hash = "sha256:4462cf0344521df76edb861701eaceb391aa4d49bfc0aef68cb2ef9d2747e994" },
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl", hash = "sha256:1b3a3b699ea96f9075a84bde2cbff994497635921469399770425c604de67c9c" },
 ]
 
 [package.optional-dependencies]
@@ -2062,9 +2062,9 @@ dependencies = [
     { name = "soundfile" },
     { name = "soxr" },
     { name = "srt" },
-    { name = "streamvox", version = "3.1.1", source = { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.1.tar.gz" }, marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32') or (sys_platform == 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
-    { name = "streamvox", version = "3.1.1", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-macosx_15_0_arm64.whl" }, marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
-    { name = "streamvox", version = "3.1.1", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" }, marker = "sys_platform == 'win32' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.1.2", source = { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.2.tar.gz" }, marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32') or (sys_platform == 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-macosx_15_0_arm64.whl" }, marker = "(platform_machine == 'arm64' and sys_platform == 'darwin') or (platform_machine != 'arm64' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal') or (sys_platform != 'darwin' and extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" }, marker = "sys_platform == 'win32' or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
     { name = "tokenizers" },
     { name = "transformers" },
     { name = "uvicorn", extra = ["standard"] },
@@ -2084,12 +2084,12 @@ dev = [
 windows-cuda = [
     { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
     { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "streamvox", version = "3.1.1", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" }, extra = ["llama-cuda", "onnx-cuda"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" }, extra = ["llama-cuda", "onnx-cuda"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-cuda') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 windows-universal = [
     { name = "sherpa-onnx", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx-1.12.20-cp312-cp312-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
     { name = "sherpa-onnx-core", version = "1.12.20", source = { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-win_amd64.whl" }, marker = "sys_platform == 'win32'" },
-    { name = "streamvox", version = "3.1.1", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" }, extra = ["directml"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-universal') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
+    { name = "streamvox", version = "3.1.2", source = { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" }, extra = ["directml"], marker = "(sys_platform == 'win32' and extra == 'extra-17-virtual-companion-windows-universal') or (extra == 'extra-17-virtual-companion-windows-cuda' and extra == 'extra-17-virtual-companion-windows-universal')" },
 ]
 
 [package.metadata]
@@ -2137,11 +2137,11 @@ requires-dist = [
     { name = "soundfile", specifier = "==0.13.1" },
     { name = "soxr", specifier = ">=1.1.0,<2.0" },
     { name = "srt", specifier = "==3.5.3" },
-    { name = "streamvox", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32')", url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.1.tar.gz" },
-    { name = "streamvox", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-macosx_15_0_arm64.whl" },
-    { name = "streamvox", marker = "sys_platform == 'win32'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" },
-    { name = "streamvox", extras = ["directml"], marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" },
-    { name = "streamvox", extras = ["llama-cuda", "onnx-cuda"], marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl" },
+    { name = "streamvox", marker = "(platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'win32')", url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.2.tar.gz" },
+    { name = "streamvox", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-macosx_15_0_arm64.whl" },
+    { name = "streamvox", marker = "sys_platform == 'win32'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" },
+    { name = "streamvox", extras = ["directml"], marker = "sys_platform == 'win32' and extra == 'windows-universal'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" },
+    { name = "streamvox", extras = ["llama-cuda", "onnx-cuda"], marker = "sys_platform == 'win32' and extra == 'windows-cuda'", url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl" },
     { name = "tokenizers", specifier = ">=0.22.2" },
     { name = "transformers", specifier = "==4.57.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30,<1.0" },

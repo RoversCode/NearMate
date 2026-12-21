@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import io
+import math
 import wave
 from dataclasses import dataclass
+
+import numpy as np
 
 from companion.observability.logging_config import get_backend_logger
 from companion.audio.silence import is_silence_fast
@@ -14,6 +17,10 @@ PCM16_SAMPLE_WIDTH_BYTES = 2
 DEFAULT_MAX_PRESERVED_SILENCE_MS = 200.0
 DEFAULT_DETECTION_FRAME_MS = 10.0
 DEFAULT_SILENCE_THRESHOLD = 100.0
+# PCM16 短窗平均绝对幅度、瞬态峰值。仅裁掉同时低于两者的底噪。
+_QUIET_MEAN = 16
+_QUIET_PEAK = 64
+_ATTACK_GUARD_MS = 16
 
 
 @dataclass
@@ -25,12 +32,14 @@ class LeadingSilenceGate:
         max_preserved_silence_ms: 首响前最多保留的静音时长。
         frame_ms: 静音检测窗口时长。
         threshold: 传给静音检测器的幅度阈值。
+        adaptive: 流式播放时按弱起音和下一包余量决定裁剪量，保留完整有效波形。
     """
 
     sample_rate: int
     max_preserved_silence_ms: float = DEFAULT_MAX_PRESERVED_SILENCE_MS
     frame_ms: float = DEFAULT_DETECTION_FRAME_MS
     threshold: float = DEFAULT_SILENCE_THRESHOLD
+    adaptive: bool = False
 
     def __post_init__(self) -> None:
         """校验门控参数并初始化缓存状态。"""
@@ -46,18 +55,22 @@ class LeadingSilenceGate:
         self._frame_bytes = max(1, frame_sample_count) * PCM16_SAMPLE_WIDTH_BYTES
         preserved_sample_count = int(self.sample_rate * self.max_preserved_silence_ms / 1000.0)
         self._max_preserved_bytes = max(0, preserved_sample_count) * PCM16_SAMPLE_WIDTH_BYTES
-        self._buffer = b""
+        self._buffer = bytearray()
         self._scan_offset_bytes = 0
+        self._quiet_samples = 0
         # 输入 chunk 序号按 TTS provider 推给门控的非空 PCM16 块计数，用于定位首响出现位置。
         self._input_chunk_count = 0
         self.voice_start_sample: int | None = None
+        self.trimmed_samples = 0
+        self._tracking_from: int | None = None
         self.completed = False
 
-    def push(self, pcm16: bytes) -> list[bytes]:
+    def push(self, pcm16: bytes, *, reserve_ms: float = 0.0) -> list[bytes]:
         """接收一个音频块，并返回当前允许播放的 PCM16 块。
 
         Args:
             pcm16: 本次到达的 PCM16 音频块。
+            reserve_ms: 自适应模式下，起播后应留给后续分包的最小可播放时长。
 
         Returns:
             当前可向播放队列释放的 PCM16 块列表。
@@ -69,21 +82,80 @@ class LeadingSilenceGate:
             raise ValueError("PCM16 字节长度必须是 2 的倍数")
 
         if self.completed:
+            # 轻声先行交付时，仍以原始 10 ms 窗口测量正常音量的首响。
+            if self._tracking_from is not None:
+                self._buffer.extend(pcm16)
+                strong = self._find_first_voice_byte()
+                if strong is None:
+                    self._drop_scanned()
+                else:
+                    self.voice_start_sample = (self._tracking_from + strong) // PCM16_SAMPLE_WIDTH_BYTES
+                    self._tracking_from = None
+                    self._buffer.clear()
             return [pcm16]
 
         self._input_chunk_count += 1
-        self._buffer += pcm16
+        self._buffer.extend(pcm16)
         voice_start_byte = self._find_first_voice_byte()
-        if voice_start_byte is None:
-            return []
+        if voice_start_byte is not None:
+            return self._release(voice_start_byte, reserve_ms)
+        if self.adaptive:
+            samples = self._scan_offset_bytes // PCM16_SAMPLE_WIDTH_BYTES
+            weak = self._quiet_prefix(samples)
+            if weak < samples:
+                self._tracking_from = 0
+                return self._release(weak * PCM16_SAMPLE_WIDTH_BYTES, reserve_ms)
+        return []
+
+    def _drop_scanned(self) -> None:
+        """保留跨包的不完整窗口，已播放的前缀无需再缓存。"""
+        assert self._tracking_from is not None
+        self._tracking_from += self._scan_offset_bytes
+        del self._buffer[:self._scan_offset_bytes]
+        self._scan_offset_bytes = 0
+
+    def _quiet_prefix(self, end: int) -> int:
+        """仅检查新到达的采样。跨包的半个短窗要等补齐后再排除。"""
+        size = max(1, self.sample_rate // 200)
+        start = self._quiet_samples
+        audio = np.frombuffer(self._buffer, dtype="<i2", count=end - start, offset=start * PCM16_SAMPLE_WIDTH_BYTES)
+        complete = len(audio) // size * size
+        if complete:
+            peaks = np.abs(audio[:complete].reshape(-1, size), dtype=np.int32)
+            active = (peaks.max(axis=1) >= _QUIET_PEAK) | (peaks.mean(axis=1) >= _QUIET_MEAN)
+            if active.any():
+                return start + int(active.argmax()) * size
+            self._quiet_samples += complete
+        if len(audio) > complete:
+            tail = np.abs(audio[complete:], dtype=np.int32)
+            if tail.max() >= _QUIET_PEAK or tail.mean() >= _QUIET_MEAN:
+                return start + complete
+        return end
+
+    def _safe_trim(self, reserve_ms: float) -> int:
+        """仅在安静区域找接近零的切点，不淡入、不重采样，也不跨过微弱的辅音。"""
+        assert self.voice_start_sample is not None
+        attack = self._quiet_prefix(self.voice_start_sample)
+        keep = math.ceil(self.sample_rate * max(0.0, reserve_ms) / 1000)
+        limit = min(
+            attack - math.ceil(self.sample_rate * _ATTACK_GUARD_MS / 1000),
+            len(self._buffer) // PCM16_SAMPLE_WIDTH_BYTES - keep,
+        )
+        if limit <= 0:
+            return 0
+        audio = np.frombuffer(self._buffer, dtype="<i2", count=limit + 1)
+        window = audio[::-1][:max(1, self.sample_rate // 1000)]
+        return limit - int(np.abs(window, dtype=np.int32).argmin())
+
+    def _release(self, voice_start_byte: int, reserve_ms: float) -> list[bytes]:
         self.voice_start_sample = voice_start_byte // PCM16_SAMPLE_WIDTH_BYTES
+        if self.adaptive:
+            start_byte = self._safe_trim(reserve_ms) * PCM16_SAMPLE_WIDTH_BYTES
+        else:
+            start_byte = max(0, voice_start_byte - self._max_preserved_bytes)
+        self.trimmed_samples = start_byte // PCM16_SAMPLE_WIDTH_BYTES
 
-        # 首响很快出现时保留原始起音；只有超过预算的长静音才裁掉更早部分。
-        start_byte = 0
-        if voice_start_byte > self._max_preserved_bytes:
-            start_byte = voice_start_byte - self._max_preserved_bytes
-
-        released = self._buffer[start_byte:]
+        released = bytes(memoryview(self._buffer)[start_byte:])
         logger.info(
             "TTS 首响门控释放音频 sample_rate=%s threshold=%.2f frame_ms=%.2f "
             "voice_input_chunk_index=%s "
@@ -99,7 +171,10 @@ class LeadingSilenceGate:
             self._bytes_to_ms(len(self._buffer)),
             self._bytes_to_ms(len(released)),
         )
-        self._buffer = b""
+        if self._tracking_from is not None:
+            self._drop_scanned()
+        else:
+            self._buffer.clear()
         self._scan_offset_bytes = 0
         self.completed = True
         return [released] if released else []
@@ -112,9 +187,17 @@ class LeadingSilenceGate:
         """
 
         if self.completed:
+            self._tracking_from = None
+            self._buffer.clear()
             return []
 
-        # 整轮没有检测到首响时，静音缓存没有播放价值，直接丢弃以避免拖慢状态机。
+        if self.adaptive and self._buffer:
+            # 短促应答、轻声和不足一个检测窗口的尾包也可能有语音。
+            samples = len(self._buffer) // PCM16_SAMPLE_WIDTH_BYTES
+            weak = self._quiet_prefix(samples)
+            if weak < samples:
+                return self._release(weak * PCM16_SAMPLE_WIDTH_BYTES, 0.0)
+
         logger.info(
             "TTS 首响门控未检测到非静音，丢弃缓存 sample_rate=%s threshold=%.2f frame_ms=%.2f "
             "input_chunk_count=%s discarded_ms=%.2f",
@@ -124,7 +207,7 @@ class LeadingSilenceGate:
             self._input_chunk_count,
             self._bytes_to_ms(len(self._buffer)),
         )
-        self._buffer = b""
+        self._buffer.clear()
         self._scan_offset_bytes = 0
         self.completed = True
         return []

@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from companion.audio.providers.base import TtsChunk
+from companion.audio.leading_silence_gate import LeadingSilenceGate
 from companion.audio.apple.pace import Pace, pause_allowance, spoken_budget
 from companion.audio.streamvox_engine import check_moss_backend, restore_confirmed_voice, streamvox_device
 from companion.audio.streamvox_inference_options import (
@@ -169,6 +170,57 @@ class _MacPlaybackStart:
     stable_history: bool = False
     pause_allowance_ms: float = 0.0
     breeze_limits: tuple[float, float | None] = (0.0, None)
+    packet_schedule_ms: tuple[float, ...] = ()
+    faster_than_estimate: bool = False
+
+    def _qwen_reserve(self, count: int, ratio: float) -> float:
+        """预计从当前包到第一次稳态长包所需的播放余量，已到达的包不重复扣除。"""
+        plan = self.packet_schedule_ms or (160.0, 160.0, 320.0)
+        remaining = plan[count:] or plan[-1:]
+        before = needed = 0.0
+        # 在最近一轮接近播放速度时，为波动预留至多半包。
+        jitter = min(0.5, max(0.0, (max(self.initial_rtf, self.previous_rtf, ratio) - 0.68) * 3))
+        for duration in remaining:
+            needed = max(needed, (before + duration) * ratio - before + max(24.0, duration * jitter))
+            before += duration
+        return needed
+
+    def onset_reserve_ms(self, count: int, total_ms: float, decode_ms: float) -> float:
+        """首响前可裁掉的部分必须是下一包到达前用不到的音频。"""
+        qwen = self.model.startswith("qwen3-tts-")
+        moss = self.model == "moss-tts-nano-onnx"
+        if not (qwen or moss or self.model == "voxcpm2-gguf"):
+            # 持续慢于播放的模型需要完整起播余量。
+            return total_ms
+        if count > 1 and total_ms > self.first_ms:
+            ratio = decode_ms / (total_ms - self.first_ms)
+        else:
+            ratio = self.initial_rtf + 0.08
+        ratio = max(0.14 if moss else 0.47, ratio, min(self.previous_rtf, ratio + 0.15))
+        if ratio >= 0.95:
+            return total_ms
+        if qwen:
+            if count == 1:
+                return total_ms
+            if not self.packet_schedule_ms and count >= 3:
+                # 旧版较早进入稳态。首个长包可能伴随一次额外的调度等待。
+                return min(total_ms, 336.0)
+            floor = 0.54 if self.packet_schedule_ms and self.model.endswith("0.6b-gguf") else 0.72
+            return min(total_ms, self._qwen_reserve(count, max(floor, ratio)))
+        if moss:
+            wait = max(160 * ratio, 480 * ratio - 160) if count == 1 else 320 * ratio
+            return min(total_ms, wait + 24)
+        # VoxCPM2 的第二包能反映实际扩散耗时。负载平稳时再留 40 ms，
+        # 长前缀、首次加载较慢或先前出现过欠载时保留一整包。
+        if (
+            count == 2
+            and 0 < self.initial_rtf < 0.6
+            and ratio < 0.65
+            and self.previous_rtf < 0.7
+            and not self.previous_deficit_ms
+        ):
+            return min(total_ms, 160 * ratio + 40)
+        return min(total_ms, 160.0)
 
     def _reserve_for_stream(
         self,
@@ -210,6 +262,14 @@ class _MacPlaybackStart:
             duration = max(duration, lower)
         remaining = max(0.0, duration - total_ms)
         protected = ratio + (0.06 if ratio >= 0.92 else 0.03)
+        if self.model == "s2-pro-4b-gguf" and ratio > 1.5 and peak_interval is not None:
+            # 只补偿剩余音频的调度抖动。近期语速快且负载平稳时，已有的时长余量就足够。
+            if not self.faster_than_estimate or peak_interval > 1.2 * ratio:
+                jitter = min(0.1, max(0.0, peak_interval - ratio))
+                protected += min(jitter, next_ms * ratio / max(remaining, 1.0))
+        if breeze and ratio >= 1.2 and budget < 1600:
+            # 单字应答也可能带长气口和尾音。字数推断在这里经常低估。
+            remaining = max(remaining, 1600 - total_ms)
         if breeze and 0.93 <= ratio < 1.5:
             # 单帧 80 ms，接近实时的前几帧不能抵消后续的调度波动。
             # 只为尚未生成的部分预留余量，较长句段最多多计两个百分点。
@@ -236,7 +296,18 @@ class _MacPlaybackStart:
 
     def needs_buffer(self) -> bool:
         if self.model.startswith("qwen3-tts-"):
-            # 两个 160 ms 包之后才进入稳态。一次性的长预填充无需反复补偿。
+            if self.estimated_ms >= 8000 or (self.estimated_ms >= 4000 and self.initial_rtf >= 0.5):
+                return True
+            # SDK 提供连续短包时，按到达首个长包前的累计供音量判断。
+            if (
+                self.packet_schedule_ms
+                and 0 < self.initial_rtf < 0.73
+                and self.previous_rtf < 0.85
+                and self.startup_ms < 1.12 * self.first_ms
+                and (self.previous_deficit_ms or 0.0) < 16
+                and self._qwen_reserve(1, max(self.initial_rtf + 0.14, self.previous_rtf)) <= self.first_ms
+            ):
+                return False
             if 0.0 < self.initial_rtf < 0.50 and self.previous_rtf < 0.54 and not self.previous_deficit_ms:
                 return False
             return (
@@ -260,7 +331,10 @@ class _MacPlaybackStart:
             )
         if self.model == "voxcpm2-gguf":
             # 预填充较长，真正应该预警的是扣除预填充后单块的扩散和解码成本。
-            return self.initial_rtf >= 0.8 or self.previous_rtf >= 0.97 or self.startup_ms >= 3 * self.first_ms
+            return (
+                self.initial_rtf >= 0.8 or self.previous_rtf >= 0.97 or self.startup_ms >= 3 * self.first_ms
+                or (self.estimated_ms >= 4000 and self.initial_rtf >= 0.5 and self.previous_rtf >= 0.55)
+            )
         # 语义预填充是一次性开销。Breeze 首包只需做一次主干增量计算，
         # 因此需要在用时超过首包长度时较早观察第二包。
         is_s2 = self.model == "s2-pro-4b-gguf"
@@ -290,9 +364,28 @@ class _MacPlaybackStart:
         # 将上一句与首包的测量各视为一次观测，随新包到达逐渐降低其影响。
         ratio = decode_ms / (total_ms - self.first_ms)
         if self.model.startswith("qwen3-tts-"):
+            if (
+                self.packet_schedule_ms
+                and ratio < 0.93
+                and self.previous_rtf < 0.95
+                and (peak_interval or 0.0) <= 1.0
+                and total_ms >= self._qwen_reserve(count, max(ratio, self.previous_rtf))
+            ):
+                return True
+            if (
+                count == 2
+                and ratio < 0.86
+                and self.previous_rtf < 0.92
+                and self.initial_rtf < 0.8
+                and (self.previous_deficit_ms or 0.0) < 80
+                and total_ms >= self.onset_reserve_ms(count, total_ms, decode_ms) + 4
+            ):
+                return True
             return self._reserve_for_stream(count, ratio, total_ms, 320.0)
         if self.model == "s2-pro-4b-gguf" and self.first_ms < 70:
-            return count >= 3 and self._reserve_for_stream(count, ratio, total_ms, 4 * self.first_ms)
+            return count >= 3 and self._reserve_for_stream(
+                count, ratio, total_ms, 4 * self.first_ms, peak_interval=peak_interval
+            )
         if self.model == "breeze-tts-2-gguf" and self.first_ms <= 85:
             # 刚完成的两到三句都能跟上播放，而且本次实际到包间隔稳定，才缩短预留。
             # 不沿用上一轮的待播 PCM。等待不足两次测量、负载突变及长文本均保留原策略。
@@ -1040,12 +1133,24 @@ class StreamVoxTtsProvider:
 
         return begin(self._engine, start=time.perf_counter())
 
-    def stream_segment(self, text: str, generation_id: str) -> Iterable[TtsChunk]:
+    def stream_opening(
+        self, text: str, generation_id: str
+    ) -> tuple[LeadingSilenceGate | None, Iterable[TtsChunk]]:
+        """同一轮只在开头做一次静音检测。非原生路径沿用输出通道的门控。"""
+        gate = None
+        if sys.platform == "darwin" and getattr(self._engine, "actual_backends", {}).get("mlx"):
+            gate = LeadingSilenceGate(self._sample_rate, adaptive=True)
+        return gate, self.stream_segment(text, generation_id, leading_gate=gate)
+
+    def stream_segment(
+        self, text: str, generation_id: str, *, leading_gate: LeadingSilenceGate | None = None
+    ) -> Iterable[TtsChunk]:
         """把单段文本转换为流式 PCM16 音频块。
 
         Args:
             text: 当前待合成的文本句段。
             generation_id: 所属 generation 标识。
+            leading_gate: Apple 播放通道提供的首句门控。未提供时返回完整 PCM。
 
         Yields:
             当前句段对应的流式 TTS 音频块。
@@ -1110,6 +1215,26 @@ class StreamVoxTtsProvider:
             check_playback_rate = qwen_cpu or (
                 sys.platform == "darwin" and self.config.model in {"s2-pro-4b-gguf", "voxcpm2-gguf", "breeze-tts-2-gguf"}
             )
+
+            def prepare(
+                chunk: TtsChunk, now: float, queued_ms: float = 0.0, *, done: bool = False
+            ) -> TtsChunk | None:
+                """同批待发的块无需再次预留。只给已交付的 PCM 记播放余量。"""
+                nonlocal playout_until
+                if leading_gate is not None:
+                    reserve = 0.0
+                    if not leading_gate.completed and not done and start_policy is not None:
+                        decode = (now - segment_started_at) * 1000 - first_audio_elapsed_ms
+                        reserve = start_policy.onset_reserve_ms(audio_chunk_count, generated_ms, decode)
+                    parts = leading_gate.push(chunk.pcm16, reserve_ms=max(0.0, reserve - queued_ms))
+                    if not parts:
+                        return None
+                    if parts[0] is not chunk.pcm16:
+                        chunk = replace(chunk, pcm16=parts[0])
+                if apple_stream:
+                    playout_until = max(playout_until, now) + len(chunk.pcm16) / (2 * self._sample_rate)
+                return chunk
+
             for audio_chunk in stream:
                 chunk_received_at = time.perf_counter()
                 raw_chunk_index += 1
@@ -1144,8 +1269,12 @@ class StreamVoxTtsProvider:
                             initial_rtf=_initial_decode_rtf(self._engine, duration_ms),
                             previous_rtf=previous.decode_rtf if previous else 0.0,
                             previous_deficit_ms=previous.deficit_ms if previous else None,
+                            packet_schedule_ms=tuple(
+                                getattr(getattr(self._engine, "last_telemetry", None), "packet_schedule_ms", ())
+                            ),
                             estimated_ms=predicted_ms,
                             stable_history=pace.steady,
+                            faster_than_estimate=pace.faster_than_estimate,
                             breeze_limits=(
                                 pace.breeze_limits(text, pace_basis)
                                 if self.config.model == "breeze-tts-2-gguf"
@@ -1180,9 +1309,8 @@ class StreamVoxTtsProvider:
                     is_final=False,
                 )
                 if buffered is None:
-                    if apple_stream:
-                        playout_until = max(playout_until, chunk_received_at) + duration_ms / 1000
-                    yield chunk
+                    if (out := prepare(chunk, chunk_received_at)) is not None:
+                        yield out
                 else:
                     buffered.append(chunk)
                     buffered_ms += duration_ms
@@ -1214,19 +1342,30 @@ class StreamVoxTtsProvider:
                         # 原始 GGUF 路径持续过慢时保留整句保护，冷启动后恢复正常则立即交付。
                         ready_to_play = len(buffered) == 2 and decode_ms <= duration_ms
                     if ready_to_play:
-                        playout_until = max(playout_until, chunk_received_at) + buffered_ms / 1000
+                        queued_ms = buffered_ms
                         for ready in buffered:
                             if not self._is_generation_active(generation_id):
                                 return
-                            yield ready
+                            queued_ms -= len(ready.pcm16) * 500 / self._sample_rate
+                            if (out := prepare(ready, chunk_received_at, queued_ms)) is not None:
+                                yield out
                         buffered = None
 
             if buffered:
-                playout_until = max(playout_until, time.perf_counter()) + buffered_ms / 1000
+                end = time.perf_counter()
                 for chunk in buffered:
                     if not self._is_generation_active(generation_id):
                         return
-                    yield chunk
+                    if (out := prepare(chunk, end, done=True)) is not None:
+                        yield out
+
+            if leading_gate is not None and not leading_gate.completed and has_audio:
+                if not self._is_generation_active(generation_id):
+                    return
+                for tail in leading_gate.finish():
+                    final_audio = TtsChunk(generation_id, tail, self._sample_rate)
+                    if (out := prepare(final_audio, time.perf_counter(), done=True)) is not None:
+                        yield out
 
             segment_total_ms = (time.perf_counter() - segment_started_at) * 1000
             logger.info(

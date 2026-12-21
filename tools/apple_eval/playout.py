@@ -17,7 +17,7 @@ from companion.audio.leading_silence_gate import LeadingSilenceGate
 from companion.audio.providers.tts_provider import _MacPlaybackStart, _estimate_speech_ms
 
 
-def gated(path, record, start_ms):
+def gated(path, record, start_ms, *, policy=None, exhausted=False):
     """Replay one generation through the app's first-sound gate using the saved PCM16.
 
     A long leading pause is not all available as playout credit. Each sample
@@ -28,15 +28,20 @@ def gated(path, record, start_ms):
         if hashlib.file_digest(source, "sha256").hexdigest() != record["sha256"]:
             raise ValueError("Audio changed after measurement")
     rate = record["rate"]
-    gate = LeadingSilenceGate(sample_rate=rate)
+    gate = LeadingSilenceGate(sample_rate=rate, adaptive=policy is not None)
+    chunks = record["chunks"]
+    batch = [(t, n) for t, n in chunks if t <= start_ms]
+    batched_samples = sum(n for _, n in batch)
     start = None
     last = sent = seen = 0
+    onset_gap = 0.0
+    voice_sample = None
     with wave.open(str(path), "rb") as source:
         if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, rate):
             raise ValueError("Expected mono PCM16 at the measured rate")
         if sum(n for _, n in record["chunks"]) != source.getnframes():
             raise ValueError("Audio length does not match the packet trace")
-        for at, n in record["chunks"]:
+        for index, (at, n) in enumerate(chunks, 1):
             if n <= 0 or not np.isfinite(at) or at < last:
                 raise ValueError("Invalid packet trace")
             last = at
@@ -44,7 +49,15 @@ def gated(path, record, start_ms):
             if len(block) != n * 2:
                 raise ValueError("Truncated packet")
             seen += n
-            pieces = gate.push(block)
+            reserve = 0.0
+            if policy is not None and not gate.completed and not exhausted:
+                generated = max(batched_samples, seen)
+                reserve = policy.onset_reserve_ms(
+                    max(len(batch), index), generated * 1000 / rate, max(start_ms, at) - chunks[0][0]
+                ) - (generated - seen) * 1000 / rate
+            pieces = gate.push(block, reserve_ms=max(0.0, reserve))
+            if not pieces and index == len(chunks):
+                pieces = gate.finish()
             if not pieces:
                 continue
             if start is None:
@@ -52,6 +65,9 @@ def gated(path, record, start_ms):
                 start = max(at, start_ms)
                 minimum = at
             minimum = max(minimum, at - sent * 1000 / rate)
+            if voice_sample != gate.voice_start_sample:
+                voice_sample = gate.voice_start_sample
+                onset_gap = max(0.0, minimum - start)
             sent += sum(len(part) // 2 for part in pieces)
     if start is None:
         return None
@@ -59,7 +75,8 @@ def gated(path, record, start_ms):
     return dict(
         gate_open=gate_open,
         start=start,
-        audible=start + (gate.voice_start_sample - removed) * 1000 / rate,
+        audible=start + (gate.voice_start_sample - removed) * 1000 / rate + onset_gap,
+        onset_gap=onset_gap,
         trimmed=removed * 1000 / rate,
         minimum=minimum,
         remaining_late=max(0.0, minimum - start),
@@ -79,7 +96,7 @@ def gate_summary(rows):
     return result
 
 
-def replay(model, r, previous, *, adaptive=True, limits=True):
+def replay(model, r, previous, *, adaptive=True, limits=True, audio=None):
     chunks = r["chunks"]
     if not chunks:
         raise ValueError("Missing chunks")
@@ -99,12 +116,14 @@ def replay(model, r, previous, *, adaptive=True, limits=True):
         model,
         len(r["text"]),
         first_ms,
-        max(0.0, r["first_ms"] - r["prefill_ms"]) / first_ms,
+        max(0.0, r.get("initial_decode_ms", r["first_ms"] - r["prefill_ms"])) / first_ms,
         previous[0],
         t0,
         previous[1],
         predicted_ms,
+        packet_schedule_ms=tuple(r.get("packet_schedule_ms", ())),
         stable_history=adaptive and pace.steady,
+        faster_than_estimate=adaptive and pace.faster_than_estimate,
         breeze_limits=(
             pace.breeze_limits(r["text"], basis) if limits and model == "breeze-tts-2-gguf" else (0.0, None)
         ),
@@ -127,11 +146,12 @@ def replay(model, r, previous, *, adaptive=True, limits=True):
         last = at
         if i and start is None and policy.ready(i + 1, at - t0, amount, latest, peak_interval=peak_interval):
             start = at
-    if start is None:
+    exhausted = start is None
+    if exhausted:
         start = chunks[-1][0]
     after = amount - first_ms
     last = (0.0, None) if after < 500 else ((chunks[-1][0] - t0) / after, required - t0)
-    return dict(
+    result = dict(
         first=t0,
         start=start,
         buffer=start - t0,
@@ -139,10 +159,19 @@ def replay(model, r, previous, *, adaptive=True, limits=True):
         raw_late=required - t0,
         remaining_late=max(0.0, required - start),
         audio_ms=amount,
-    ), (
+    )
+    until = max(required, start) + amount
+    if audio is not None:
+        gate = gated(audio, r, start, policy=policy, exhausted=exhausted)
+        result["gate"] = gate
+        # Match the provider's playback credit when expiring cross-turn pace history.
+        until = 0.0 if gate is None else (
+            gate["start"] + gate["remaining_late"] + amount - gate["trimmed"]
+        )
+    return result, (
         *last,
         pace.observe(basis, amount).record_delivery(*last),
-        r.get("unix", 0.0) + (max(required, start) + amount) / 1000,
+        r.get("unix", 0.0) + until / 1000,
     )
 
 
@@ -210,9 +239,10 @@ def summarize(root, *, adaptive=True, with_gate=False, orders=0):
         if context != session:
             session = context
             prev = (0.0, None)
-        row, prev = replay(sessions[str(s)], r, prev, adaptive=adaptive)
-        if with_gate:
-            row["gate"] = gated(root / (name + ".wav"), r, row["start"])
+        row, prev = replay(
+            sessions[str(s)], r, prev, adaptive=adaptive,
+            audio=root / (name + ".wav") if with_gate else None,
+        )
         results.append(dict(case=name, **row))
     if not results:
         raise ValueError(f"Missing runs in {root.name}")

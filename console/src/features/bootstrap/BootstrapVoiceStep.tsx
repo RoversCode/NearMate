@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ConversationReadiness } from "./ConversationReadiness";
+import { ConversationReadiness, ConversationRule } from "./ConversationReadiness";
 import { TtsTaskProgress, formatTtsBytes, getTtsFailureGuidance } from "./TtsTaskProgress";
 import type { useTtsSetupController } from "./useTtsSetupController";
 
@@ -98,6 +98,7 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
               );
             })}
           </fieldset>
+          {models.some(item => item.realtime) && <ConversationRule />}
           <p className="text-sm leading-6 text-muted-foreground">
             {isMac
               ? "在 Mac 上可以先试听 MOSS 和 Qwen3-TTS 0.6B。选择模型后，试听满意再确认。"

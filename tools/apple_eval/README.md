@@ -1,6 +1,6 @@
 # NearMate 在 Apple Silicon 上的语音对照
 
-这一组命令只供开发和复测。安装版直接加载签名包里的声学编码器和 Metal 语言模型。复测环境需要匹配版本的 [StreamVox 3.1.1 源码](https://github.com/RoversCode/StreamVox/tree/v3.1.1) 和 NearMate 的开发依赖。原始录音、转写、逐句记录和盲听材料只在本地保存。发布前单独检查使用条件。
+这一组命令只供开发和复测。安装版直接加载签名包里的声学编码器和 Metal 语言模型。复测环境需要匹配版本的 [StreamVox 3.1.2 源码](https://github.com/RoversCode/StreamVox/tree/v3.1.2) 和 NearMate 的开发依赖。原始录音、转写、逐句记录和盲听材料只在本地保存。发布前单独检查使用条件。
 
 [识别、内存与轮次检测实测结果](RESULTS.md)
 
@@ -103,7 +103,7 @@ python tools/apple_eval/transcribe.py --reader study --model "$UNIVERSAL" \
 
 指定 `--chinese` 或 `--english-only` 可分别追加语言对照，输出到独立的 `asr-zh` 和 `asr-en` 目录。原实验使用 GGUF 和回合结束标记。新运行省略 `--reader` 时采用官方双终点。缓存会检查模型、语言和终止策略。请把跨读者、跨语种的差异和实际音频对照阅读。
 
-语气、声纹、波形、功耗、分包和盲听的命令见 [StreamVox 测试手册](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/apple-evaluation.md)。playout.py 根据真实分包时间重放 NearMate 的估时和缓冲策略，不能代表实体声卡延迟。turns.py 使用同样的测试音频和标注对照轮次检测器，仅报告分数和阈值判断差异。
+语气、声纹、波形、功耗、分包和盲听的命令见 [StreamVox 测试手册](https://github.com/RoversCode/StreamVox/blob/v3.1.2/docs/apple-evaluation.md)。playout.py 根据真实分包时间重放 NearMate 的估时和缓冲策略，不能代表实体声卡延迟。turns.py 使用同样的测试音频和标注对照轮次检测器，仅报告分数和阈值判断差异。
 
 
 ### 起播和首响
@@ -115,7 +115,7 @@ python tools/apple_eval/playout.py --with-gate --out "$CACHE/playout" "$RUN/cand
 python tools/apple_eval/playout.py --with-gate --orders 64 --out "$CACHE/playout" "$RUN/breeze"
 ~~~
 
-每条语音从首个非空音频包算起。播放缓冲依据文本时长估计、历史语速和实际到包间隔决定何时放行，不使用将来的分包信息。预计首响按真实的 10 毫秒静音检测窗口计算，并扣掉门控丢弃的前导静音。没有检测到人声的样本单列。录音量化采用四舍五入，实际应用转为 PCM16 时向零截断，接近检测阈值的帧可能受此影响。理论最短无缺口起播时刻仅用于事后对照。
+每条语音从提交文本时算起。播放缓冲依据文本时长估计、历史语速和实际到包间隔决定何时放行，不使用将来的分包信息。3.1.2 起还会读取首包时的预填充数据和计划分包时长。播放器先用 5 毫秒窗口保护微弱声音，保持至少 16 毫秒的起音余量，在接近零的采样点起播。开头本来更短时完整保留。预计首响继续按原始 10 毫秒检测窗口计算，计入达到正常音量前的播放等待和供音缺口。被裁掉的静音不计入播放余量。旧记录缺少分包计划时走兼容估计。没有检测到人声的样本单列。录音量化采用四舍五入，实际应用转为 PCM16 时向零截断，接近检测阈值的帧可能受此影响。理论最短无缺口起播时刻仅用于事后对照。
 
 换序实验按进程和说话人分组，固定随机种子 620190。在同一组里打乱整句顺序，每次播放结束后留出半秒，重算语速历史。对照使用相同缓冲逻辑，关闭 Breeze 的长短句保护范围。统计的是同一批录音被重复回放时出现缺口的次数。这些重放不会增加独立样本量，也无法覆盖实际通话时所有资源争用。
 
