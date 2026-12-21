@@ -16,22 +16,24 @@
 
 ### 安装或升级原生模型
 
-NearMate 使用 [StreamVox 3.1.1](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.1)。安装版已包含语音识别、说话结束检测、唤醒和声纹模型。合成模型按需下载，平时只需要安装实际使用的几款。
+NearMate 使用 [StreamVox 3.1.2](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.2)。安装版已包含语音识别、说话结束检测、唤醒和声纹模型。合成模型按需下载，平时只需要安装实际使用的几款。
 
 在原生 arm64 进程中，SDK 会检测 Metal、统一内存与可用的矩阵指令，并同 NearMate 的版本清单一起选择检查点。下载后先核对文件大小与 SHA-256，再切换到完整目录。重复安装可直接校验本机文件，下载中断后可以继续。MLX 检查点已经离线转换，加载时无需校准或重新量化。
 
 - **MOSS** 沿用 `moss-tts-nano-onnx` 这个兼容标识。原生版本在 Metal 上运行全局、局部模型、16 路音频头以及编解码器。运行状态的 `engine_mode` 为 `mlx`，`actual_backends.mlx` 列出各阶段，此时没有 llama.cpp 或 ONNX 会话也属于正常情况。
 - **MOSS 结束保护** 位于角色卡语音设置。默认使用原始结束采样。若同一角色偶尔说到一半停止，或句尾拖了很久，可以在 Mac 原生音色克隆模式开启保护，再用相同文本试听。它会根据几帧连续的结束概率调整停句时机，可能影响长停顿。使用续说或关闭采样时，请选择原始结束采样。新版模型还修正了用户回合的起始标记，旧音色可以继续用。
 - **已有安装** 如果模型清单、角色设置、参考录音和已确认的音色匹配，仍可继续使用通用模型。升级权重前先退出正在合成的进程。在「语音与音色」中选择「升级并试听 Mac 版」，按提示试听和确认。保留原始素材和音色缓存。跨后端合成时，语气和发音细节可能发生变化。
-- **更换设备或回退** 不满足硬件要求时，SDK 可使用通用权重。已有自定义适配器时请先查阅 [StreamVox 兼容性说明](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/macos.md)。如需回退，请保留角色目录并使用匹配的安装版和模型清单，将对应版本的完整模型放回原位置。勿从两种模型中手工拼装文件。
+- **更换设备或回退** 不满足硬件要求时，SDK 可使用通用权重。已有自定义适配器时请先查阅 [StreamVox 兼容性说明](https://github.com/RoversCode/StreamVox/blob/v3.1.2/docs/macos.md)。如需回退，请保留角色目录并使用匹配的安装版和模型清单，将对应版本的完整模型放回原位置。勿从两种模型中手工拼装文件。
 
 ### 如何读实时对话判断
 
 在「语音与音色」查看每个原生检查点的播放表现。热首包从请求开始算到预热后的引擎交付第一块音频。首响计入播放缓冲和保留的前导静音，估算用户能听见声音的时间，不含对话模型和声卡延迟。RTF 为合成用时除以生成音频时长。
 
-界面标注「支持实时对话」需要同时满足 RTF 小于 1、首响中位数不超过 500 毫秒、播放缺口超过 80 毫秒的句子占比不超过 5%。任一项未达标就显示「不支持实时对话」。这只影响提示，不会换模型、改语速或减少推理步骤。
+持续 RTF 小于 1，且供音缺口超过 80 毫秒的句子占比不超过 5%，即显示「支持实时对话」。预计首响单列中位数。首响快慢不影响这个标签。每个句段按已交付的音频和下一包到达时间计算供音缺口，同一句只计一次。这个判断只影响提示，不会换模型、改语速或减少推理步骤。
 
-首屏使用固定权重在 Apple M5、16 GB 统一内存上的[参考数据](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/apple-results.md)。MOSS 和 Qwen3-TTS 0.6B 在该组达标。Qwen3-TTS 1.7B 和 VoxCPM2 的持续速度快于播放，但首响较晚。音色、句子、可用内存和同时运行的程序都会影响实际表现。
+首屏使用固定权重在 Apple M5、16 GB 统一内存上的[参考数据](tools/apple_eval/RESULTS.md)。MOSS、Qwen3-TTS 0.6B 和 1.7B、VoxCPM2 在本次测量中均支持实时对话。Breeze 和 S2-Pro 的持续合成比播放慢，需要预留较长缓冲。音色、句子、可用内存和同时运行的程序都会影响实际表现。
+
+原生合成只在每轮回答开头清理安静的前缀。检测到微弱辅音、气声或瞬态时，会保留它们和起音前的保护区。只有后续音频供应得上时才缩短静音。连续句段保留原始停顿。Qwen 的因果声码器默认先交付六个 160 毫秒短包，再切换到 320 毫秒。程序按实际到包时间调整缓冲，已裁掉的静音不会计入待播放时长。
 
 模型库会用当前可用统一内存与未加载模型的运行参考值比较，余量较低时给出提示。旧模型释放后，可用量还会变化。应用不会因为瞬时余量不足就改用低位量化。16 GB M5 同时运行其他高内存程序时，S2-Pro 和 Breeze 曾在语音输入后的回合等待三十多秒。可查看[双向通话与内存压力记录](tools/apple_eval/RESULTS.md#nearmate-双向语音回环)。
 
@@ -46,7 +48,7 @@ NearMate 使用 [StreamVox 3.1.1](https://github.com/RoversCode/StreamVox/releas
 - **S2-Pro** 对应 4B 版，Mac 版约 6.78 GiB，输出为 44.1 kHz。旧版音色首次在新后端使用时，会根据已确认的参考录音重建音色并预热前缀。
 - **Breeze TTS 2** Mac 版约 5.86 GiB，输出为 24 kHz。可在角色卡的「模型专属推理参数（JSON）」填写 `{"instruction":"放慢语速，温和地说话"}`。平时留空即可。可用 `[笑]`、`[叹气]`，避免在不需要表演时频繁使用标记。启用双分支语气引导会增加计算量。
 - 首次加载会校验权重、准备推理图并预热。首包时间短也可能需要缓冲。在 16 GB 的 M5 上，S2-Pro 和 Breeze 的持续合成速度都低于播放速度，建议提前合成。平时可以在语音与音色页面切换模型，合成期间仍可打断。切换模型需要重新加载。
-- 两款模型的使用条件见 [StreamVox 模型许可表](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/model-licenses.md) 和各自模型目录中的许可文件。Breeze 的语气参数可参考 [StreamVox 官方说明](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/models/breeze-tts-2.md)。
+- 两款模型的使用条件见 [StreamVox 模型许可表](https://github.com/RoversCode/StreamVox/blob/v3.1.2/docs/model-licenses.md) 和各自模型目录中的许可文件。Breeze 的语气参数可参考 [StreamVox 官方说明](https://github.com/RoversCode/StreamVox/blob/v3.1.2/docs/models/breeze-tts-2.md)。
 
 **Built with Fish Audio**。S2-Pro 适用 [Fish Audio Research License](https://huggingface.co/fishaudio/s2-pro/blob/1de9996b6be38b745688de084d87a5633f714e4e/LICENSE.md)。
 
@@ -110,7 +112,7 @@ open dist/macos-arm64/NearMate.app
 - `macos:build` 可以单独生成应用。加上 `--all-voices` 会先检查已安装的六套合成模型，复用验证通过的本机文件。缺少 Mac 权重时直接下载到当前用户的默认目录，不会额外下载一份到源码目录。移动应用到另一台 Mac 时，需在目标机器另外准备这些模型。
 - 六套原生合成权重合计约 20.14 GiB，实时输入资源约 2.2 GiB。应用本身约 3.9 GiB，包含输入模型。构建和下载期间还需要依赖与临时空间。在支持写时复制的 APFS 卷上优先克隆已校验文件。升级前请备份有改动的文件。安装器会替换旧版的模型权重。
 - 构建过程会用本机临时签名并验证完整性，适用于本机使用。公开发行需另行处理 Developer ID 签名、公证和相关组件再分发条件。
-- Apple Silicon 使用 [StreamVox 3.1.1 的原生 wheel](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.1)，包含 [llama.cpp b8683](https://github.com/ggml-org/llama.cpp/releases/tag/b8683) 的 Metal 库。`uv.lock` 固定安装包和摘要。文本断句的可选 SME 算子在 [installer/macos/turn](installer/macos/turn) 单独构建。
+- Apple Silicon 使用 [StreamVox 3.1.2 的原生 wheel](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.2)，包含 [llama.cpp b8683](https://github.com/ggml-org/llama.cpp/releases/tag/b8683) 的 Metal 库。`uv.lock` 固定安装包和摘要。文本断句的可选 SME 算子在 [installer/macos/turn](installer/macos/turn) 单独构建。
 
 ## 本机性能与音质检查
 
@@ -121,7 +123,7 @@ open dist/macos-arm64/NearMate.app
 - **首包** 从提交文本到收到第一块有效 PCM。起音还要考虑播放器缓冲、识别、对话服务和声卡的等待。
 - **实时率** 用合成耗时除以生成音频的实际时长。大于 1 时，长句通常需要先缓存足够的音频。开始播放后程序保持原采样率和语速。
 - **识别与起播** 见 [904 条录音与轮次检测结果](tools/apple_eval/RESULTS.md) 和 [本地复测命令](tools/apple_eval/README.md)。每轮开头会检查前导静音。复测时可分别查看首包、缓冲放行、预计首响和静音处理后仍然存在的播放缺口。
-- **复测依据** 见 [3.1 的语音评测与盲听方法](https://github.com/RoversCode/StreamVox/blob/v3.1.1/docs/apple-evaluation.md)。[3.0 的历史性能记录](https://github.com/RoversCode/NearMate/blob/14b5a2a/MACOS.md)采用原来的模型路径、输入和精度设置，不能代表本版。
+- **复测依据** 见 [3.1 的语音评测与盲听方法](https://github.com/RoversCode/StreamVox/blob/v3.1.2/docs/apple-evaluation.md)。[3.0 的历史性能记录](https://github.com/RoversCode/NearMate/blob/14b5a2a/MACOS.md)采用原来的模型路径、输入和精度设置，不能代表本版。
 
 ### 桌面与重启
 

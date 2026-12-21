@@ -34,7 +34,7 @@ def test_model_revision_and_machine_bound_reporting(sample, monkeypatch):
 
 def test_real_first_sound_and_uncovered_audio_supersede_a_reference(sample):
     c, pin, engine = sample
-    gate = SimpleNamespace(voice_start_sample=6500, max_preserved_silence_ms=200)
+    gate = SimpleNamespace(voice_start_sample=6500, trimmed_samples=3300)
     for _ in range(3):
         assert c.assessment(pin)["source"] == "reference"
         turn = c.begin(engine, start=1.0)
@@ -55,7 +55,7 @@ def test_real_first_sound_and_uncovered_audio_supersede_a_reference(sample):
 
 def test_no_measurement_from_cancelled_silent_or_non_metal_playback(sample):
     c, pin, engine = sample
-    gate = SimpleNamespace(voice_start_sample=0, max_preserved_silence_ms=200)
+    gate = SimpleNamespace(voice_start_sample=0, trimmed_samples=0)
     for _ in range(4):
         turn = c.begin(engine, start=1.0)
         turn.observe(1.05, 96000, 16000, gate)
@@ -75,6 +75,9 @@ def test_published_apple_tts_models_have_bound_timings(monkeypatch):
     assert len(models) == len(c.REFERENCE) == 6
     assert all(v and v["hot_packet_ms"] > 0 and v["source"] == "reference" for v in models.values())
     assert models["moss-tts-nano-onnx"]["supported"]
+    assert models["qwen3-tts-clone-0.6b-gguf"]["supported"]
+    assert models["qwen3-tts-clone-1.7b-gguf"]["supported"]
+    assert models["voxcpm2-gguf"]["supported"]
     assert not models["s2-pro-4b-gguf"]["supported"]
     assert not models["breeze-tts-2-gguf"]["supported"]
 
@@ -86,7 +89,7 @@ def test_audio_worker_measurement_crosses_bridge_once_and_stays_private(sample):
     from companion.realtime.assistant_process_bridge import AssistantProcessBridge
 
     c, pin, engine = sample
-    gate = SimpleNamespace(voice_start_sample=0, max_preserved_silence_ms=200)
+    gate = SimpleNamespace(voice_start_sample=0, trimmed_samples=0)
     events = []
     for _ in range(3):
         turn = c.begin(engine, 1.0)
@@ -107,7 +110,8 @@ def test_audio_worker_measurement_crosses_bridge_once_and_stays_private(sample):
     assert bridge.event_queue.empty()
     assert c.assessment(pin)["samples"] == 3
     assert c.assessment(pin)["source"] == "session"
-    assert not c.assessment(pin)["supported"]
+    assert c.assessment(pin)["onset_ms"] == 550
+    assert c.assessment(pin)["supported"]
 
 
 def test_memory_notice_uses_live_estimate_without_switching_models(sample):

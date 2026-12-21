@@ -73,6 +73,11 @@ class Pace:
     deliveries: tuple[tuple[float, float], ...] = ()
 
     @property
+    def faster_than_estimate(self) -> bool:
+        """只有同一音色最近几段都短于字面时长时，才认为估计已有余量。"""
+        return len(self.ratios) >= 2 and max(self.ratios[-3:]) < 1.0
+
+    @property
     def steady(self) -> bool:
         """Only trust consecutive complete streams that almost kept up without buffering."""
         return len(self.deliveries) >= 2 and all(

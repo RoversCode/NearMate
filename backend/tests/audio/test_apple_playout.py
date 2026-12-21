@@ -67,6 +67,20 @@ def test_missing_signal_and_waveform_length_mismatch_are_not_fast_audio(tmp_path
         run(file, record, 62)
 
 
+def test_replay_uses_emitted_duration_and_tracks_sound_after_a_weak_first_packet(tmp_path):
+    run = runpy.run_path(str(ROOT / "playout.py"))["replay"]
+    # Quiet lead, audible breath, short pause, then the original normal-volume threshold.
+    data = np.r_[np.zeros(1600), np.full(1600, 33), np.zeros(1600), np.full(6400, 1300)]
+    path, record = sample(tmp_path, data, [(22, 3200), (72, 4000), (131, 4000)])
+    record.update(text="第一次。", first_ms=22, prefill_ms=8, unix=10)
+    row, history = run("moss-tts-nano-onnx", record, (0.0, None), audio=path)
+    gate = row["gate"]
+    assert gate["start"] == 22 and gate["remaining_late"] == 0
+    assert 0 < gate["trimmed"] < 100
+    assert gate["audible"] == pytest.approx(22 + 300 - gate["trimmed"])
+    assert history[-1] == pytest.approx(10 + (22 + 700 - gate["trimmed"]) / 1000)
+
+
 def test_permutations_keep_the_same_speaker_history_and_match_the_seed():
     shuffle = runpy.run_path(str(ROOT / "playout.py"))["stress_orders"]
     samples = []

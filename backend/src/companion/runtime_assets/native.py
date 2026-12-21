@@ -32,13 +32,13 @@ def prepare_native_runtime(
     try:
         sdk_version = version("streamvox")
     except PackageNotFoundError:
-        raise RuntimeError("缺少公开固定 StreamVox 3.1.1，请先安装项目依赖") from None
-    if sdk_version != "3.1.1":
-        raise ValueError("ASR 原生库必须来自公开固定 StreamVox 3.1.1 wheel")
+        raise RuntimeError("缺少公开固定 StreamVox 3.1.2，请先安装项目依赖") from None
+    if sdk_version != "3.1.2":
+        raise ValueError("ASR 原生库必须来自公开固定 StreamVox 3.1.2 wheel")
     try:
         from streamvox import native_assets
     except ImportError:
-        raise RuntimeError("StreamVox 3.1.1 原生资源模块不可用，请修复项目依赖") from None
+        raise RuntimeError("StreamVox 3.1.2 原生资源模块不可用，请修复项目依赖") from None
 
     source_root = Path(native_assets.__file__).resolve().parent / "bin"
     assert_no_reparse_points(source_root)
@@ -63,7 +63,7 @@ def prepare_native_runtime(
             source = safe_asset_path(source_root, name)
             verify_asset(source, source.stat().st_size, digest, is_cancelled=is_cancelled)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        raise RuntimeError("StreamVox 3.1.1 原生资源不完整或摘要错误，请修复项目依赖") from None
+        raise RuntimeError("StreamVox 3.1.2 原生资源不完整或摘要错误，请修复项目依赖") from None
 
     manifest_bytes = manifest.read_bytes()
     expected[manifest.name] = hashlib.sha256(manifest_bytes).hexdigest()

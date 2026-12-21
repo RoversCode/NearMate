@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { InlineBanner } from "@/components/ui/InlineBanner";
 import type { BootstrapStatus } from "../../api/contracts/bootstrap";
+import { ConversationRule } from "./ConversationReadiness";
 import { TtsExecutionPanel } from "./TtsExecutionPanel";
 import { TtsModelLibrary } from "./TtsModelLibrary";
 import { TtsTaskProgress, getTtsFailureGuidance } from "./TtsTaskProgress";
@@ -99,11 +100,13 @@ export function TtsSetupPanel({ baseUrl, status, onStatusChange }: TtsSetupPanel
             onPrepare={startModelPreparation}
           />
           {models.some(model => model.realtime) && (
-            <p className="text-xs leading-5 text-muted-foreground">
-              支持实时对话要求持续 RTF 低于 1、首响中位数不超过 500 ms，且播放缺口超过 80 ms 的句子占比不超过 5%。
-              热首包是引擎预热后返回首块音频的时间。首响从开始合成算到预计听见声音，不含大模型等待和声卡延迟。最近 12 个完整开头句段中，
-              满 3 段且合计至少 6 秒后，刷新可查看本次会话的结果。
-            </p>
+            <div className="space-y-1 text-xs leading-5 text-muted-foreground">
+              <ConversationRule />
+              <p>
+                热首包是引擎预热后返回首块音频的时间。最近 12 个完整开头句段中，
+                满 3 段且合计至少 6 秒后，刷新可查看本次会话的结果。
+              </p>
+            </div>
           )}
           {!configurationMatches && controller.configuration !== null ? (
             <p className="text-xs text-warning" role="status">

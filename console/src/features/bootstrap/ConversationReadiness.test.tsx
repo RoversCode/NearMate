@@ -15,6 +15,9 @@ function catalog(result: unknown) {
 describe("语音模型实时对话判断", () => {
   it.each([
     [reference, "支持实时对话", "同型号实测", "0.45"],
+    [{ ...reference, onset_ms: 962, rtf: 0.704 }, "支持实时对话", "同型号实测", "0.70"],
+    [{ ...reference, onset_ms: 90, rtf: 0.86, interruptions: 3, supported: false },
+      "不支持实时对话", "同型号实测", "0.86"],
     [{ ...reference, source: "session", supported: false, rtf: 1.3, interruptions: 2 },
       "不支持实时对话", "本次会话", "1.30"],
     [{ ...reference, same_hardware: false }, "支持实时对话", "参考机", "0.45"]
@@ -25,7 +28,7 @@ describe("语音模型实时对话判断", () => {
     expect(measured.getByText(label)).toBeTruthy();
     expect(measured.getByText(new RegExp(origin))).toBeTruthy();
     expect(measured.getByText(new RegExp("RTF " + speed))).toBeTruthy();
-    expect(measured.getByText(/首响 251 ms/)).toBeTruthy();
+    expect(measured.getByText("预计首响 " + reading.onset_ms + " ms")).toBeTruthy();
     if (reading.source === "reference") expect(measured.getByText(/热首包 83 ms/)).toBeTruthy();
     expect(measured.getByText(/内存紧张时首响可能变慢/)).toBeTruthy();
     const unknown = within(screen.getByRole("article", { name: ttsModelsFixture[1].display_name }));

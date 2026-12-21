@@ -4,7 +4,7 @@ version = "0.3.0"
 description = "桌面虚拟伴侣统一 Python 开发项目"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "streamvox==3.1.1",
+    "streamvox==3.1.2",
     "nearmate-turn==1.0.0; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "audiotsm==0.1.2",
     "cn2an==0.5.23",
@@ -59,12 +59,12 @@ dev = [
     "pytest-asyncio>=0.23,<1.0",
 ]
 windows-cuda = [
-    "streamvox[llama-cuda,onnx-cuda]==3.1.1; sys_platform == 'win32'",
+    "streamvox[llama-cuda,onnx-cuda]==3.1.2; sys_platform == 'win32'",
     "sherpa-onnx==1.12.20; sys_platform == 'win32'",
     "sherpa-onnx-core==1.12.20; sys_platform == 'win32'",
 ]
 windows-universal = [
-    "streamvox[directml]==3.1.1; sys_platform == 'win32'",
+    "streamvox[directml]==3.1.2; sys_platform == 'win32'",
     "sherpa-onnx==1.12.20; sys_platform == 'win32'",
     "sherpa-onnx-core==1.12.20; sys_platform == 'win32'",
 ]
@@ -101,9 +101,9 @@ sherpa-onnx-core = [
     { url = "https://hf-mirror.com/csukuangfj/sherpa-onnx-wheels/resolve/main/cpu/1.12.20/sherpa_onnx_core-1.12.20-py3-none-macosx_10_15_universal2.whl", marker = "sys_platform == 'darwin'" },
 ]
 streamvox = [
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl", marker = "sys_platform == 'win32'" },
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-macosx_15_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
-    { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.1.tar.gz", marker = "sys_platform != 'win32' and (sys_platform != 'darwin' or platform_machine != 'arm64')" },
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl", marker = "sys_platform == 'win32'" },
+    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-macosx_15_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
+    { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.2.tar.gz", marker = "sys_platform != 'win32' and (sys_platform != 'darwin' or platform_machine != 'arm64')" },
 ]
 
 [tool.uv]

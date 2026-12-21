@@ -220,11 +220,11 @@ async def _configure(client: httpx.AsyncClient, children):
         while True:
             result = await client.get("livekit/session")
             if result.status_code != 503 or not result.json().get("retryable"):
-                return result.raise_for_status().json()
+                return result.raise_for_status().json(), native
             await asyncio.sleep(0.3)
 
 
-async def _conversation(client, events, session):
+async def _conversation(client, events, session, *, native: bool):
     from livekit import rtc
 
     playback, uplink = rtc.Room(), rtc.Room()
@@ -301,7 +301,7 @@ async def _conversation(client, events, session):
         heard, reply = await receive_response(last_speech_at, "末帧输入语音提交")
         assert "".join(c for c in heard if c.isalnum()) == ANSWER.rstrip("。")
         assert reply.size >= 16000
-        if MODEL == "moss-tts-nano-onnx":
+        if native:
             # 再提交一轮，让主进程能用三个完成的开头句段替换参考机数据。
             frames.clear()
             voice_arrivals.clear()
@@ -313,11 +313,13 @@ async def _conversation(client, events, session):
             assert text == question
             result = (await client.get("bootstrap/tts/models")).raise_for_status().json()
             current = next(r for r in result["models"] if r["model_id"] == MODEL)
-            if current["repository"].endswith("-Apple"):
-                latest = current["realtime"]
-                assert latest["source"] == "session" and latest["samples"] >= 3
-                assert latest["rtf"] > 0 and latest["onset_ms"] > 0
-                print("本次会话实时性", latest)
+            latest = current["realtime"]
+            assert latest["source"] == "session" and latest["samples"] >= 3
+            assert latest["rtf"] > 0 and latest["onset_ms"] > 0
+            assert latest["supported"] == (
+                latest["rtf"] < 1 and latest["interruptions"] <= 0.05 * latest["samples"]
+            )
+            print("本次会话实时性", latest)
     finally:
         for task in tasks:
             task.cancel()
@@ -337,7 +339,7 @@ async def test_signed_app_text_to_speech_to_livekit_to_asr_and_back(tmp_path, mo
         async with httpx.AsyncClient(
             base_url=f"http://127.0.0.1:{port}/api/", timeout=100, trust_env=False
         ) as client:
-            session = await _configure(client, children)
+            session, native = await _configure(client, children)
             assert session["url"] == url
             async with connect(f"ws://127.0.0.1:{port}/ws/control", max_size=2**24) as events:
-                await _conversation(client, events, session)
+                await _conversation(client, events, session, native=native)
