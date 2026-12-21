@@ -108,6 +108,20 @@ def install(source: Path, destination: Path, model: dict) -> None:
     target = destination / name
     if target.is_symlink():
         raise ValueError(f"请检查模型目录的符号链接 {target}")
+    if model.get("format") == "streamvox.apple.1":
+        # 只使用 SDK 内置的固定资产清单，包括各上游独立的许可和署名文件。
+        from streamvox.assets.download import download_model
+
+        download_model(
+            model=name,
+            target=destination,
+            variant="apple",
+            local_snapshot=source / name,
+            revision=model["revision"],
+            expected_manifest_sha256=model["manifest_sha256"],
+        )
+        print(f"  已安装并校验 {target}", flush=True)
+        return
     if target.exists():
         if not verified(destination, model):
             upgrade_moss(source, destination, model)
@@ -150,15 +164,27 @@ def main() -> None:
         raise RuntimeError("缺少固定版本的模型清单")
     for name, model in models.items():
         print(f"{name}  {model['size_bytes'] / 2**30:.2f} GiB", flush=True)
+        direct = args.install and model.get("format") == "streamvox.apple.1"
+        if direct:
+            if (INSTALLED / name).is_symlink():
+                raise ValueError(f"请检查模型目录的符号链接 {INSTALLED / name}")
+            if verified(INSTALLED, model):
+                print("  已安装且校验通过")
+                continue
+            if verified(SOURCE, model):
+                install(SOURCE, INSTALLED, model)
+                continue
         if args.verify_only:
-            if not verified(SOURCE, model):
+            if direct or not verified(SOURCE, model):
                 raise RuntimeError(f"缺少文件或校验失败 {name}")
         else:
-            SOURCE.mkdir(parents=True, exist_ok=True)
+            # 没有本机快照时，安装版直接使用目标目录内的 SDK 增量缓存。
+            root = INSTALLED if direct else SOURCE
+            root.mkdir(parents=True, exist_ok=True)
             download_pinned_model_files(
-                {"model": model, "model_directory": str(SOURCE)}, Progress(), threading.Event()
+                {"model": model, "model_directory": str(root)}, Progress(), threading.Event()
             )
-        if args.install:
+        if args.install and not direct:
             install(SOURCE, INSTALLED, model)
 
 

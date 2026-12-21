@@ -2,7 +2,7 @@
 
 macOS 使用独立的 [本机应用构建流程](../MACOS.md)，入口为 `pnpm macos:build`。
 
-构建机需要 uv、pnpm 9.12.2 与 Inno Setup 6。Python 3.12.13、PortableGit、CPU 输入模型、ASR 模型和原生库都由固定公开来源准备。StreamVox 3.0.0 使用公开 GitHub Release wheel，依赖锁文件固定下载地址与摘要，首次构建会自动下载并校验。先用 `prepare_python_runtime.ps1` 冻结随包 Python，再用 `build_profile.ps1` 复制已经完成验证的 staging 资源；两个脚本都不会下载 TTS 权重，也不会复制用户数据。NearMate 与内置 StreamVox 免费使用，构建不需要激活材料或授权服务。业务 Python 源码保留在随包的 `site-packages` 中。
+构建机需要 uv、pnpm 9.12.2 与 Inno Setup 6。Python 3.12.13、PortableGit、CPU 输入模型、ASR 模型和原生库都由固定公开来源准备。StreamVox 3.1.1 使用公开 GitHub Release wheel，依赖锁文件固定下载地址与摘要，首次构建会自动下载并校验。先用 `prepare_python_runtime.ps1` 冻结随包 Python，再用 `build_profile.ps1` 复制已经完成验证的 staging 资源；两个脚本都不会下载 TTS 权重，也不会复制用户数据。NearMate 与内置 StreamVox 免费使用，构建不需要激活材料或授权服务。业务 Python 源码保留在随包的 `site-packages` 中。
 
 两版冻结 Python 都通过 `prepare_msvc_runtime.ps1` 携带 Microsoft Visual C++ 2015-2022 x64 Runtime 14.42.34433.0 的完整 10 个 DLL，放在解释器同级的 `python/Scripts`。固定清单 `installer/msvc-runtime.json` 校验每个 DLL 的 SHA256、文件版本及 Microsoft 签名；构建可复用 Visual Studio 2022 的固定 `VC/Redist/MSVC/14.42.34433/x64/Microsoft.VC143.CRT` 目录；缺失时由 `prepare_msvc_download.ps1` 从固定 Microsoft 地址下载同版本归档并核对摘要。自定义构建机位置可设置 `NEARMATE_MSVC_RUNTIME_DIRECTORY`，单独准备 Python 时也可传 `-MsvcRuntimeDirectory`；不能从 `System32` 收集运行库。来源说明和未改动的官方中英文 RTF 许可保存在 `python/licenses/msvc-runtime`，安装器不写 Windows 系统目录、不要求客户预装全局 VC Redistributable。
 
@@ -76,15 +76,15 @@ pnpm installer:build:universal
 
 安装包独立包含 `resources/icon.ico`，桌面、开始菜单和卸载入口都引用它。编译前核对独立 ICO 与本次品牌输入一致，随后核对 Desktop EXE 与安装程序的实际图标图层，不能仅凭配置声明品牌图标正确。
 
-五个 TTS 模型的固定清单随仓库保存在 `installer/model-catalog.json`；它只描述首次语音配置要下载的权重，不把 TTS 权重塞进安装包。`build_profile.ps1` 自动按 `realtime-assets.json` 准备实时输入模型，再从已验证的公开 StreamVox wheel 复制同版本 ASR DLL；PortableGit 缺失时调用 `prepare_portable_git.ps1`。来源、许可与手动准备命令见 [公开运行资产](runtime-assets.md)。一键构建仍可用 `-ModelCatalog`、`-GitRuntime` 或对应 `NEARMATE_MODEL_CATALOG`、`NEARMATE_GIT_RUNTIME` 显式指定已准备的公开固定输入；PortableGit 必须包含 `bin\bash.exe` 与 `cmd\git.exe`。`prepare_python_runtime.ps1` 只在自身执行期间设置 `PYTHONPATH`、`UV_PROJECT_ENVIRONMENT` 和 `NEARMATE_RUNTIME_PROFILE`，结束或失败都会恢复调用方原值。
+六个 TTS 模型的固定清单见 [model-catalog.json](model-catalog.json)。安装包不带 TTS 权重，首次使用某款模型时才按需下载。Windows 继续使用通用条目，Apple Silicon 变体另列在 `apple_silicon` 中。`build_profile.ps1` 自动按 `realtime-assets.json` 准备实时输入模型，再从已验证的公开 StreamVox wheel 复制同版本 ASR DLL；PortableGit 缺失时调用 `prepare_portable_git.ps1`。来源、许可与手动准备命令见 [公开运行资产](runtime-assets.md)。一键构建仍可用 `-ModelCatalog`、`-GitRuntime` 或对应 `NEARMATE_MODEL_CATALOG`、`NEARMATE_GIT_RUNTIME` 显式指定已准备的公开固定输入；PortableGit 必须包含 `bin\bash.exe` 与 `cmd\git.exe`。`prepare_python_runtime.ps1` 只在自身执行期间设置 `PYTHONPATH`、`UV_PROJECT_ENVIRONMENT` 和 `NEARMATE_RUNTIME_PROFILE`，结束或失败都会恢复调用方原值。
 
 本版 Inno Setup 的目标文件仍受 Windows 传统路径长度限制，请使用默认安装目录或较短目录。深层临时目录的实测安装出现 `MoveFile failed; code 3`，记录在构建报告中；较短目录的验证不能代表超长路径受支持。
 
-脚本默认复用 `.artifacts\wheels\streamvox-3.0.0-cp312-none-win_amd64.whl`；缺失时从[公开 Release](https://github.com/RoversCode/StreamVox/releases/tag/v3.0.0) 下载，不需要 StreamVox 源码或内部 wheel。固定下载输入如下：
+脚本默认复用 `.artifacts\wheels\streamvox-3.1.1-cp312-none-win_amd64.whl`；缺失时从[公开 Release](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.1) 下载，不需要 StreamVox 源码或内部 wheel。固定下载输入如下：
 
-- URL：`https://github.com/RoversCode/StreamVox/releases/download/v3.0.0/streamvox-3.0.0-cp312-none-win_amd64.whl`
-- 文件大小：`242973770` 字节
-- SHA256：`9c6b19d72878c42f87a0c2d64ea45ecd058272195c0d8f7c10917819b232b4d7`
+- URL：`https://github.com/RoversCode/StreamVox/releases/download/v3.1.1/streamvox-3.1.1-cp312-none-win_amd64.whl`
+- 文件大小：`243064961` 字节
+- SHA256：`4462cf0344521df76edb861701eaceb391aa4d49bfc0aef68cb2ef9d2747e994`
 
 脚本先把下载写入临时文件，验证后才放入固定缓存；大小或摘要不符会停止构建。缓存和输入路径经过重解析点检查。`uv sync --locked` 从同一公开 URL 安装依赖，并再次使用锁文件摘要验证。CUDA 选择 `streamvox[llama-cuda,onnx-cuda]`，Universal 选择 `streamvox[directml]`。
 
@@ -93,7 +93,7 @@ pnpm installer:build:universal
 ```powershell
 pwsh -NoProfile -File installer/build_all.ps1 `
   -Profile all `
-  -StreamVoxWheel 'D:\releases\streamvox-3.0.0-cp312-none-win_amd64.whl'
+  -StreamVoxWheel 'D:\releases\streamvox-3.1.1-cp312-none-win_amd64.whl'
 ```
 
 TTS 权重不进入安装包，首次启动时下载到 `%APPDATA%\NearMate\streamvox\ckpts`。

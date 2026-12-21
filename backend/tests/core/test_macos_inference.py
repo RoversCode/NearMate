@@ -787,3 +787,91 @@ def test_breeze_reserves_a_short_packet_when_switching_to_longer_sentences():
     )
     assert start.needs_buffer()
     assert start.ready(count=2, decode_ms=63, total_ms=240, latest_ms=80)
+
+
+def test_one_frame_start_handles_ramp_to_larger_steady_packets():
+    """首个 S2 只有一帧，即使第二块较快也要覆盖第三包和后续持续缺口。"""
+    for factor in (1.1, 1.65, 2.05):
+        unit = 2048000 / 44100
+        start = tts_provider._MacPlaybackStart(
+            model="s2-pro-4b-gguf",
+            text_length=20,
+            first_ms=unit,
+            startup_ms=145,
+            initial_rtf=factor,
+            previous_rtf=0.0,
+            estimated_ms=4950.0,
+        )
+        assert start.needs_buffer()
+        elapsed = total = 0.0
+        first = None
+        for i, n in enumerate([1, 2] + [4] * 24):
+            packet = n * unit
+            elapsed += packet * factor
+            if first is not None:
+                assert elapsed <= first + total
+            total += packet
+            if i and first is None and start.ready(i + 1, elapsed - factor * unit, total, packet):
+                first = elapsed
+        assert first and first < elapsed * 0.85
+
+
+def test_qwen_gpu_start_conserves_only_the_needed_prebuffer():
+    kw = dict(text_length=15, first_ms=160.0, initial_rtf=0.65, previous_rtf=0.71, startup_ms=121.0)
+    q = tts_provider._MacPlaybackStart("qwen3-tts-clone-1.7b-gguf", **kw)
+    assert q.needs_buffer()
+    assert q.ready(2, 112.0, 320.0, 160.0)
+    q = tts_provider._MacPlaybackStart(
+        "qwen3-tts-clone-0.6b-gguf", **dict(kw, initial_rtf=0.42, previous_rtf=0.46, startup_ms=77.0)
+    )
+    assert not q.needs_buffer()
+
+
+def test_spoken_budget_handles_english_words_not_just_ascii_characters():
+    from companion.audio.providers.tts_provider import _estimate_speech_ms
+
+    short = _estimate_speech_ms("Let's open the window.")
+    assert 1500 < short < 3500
+    assert _estimate_speech_ms("今天先检查一下麦克风。") > 2000
+    assert _estimate_speech_ms("今天下午两点开会，晚上九点到家。") > _estimate_speech_ms("下午开会。")
+
+
+@pytest.mark.parametrize(
+    ("model", "packet_ms", "first_cost", "prior"),
+    [("moss-tts-nano-onnx", 80.0, 0.19, 0.11), ("qwen3-tts-clone-0.6b-gguf", 160.0, 0.43, 0.48)],
+)
+def test_cold_prefill_is_not_a_sustained_rate(model, packet_ms, first_cost, prior):
+    """首包包含一次性预填充。预填充长、生成快且上一句无欠载时不多等一包。"""
+    budget = dict(
+        model=model,
+        text_length=17,
+        first_ms=packet_ms,
+        initial_rtf=first_cost,
+        previous_rtf=prior,
+        startup_ms=210.0,
+    )
+    assert not tts_provider._MacPlaybackStart(**budget, previous_deficit_ms=0.0).needs_buffer()
+    assert tts_provider._MacPlaybackStart(**budget, previous_deficit_ms=120.0).needs_buffer()
+
+
+def test_breeze_rolling_reserve_absorbs_a_slowdown_after_start():
+    """在刚好实时的首段后，剩余部分持续慢一成，不能把语音提前放空。"""
+    policy = tts_provider._MacPlaybackStart(
+        model="breeze-tts-2-gguf",
+        text_length=35,
+        first_ms=80.0,
+        initial_rtf=1.1,
+        previous_rtf=1.04,
+        startup_ms=120.0,
+        estimated_ms=11200.0,
+    )
+    start = None
+    at = amount = 0
+    for i in range(140):
+        at += 120 if i == 0 else (80 if i < 30 else 89)
+        if start is not None:
+            assert at <= start + amount
+        amount += 80
+        if i and start is None and policy.ready(i + 1, at - 120, amount, 80):
+            start = at
+    assert start and start < 1750

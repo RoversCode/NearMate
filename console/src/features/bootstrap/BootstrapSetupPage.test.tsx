@@ -28,7 +28,13 @@ function installService(confirmed = false, initialTask = createTtsTaskFixture(),
     recommendation: { onnx_provider: "cpu", llama_backend: "metal" }
   } : ttsCapabilitiesFixture;
   if (mac) configuration.model_directory = "/Users/测试/Library/Application Support/NearMate/streamvox/ckpts";
-  const models = mac ? ttsModelsFixture.map(item => ({ ...item, local_state: "downloaded" })) : ttsModelsFixture;
+  const models = mac ? ttsModelsFixture.map(item => ({
+    ...item, local_state: "downloaded",
+    realtime: item.model_id === "moss-tts-nano-onnx" ? {
+      supported: true, source: "reference", same_hardware: true, device: "Apple M5 · 16 GB", samples: 48,
+      rtf: 0.11, onset_ms: 179, interruptions: 0
+    } : undefined
+  })) : ttsModelsFixture;
   let task = initialTask;
   const failures = { read: false, save: false, preview: false };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -92,7 +98,7 @@ describe("首次初始化分步引导", () => {
     fireEvent.change(where, { target: { value: "/Volumes/外接磁盘/Voice Models" } });
     expect(next.disabled).toBe(false);
     fireEvent.click(next);
-    await screen.findByText(/推荐用于实时对话/);
+    await screen.findByText("支持实时对话");
     fireEvent.click(screen.getByRole("radio", { name: /MOSS/ }));
     fireEvent.click(screen.getByRole("button", { name: "准备并试听" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/tasks"))).toBe(true));

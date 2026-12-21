@@ -5,11 +5,7 @@ from companion.audio.bootstrap.asset_registry import (
     TEXT_EOU_TOKENIZER_RELATIVE_PATH,
     resolve_local_audio_asset_paths,
 )
-from companion.audio.bootstrap.qwen_asr_config import (
-    QWEN_ENCODER_BACKEND_NAME,
-    QWEN_ENCODER_FRONTEND_NAME,
-    QWEN_LLM_NAME,
-)
+from companion.audio.bootstrap.qwen_asr_config import qwen_assets
 from companion.audio.bootstrap.realtime_asr_runtime import SILERO_VAD_NAME
 from companion.audio.bootstrap.smart_turn_runtime import SMART_TURN_MODEL_NAME
 from companion.audio.bootstrap.wakeword_runtime import (
@@ -52,14 +48,9 @@ def validate_minimum_realtime_assets(
         wakeword_dir / DECODER_MODEL_NAME,
         wakeword_dir / JOINER_MODEL_NAME,
         qwen_asr_dir / SILERO_VAD_NAME,
-        qwen_asr_dir / QWEN_ENCODER_FRONTEND_NAME,
-        qwen_asr_dir / QWEN_ENCODER_BACKEND_NAME,
-        qwen_asr_dir / QWEN_LLM_NAME,
+        *qwen_assets(qwen_asr_dir).required_files(),
         text_eou_dir / TEXT_EOU_TOKENIZER_RELATIVE_PATH,
-        *(
-            text_eou_dir / model_name
-            for model_name in TEXT_EOU_MODEL_FILE_NAMES.values()
-        ),
+        *(text_eou_dir / model_name for model_name in TEXT_EOU_MODEL_FILE_NAMES.values()),
     ]
 
     missing_paths = [str(path) for path in required_paths if not path.exists()]

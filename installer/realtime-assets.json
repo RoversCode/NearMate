@@ -244,5 +244,13 @@
       "license": "Apache-2.0",
       "source": "https://huggingface.co/FireRedTeam/FireRedChat-turn-detector"
     }
+  ],
+  "apple_silicon": [
+    {
+      "model_id": "qwen3-asr-0.6b",
+      "repository": "ChengHee/StreamVox-Qwen3-ASR-0.6B-Apple",
+      "revision": "6f6493dd8b980d05577e84f6fee4eb12f04ad092",
+      "manifest_sha256": "28aca02fd0f528ee2c4faf50f28915eea87d13af92c7d6a47298cbbd29484b0d"
+    }
   ]
 }

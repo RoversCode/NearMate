@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConversationReadiness } from "./ConversationReadiness";
 import { TtsTaskProgress, formatTtsBytes, getTtsFailureGuidance } from "./TtsTaskProgress";
 import type { useTtsSetupController } from "./useTtsSetupController";
 
@@ -74,17 +75,19 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
                         ? "下载大小尚未提供"
                         : `需下载 ${formatTtsBytes(item.estimated_size_bytes)}`}
                       {isMac && item.model_id === "moss-tts-nano-onnx"
-                        ? " · 推荐用于实时对话"
+                        ? " · 适合短句交流"
                         : isMac && item.model_id === "breeze-tts-2-gguf"
                         ? " · 中英文，可调语气"
                         : isMac && item.model_id === "s2-pro-4b-gguf"
-                        ? isCpuOnly ? " · 处理器模式合成较慢" : " · 44.1 kHz，支持情感表达"
+                        ? isCpuOnly ? " · 处理器模式合成较慢" : " · 44.1 kHz，长句需缓冲"
                         : isSmallest && item.local_state !== "downloaded"
                         ? isCpuOnly
                           ? " · 下载体积较小，更适合处理器运行"
                           : " · 下载体积较小，上手最快"
                         : ""}
+                      {["s2-pro-4b-gguf", "breeze-tts-2-gguf"].includes(item.model_id) ? " · 仅限研究与非商业使用" : null}
                     </span>
+                    {!isCpuOnly && <ConversationReadiness value={item.realtime} />}
                     {!item.download_available ? (
                       <span className="mt-1 block text-sm text-destructive">
                         当前安装包不提供此模型，请选择其他模型。

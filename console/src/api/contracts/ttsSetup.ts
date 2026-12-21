@@ -81,11 +81,23 @@ export function parseTtsModelCatalog(value: unknown): TtsModelCatalog {
       typeof model.verification_status === "string" && typeof model.download_available === "boolean")) throw new Error("语音模型目录响应无效");
   const models = (item.models as TtsModelDescriptor[]).map(model => {
     if ((model.local_state !== undefined && !["unknown", "not_downloaded", "incomplete", "downloaded", "unavailable"].includes(model.local_state)) ||
+        (model.apple_upgrade !== undefined && typeof model.apple_upgrade !== "boolean") ||
         (model.is_current !== undefined && typeof model.is_current !== "boolean") ||
         (model.integrity_status !== undefined && !["verified", "not_verified"].includes(model.integrity_status)) ||
         ![model.installed_size_bytes, model.total_size_bytes].every(size => size === undefined || size === null || Number.isSafeInteger(size) && size >= 0)) {
       throw new Error("语音模型文件状态响应无效");
     }
+    const timing = model.realtime;
+    if (timing !== undefined && (
+      !timing || !["session", "reference"].includes(timing.source) ||
+      typeof timing.device !== "string" || typeof timing.same_hardware !== "boolean" ||
+      typeof timing.supported !== "boolean" || !Number.isFinite(timing.rtf) || timing.rtf <= 0 ||
+      !Number.isSafeInteger(timing.samples) || timing.samples < 1 ||
+      (timing.memory_note !== undefined && typeof timing.memory_note !== "string") ||
+      (timing.hot_packet_ms !== undefined && (!Number.isSafeInteger(timing.hot_packet_ms) || timing.hot_packet_ms < 0)) ||
+      !Number.isSafeInteger(timing.onset_ms) || timing.onset_ms < 0 ||
+      !Number.isSafeInteger(timing.interruptions) || timing.interruptions < 0 || timing.interruptions > timing.samples
+    )) throw new Error("实时对话测量数据无效");
     // 旧接口只有发行目录。缺少磁盘证据时保留未知，不能替用户猜成“未下载”。
     return { ...model, local_state: model.local_state ?? "unknown", installed_size_bytes: model.installed_size_bytes ?? null,
       total_size_bytes: model.total_size_bytes ?? null, is_current: model.is_current ?? model.model_id === item.configured_model,

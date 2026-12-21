@@ -16,11 +16,16 @@ def streamvox_device(onnx_provider: str, llama_backend: str) -> str:
 
 
 def check_moss_backend(engine: TTSEngine, model: str, llama_backend: str | None) -> None:
-    """避免用户选择 Metal 后误用没有 GGUF 的旧 MOSS 目录。"""
+    """确认 MOSS 全局和局部自回归模型均在 Metal 上运行。"""
     if model != "moss-tts-nano-onnx" or llama_backend != "metal":
         return
-    if engine.actual_backends.get("llama") != "metal" or engine.runtime_info.metadata.get("engine_mode") != "gguf":
-        raise RuntimeError("MOSS 的 Metal 加速需要完整 GGUF 模型，请在语音设置中更新并校验模型。")
+    backends = engine.actual_backends
+    mode = engine.runtime_info.metadata.get("engine_mode")
+    if mode == "mlx" and {"global_lm", "local_lm", "audio_heads"}.issubset(backends.get("mlx") or ()):
+        return
+    if mode == "gguf" and backends.get("llama") == "metal":
+        return
+    raise RuntimeError("MOSS 的 Metal 加速需要完整的 MLX 或 GGUF 模型，请在语音设置中更新并校验模型。")
 
 
 def restore_confirmed_voice(engine: TTSEngine, directory: Path, role: str, context: dict) -> None:

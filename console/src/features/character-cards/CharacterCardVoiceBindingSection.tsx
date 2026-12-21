@@ -1,5 +1,6 @@
 import { type ChangeEvent, useState } from "react";
 
+import { isMac } from "../../../../shared/platformDefaults";
 import type { CharacterCard, CharacterVoiceMatchStatus } from "../../api/contracts/characterCards";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { Select } from "@/components/ui/select";
 import { CharacterField, FieldGroup, FileField, TextAreaField, TextField } from "./CharacterCardFields";
 import { formatVoiceCaptionTiming } from "./characterCardFormat";
 import { streamVoxModelOptions } from "../streamvox/streamVoxModelOptions";
-import type { TextFieldPath } from "./characterCardDraft";
+import { parseVoiceInferenceOptionsText, type TextFieldPath } from "./characterCardDraft";
 
 /**
  * 渲染角色卡语音绑定编辑区。
@@ -69,6 +70,34 @@ export function VoiceBindingSectionEditor({
 }): JSX.Element {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const hasAdvancedError = seedError !== null || inferenceOptionsError !== null;
+
+  const isMoss = card.meta.voice_binding.streamvox_model === "moss-tts-nano-onnx";
+  const mossOptions = isMoss ? parseVoiceInferenceOptionsText(inferenceOptionsText).value : null;
+  const budget = mossOptions?.max_length;
+
+  const allowEndGuard = mossOptions !== null && (mossOptions.mode ?? 0) === 0 && mossOptions.do_sample !== false;
+
+  function changeEndGuard(value: string): void {
+    if (mossOptions === null || (value === "on" && !allowEndGuard)) return;
+    const next = { ...mossOptions };
+    if (value === "default") {
+      delete next.end_guard;
+    } else {
+      next.end_guard = value === "on";
+    }
+    onInferenceOptionsChange(JSON.stringify(next, null, 2));
+  }
+
+  function changeMossSegmentation(value: string): void {
+    if (mossOptions === null || (value !== "50" && value !== "default")) return;
+    const next = { ...mossOptions };
+    if (value === "default") {
+      delete next.max_length;
+    } else {
+      next.max_length = 50;
+    }
+    onInferenceOptionsChange(JSON.stringify(next, null, 2));
+  }
 
   async function handleAudioFileChanged(event: ChangeEvent<HTMLInputElement>): Promise<void> {
     const input = event.currentTarget;
@@ -141,9 +170,45 @@ export function VoiceBindingSectionEditor({
               <p className="text-xs font-medium text-destructive" role="alert">{seedError}</p>
             ) : null}
           </div>
+          {isMoss ? (
+            <CharacterField
+              title="MOSS 长句分段"
+              description="遇到长句漏读或后半句音色变化时，可试用较短分段。文字会全部保留，停顿和语气可能变化。"
+            >
+              <Select
+                aria-label="MOSS 长句分段"
+                disabled={isBusy || mossOptions === null}
+                onChange={(event) => changeMossSegmentation(event.target.value)}
+                value={budget == null ? "default" : budget === 50 ? "50" : "custom"}
+              >
+                <option value="default">模型默认（80 个词元）</option>
+                <option value="50">较短分段（50 个词元）</option>
+                {budget != null && budget !== 50 ? <option value="custom">自定义（见下方 JSON）</option> : null}
+              </Select>
+            </CharacterField>
+          ) : null}
+          {isMoss && (isMac || mossOptions?.end_guard != null) ? (
+            <CharacterField
+              title="MOSS 结束保护"
+              description="在 Mac 原生音色克隆中减少过早停句和长拖尾。可能改变句尾停顿，仅在开启采样时可用。"
+            >
+              <Select
+                aria-label="MOSS 结束保护"
+                disabled={isBusy || mossOptions === null}
+                onChange={(event) => changeEndGuard(event.target.value)}
+                value={mossOptions?.end_guard == null ? "default" : mossOptions.end_guard ? "on" : "off"}
+              >
+                <option value="default">跟随模型设置</option>
+                <option value="on" disabled={!isMac || !allowEndGuard}>开启保护</option>
+                <option value="off">原始结束采样</option>
+              </Select>
+            </CharacterField>
+          ) : null}
           <div className="space-y-1.5">
             <TextAreaField
-              description={card.meta.voice_binding.streamvox_model === "breeze-tts-2-gguf"
+              description={isMoss
+                ? 'MOSS 会根据标点和词元数分段。mode 为 0 时克隆音色，1 时续说参考录音。留空使用默认值。'
+                : card.meta.voice_binding.streamvox_model === "breeze-tts-2-gguf"
                 ? 'Breeze TTS 2 可使用 instruction 控制语气，例如 {"instruction":"放慢语速，温和地说话"}。'
                 : '模型专属推理参数，使用 JSON 对象，例如 {"language":"chinese","icl":false}。'}
               label="模型专属推理参数（JSON）"

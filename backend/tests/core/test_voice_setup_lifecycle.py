@@ -493,3 +493,68 @@ def test_first_confirmation_discards_seed_caption_calibration(voice_fixture):
     wait_for(service, 'awaiting_confirmation')
     service.confirm(task['task_id'])
     assert current[0].meta.voice_binding.caption_timing is None
+
+
+def test_native_recommendation_preserves_only_the_confirmed_universal_revision(voice_fixture):
+    """macOS 推荐项改变后，已确认的通用检查点和版本仍匹配时继续可用。"""
+    settings, pin, _, _, create = voice_fixture
+    service = create()
+    try:
+        configure(service, settings)
+        task = service.start(pin["model_id"])
+        wait_for(service, "awaiting_confirmation")
+        service.confirm(task["task_id"])
+        model_id = pin["model_id"]
+        old_fingerprint = service._state["confirmed_context_fingerprint"]
+        service._catalog[model_id] = dict(
+            pin, revision="c" * 40, manifest_sha256="c" * 64, format="streamvox.apple.1", precision="BF16"
+        )
+        service._verify_context()
+        assert service._state["confirmed_context_fingerprint"] == old_fingerprint
+        row = next(r for r in service.catalog_payload()["models"] if r["model_id"] == model_id)
+        assert row["is_current"] and row["apple_upgrade"] and "realtime" not in row
+        service._state["context"]["model_revision"] = "e" * 40
+        with pytest.raises(StateConflict):
+            service._verify_context()
+    finally:
+        service.shutdown()
+
+
+def test_mac_install_reserves_one_copy_and_honors_partial_download(tmp_path):
+    pin = dict(
+        format="streamvox.apple.1",
+        model_id="example",
+        revision="a" * 40,
+        manifest_sha256="b" * 64,
+        size_bytes=2**30,
+        files=[{"path": "weights", "size_bytes": 2**30}],
+    )
+    root = tmp_path / ".streamvox-download-cache" / "example" / pin["revision"] / pin["manifest_sha256"]
+    root.mkdir(parents=True)
+    (root / "weights.part").write_bytes(b"123")
+    assert model_download_space_required(tmp_path, pin) == 2**30 - 3 + 256 * 1024 * 1024
+
+
+def test_macos_model_catalog_identifies_derived_weights_and_keeps_registered_id(voice_fixture, monkeypatch):
+    """The same voice binding can target either licensed Apple model or its generic source."""
+    settings, pin, _, _, create = voice_fixture
+    service = create()
+    configure(service, settings)
+    monkeypatch.setenv("NEARMATE_RUNTIME_PROFILE", "macos")
+    model = "breeze-tts-2-gguf"
+    monkeypatch.setitem(
+        service._catalog,
+        model,
+        dict(
+            pin,
+            model_id=model,
+            format="streamvox.apple.1",
+            precision="calibrated 8-bit + FP16 MLX",
+            repository="ChengHee/StreamVox-24k-Dual-Apple",
+        ),
+    )
+    item = next(m for m in service.catalog_payload()["models"] if m["model_id"] == model)
+    assert item["display_name"].startswith("StreamVox 24k Dual")
+    assert "Breeze TTS 2" in item["display_name"]
+    assert "Apple Silicon" in item["verification_status"]
+    assert "8-bit" in item["verification_status"]

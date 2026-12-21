@@ -14,8 +14,7 @@ def is_silence_fast(pcm_data: bytes, threshold: float = 100.0) -> bool:
         True 表示接近静音，False 表示存在可感知音量。
     """
 
-    # 使用 int16 直接计算，避免 float 转换开销
+    # -32768 的绝对值超出 int16 范围，否则满幅信号也可能被识别成静音。
     audio_array = np.frombuffer(pcm_data, dtype=np.int16)
-    # 绝对值均值，比 RMS 快约 30%
-    mean_abs = np.mean(np.abs(audio_array))
+    mean_abs = np.mean(np.abs(audio_array, dtype=np.int32))
     return mean_abs < threshold

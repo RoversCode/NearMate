@@ -249,6 +249,8 @@ def install_tools() -> None:
 
 
 def install_assets() -> None:
+    from companion.runtime_assets.apple import realtime_manifest
+
     backend = RUNTIME / "backend"
     for name in ("assets", "shared", "console/dist", "backend/assets"):
         copy(ROOT / name, RUNTIME / name)
@@ -262,15 +264,23 @@ def install_assets() -> None:
         "NOTICE",
         "THIRD_PARTY_NOTICES.md",
         "installer/licenses",
-        "installer/realtime-assets.json",
     ):
         copy(ROOT / name, RUNTIME / "licenses" / Path(name).name)
-    manifest = json.loads((ROOT / "installer/realtime-assets.json").read_text())
+    manifest = realtime_manifest(json.loads((ROOT / "installer/realtime-assets.json").read_text()))
+    if ARCH == "arm64" and not any(item.get("apple_native") for item in manifest["assets"]):
+        raise RuntimeError("Missing native Qwen3-ASR SDK pin")
+    (RUNTIME / "licenses/realtime-assets.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     for item in manifest["assets"]:
         src = ROOT / "backend/ckpt" / item["path"]
         if src.stat().st_size != item["size_bytes"] or sha256(src) != item["sha256"]:
             raise RuntimeError(f"Unverified checkpoint: {item['path']}")
         copy(src, backend / "ckpt" / item["path"])
+    if ARCH == "arm64":
+        from companion.audio.apple.text_eou import prepare_sme_graphs
+
+        prepare_sme_graphs(backend / "ckpt/turn_detector")
     for name in ("LocationList/China-City-List-latest.csv", "tokenizer.json"):
         copy(ROOT / "backend/ckpt" / name, backend / "ckpt" / name)
     # Ship only the original tracked seed files. Never copy the user's settings or prompt cache.

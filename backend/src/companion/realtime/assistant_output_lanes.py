@@ -901,6 +901,9 @@ class AssistantOutputLanes:
         first_audio_chunk_seen = False
         self.debug_recorder.record_tts_segment(context, text=item.text)
         try:
+            # 每轮只测开头的完整句段，避免把上一句待播的 PCM 当成本句的缓冲余量。
+            measure = getattr(self.tts_provider, "begin_playback_measurement", None)
+            turn = measure() if callable(measure) and context.tts_leading_gate is None else None
             for chunk in self.tts_provider.stream_segment(item.text, context.generation_id):
                 if (
                     context.cancellation_event.is_set()
@@ -923,7 +926,14 @@ class AssistantOutputLanes:
                         is_final=chunk.is_final,
                     ):
                         break
+                    if turn is not None and pcm16:
+                        turn.observe(time.perf_counter(), len(pcm16), chunk.sample_rate, context.tts_leading_gate)
                 else:
+                    if turn is not None and chunk.is_final and not context.cancellation_event.is_set():
+                        timing = turn.finish()
+                        turn = None
+                        if timing is not None:
+                            self._supervisor.put_event_if_current(context, "assistant.tts_timing", timing)
                     continue
                 break
         except Exception as exc:

@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_breeze_release_has_pinned_runtime_assets_and_license():
-    models = read_model_catalog(ROOT / "installer/model-catalog.json")
+    models = read_model_catalog(ROOT / "installer/model-catalog.json", universal=True)
     assert MODEL_NAMES[MODEL] == "Breeze TTS 2"
     model = models[MODEL]
     assert model["revision"] == "58e63c94b99a2f6f2883aa02ebc0c3e54f7a278a"
@@ -65,3 +65,11 @@ def test_breeze_settings_are_identical_in_preview_and_stream():
 def test_invalid_breeze_options_are_rejected_before_audio_generation(options):
     with pytest.raises((TypeError, ValueError)):
         normalize_streamvox_inference_options(MODEL, options)
+
+
+def test_first_packet_override_survives_normalization_without_overriding_other_controls():
+    value = {"first_chunk_frames": 1, "chunk_frames": 3}
+    assert normalize_streamvox_inference_options(MODEL, value) == value
+    assert normalize_streamvox_inference_options(MODEL, {}) == {}
+    with pytest.raises(ValueError):
+        normalize_streamvox_inference_options(MODEL, {"first_chunk_frames": 0})
