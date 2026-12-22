@@ -49,7 +49,7 @@ Python 准备脚本会复制固定版本的基础解释器、标准库和动态�
 
 同一校验会检查随包 C++ 运行库闭包和许可摘要，并在真实 ORT/语音模块导入后查询 `MSVCP140`、`MSVCP140_1`、`VCRUNTIME140`、`VCRUNTIME140_1` 的实际已加载路径；任何 DLL 来自 `System32` 或其它目录都阻断构建，不能让构建机已有的运行库掩盖漏包。完整 10 个 DLL、清单和许可同时登记在 schema v3 的 `required_files`，应用启动仍只检查关键文件。
 
-staging 审计后使用独立用户目录、临时配置和空闲端口启动完整 Backend：先校验 schema v3 清单与 required files 摘要，再以 `python -I` 检查 Backend/AEC 导入、当前 profile 的 native DLL 和默认实时语音资产。`verify_native_audio_runtime.py` 按正式后台的预载顺序实际创建唤醒/声纹运行时，执行音频解码和声纹嵌入，再用默认角色的真实录音运行当前 profile 的 FP16/F16 ASR，核对非空转写与实际 ONNX/llama 后端，并确认 Windows 应用目录预热能够交还启动线程；发生原生进程崩溃或超时会停止打包，阶段与退出诊断写入本轮 `native-audio.log`。随后验证 `/healthz`、隔离 Bootstrap、Runtime Profile、五模型 TTS 目录与 Console。smoke 不继承构建机 LiveKit 凭据，安装包的 `release-env.yaml` 也必须保持凭据为空。不通过时停止打包，日志保存在 `.artifacts/build-smoke`。
+staging 审计后使用独立用户目录、临时配置和空闲端口启动完整 Backend：先校验 schema v3 清单与 required files 摘要，再以 `python -I` 检查 Backend/AEC 导入、当前 profile 的 native DLL 和默认实时语音资产。`verify_native_audio_runtime.py` 按正式后台的预载顺序实际创建唤醒/声纹运行时，执行音频解码和声纹嵌入，再用默认角色的真实录音运行当前 profile 的 FP16/F16 ASR，核对非空转写与实际 ONNX/llama 后端，并确认 Windows 应用目录预热能够交还启动线程；发生原生进程崩溃或超时会停止打包，阶段与退出诊断写入本轮 `native-audio.log`。随后验证 `/healthz`、隔离 Bootstrap、Runtime Profile、六款 TTS 模型目录与 Console。smoke 不继承构建机 LiveKit 凭据，安装包的 `release-env.yaml` 也必须保持凭据为空。不通过时停止打包，日志保存在 `.artifacts/build-smoke`。
 
 `verify_livekit_runtime.py` 还会实际启动随包媒体程序，使用当次随机凭据完成认证健康检查，并让两个 RTC 参与者入房、发布与接收非零合成音频。它不打开麦克风，不读取用户数据或 TTS 权重；单纯 HTTP 200 无法通过此检查。RTC 原生库在独立子进程运行，崩溃或超时也会收口本次媒体服务。诊断分别写入 `livekit-smoke.log` 和 `livekit-server.log`。这些检查覆盖本机媒体传输，但不代表 TTS 下载、模型回答和完整对话已验收。
 
@@ -86,7 +86,7 @@ pnpm installer:build:universal
 - 文件大小：`243065434` 字节
 - SHA256：`1b3a3b699ea96f9075a84bde2cbff994497635921469399770425c604de67c9c`
 
-脚本先把下载写入临时文件，验证后才放入固定缓存；大小或摘要不符会停止构建。缓存和输入路径经过重解析点检查。`uv sync --locked` 从同一公开 URL 安装依赖，并再次使用锁文件摘要验证。CUDA 选择 `streamvox[llama-cuda,onnx-cuda]`，Universal 选择 `streamvox[directml]`。
+脚本先将下载写入临时文件，验证后才放入固定缓存。大小或摘要不符会停止构建。缓存和输入路径经过重解析点检查。一键构建用 `uv sync --locked` 安装对应配置的依赖，随后从缓存离线安装 StreamVox，用 `uv.lock` 中的 SHA256 再次校验，最后运行 `uv pip check`。CUDA 选择 `streamvox[llama-cuda,onnx-cuda]`，Universal 选择 `streamvox[directml]`。单独运行 `prepare_python_runtime.ps1` 时可加 `-UseCachedStreamVox` 复用同一缓存，省略时由 uv 从锁定的公开地址安装。
 
 如果已下载 wheel，可直接指定路径；校验通过后复制到当前 checkout 的独立缓存：
 

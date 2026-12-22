@@ -21,6 +21,24 @@ from installer.verify_backend_startup import (
 )
 
 
+def test_windows_release_template_matches_the_shipped_voice_catalog() -> None:
+    """实际打包读取仓库模板。模型数相同也不能漏掉权重版本或摘要的漂移。"""
+    root = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root / "runtime-manifest.json").read_text(encoding="utf-8"))
+    catalog = json.loads((root / "model-catalog.json").read_text(encoding="utf-8"))
+    expected = [
+        {
+            "model": item["model_id"],
+            "revision": item["revision"],
+            "manifest_sha256": item["manifest_sha256"],
+            "size_bytes": item["size_bytes"],
+        }
+        for item in catalog["models"]
+    ]
+    assert len({item["model"] for item in expected}) == 6
+    assert manifest["tts_models"] == expected
+
+
 @pytest.mark.skipif(os.name != "nt", reason="taskkill 使用 Windows OEM 编码")
 def test_backend_cleanup_handles_native_diagnostics_in_utf8_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

@@ -65,11 +65,12 @@
   ],
   "model_policy": "tts_weights_downloaded_after_bootstrap",
   "tts_models": [
-    {"model": "qwen3-tts-clone-0.6b-gguf", "revision": "8f9380fcb4f0a79d2e9d4d6f9a006f81ebf7b00c", "manifest_sha256": "a1a41de924fce312478d5b9c0f178f009dc060d8a71f8e1f919bcf143c2dc111", "size_bytes": 1288886034},
-    {"model": "qwen3-tts-clone-1.7b-gguf", "revision": "1db24515f4aab94863de4ab655ffdc0841b699a3", "manifest_sha256": "89e25e038a62f8f72372745fdeb16306ae48688f3c829f10b6eb06955eb7ff5e", "size_bytes": 2443728199},
-    {"model": "s2-pro-4b-gguf", "revision": "3fe6a5ed0cbfd4fae5ba7123f55af938c2da7523", "manifest_sha256": "80f9cc6a8847364114c057718399fb591af4fc49aeb70f41110b250cd8995266", "size_bytes": 8547471149},
-    {"model": "voxcpm2-gguf", "revision": "eef238f8269eea1b0829f400b7a3fe4d8d24c032", "manifest_sha256": "851ac019f454e15d0fed9cc0afbf7277d5c87362db177f316d31e1334bdbf1e8", "size_bytes": 4591260277},
-    {"model": "moss-tts-nano-onnx", "revision": "8795dc32c35bd6301b676965b7a4990deaa8bcac", "manifest_sha256": "9cddfbe86872837ff186cfe5ab904e360e7a64acda0bcd05a80850aeaccd0775", "size_bytes": 1148307709}
+    {"model": "qwen3-tts-clone-0.6b-gguf", "revision": "8ebe93d73f320eda154a893bc37b2ee8c78fde78", "manifest_sha256": "9f9108b8f6ebf623038b84ef71ad953dd6ff4a177aa4cf7b41730ca931f1e881", "size_bytes": 1288863591},
+    {"model": "qwen3-tts-clone-1.7b-gguf", "revision": "c0d1d349bcc21c983dc983919bf0dd351de7f691", "manifest_sha256": "14cb9cc59e4bb9267cae25560c6adb1612e64a44d5497f11605fc69410b53c0f", "size_bytes": 2443705284},
+    {"model": "s2-pro-4b-gguf", "revision": "3fe6a5ed0cbfd4fae5ba7123f55af938c2da7523", "manifest_sha256": "80f9cc6a8847364114c057718399fb591af4fc49aeb70f41110b250cd8995266", "size_bytes": 8547453837},
+    {"model": "voxcpm2-gguf", "revision": "ee52244ab8e7822962e3cb8d2eb63962662b0e63", "manifest_sha256": "96e04964d3c57224a339bbf49a5fb344e842673e494d59aaaaa91f748a450dae", "size_bytes": 4591234374},
+    {"model": "moss-tts-nano-onnx", "revision": "8795dc32c35bd6301b676965b7a4990deaa8bcac", "manifest_sha256": "9cddfbe86872837ff186cfe5ab904e360e7a64acda0bcd05a80850aeaccd0775", "size_bytes": 1148285142},
+    {"model": "breeze-tts-2-gguf", "revision": "58e63c94b99a2f6f2883aa02ebc0c3e54f7a278a", "manifest_sha256": "910d5a4e80d5fd7cf51986822c83c7f8bfc1c38ce88826bbce2457f0a7c2312e", "size_bytes": 7395955022}
   ],
   "user_data_policy": "%APPDATA%\\NearMate",
   "livekit": {

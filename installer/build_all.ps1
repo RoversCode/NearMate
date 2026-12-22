@@ -190,7 +190,7 @@ foreach ($currentProfile in $profiles) {
     Write-Host "`n===== 开始构建 NearMate $currentProfile =====" -ForegroundColor Cyan
     Invoke-Checked "pwsh" @(
         "-NoProfile", "-File", (Join-Path $PSScriptRoot "prepare_python_runtime.ps1"),
-        "-Profile", $currentProfile
+        "-Profile", $currentProfile, "-UseCachedStreamVox"
     )
     Invoke-Checked "pwsh" @(
         "-NoProfile", "-File", (Join-Path $PSScriptRoot "build_profile.ps1"),

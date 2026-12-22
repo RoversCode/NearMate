@@ -66,7 +66,7 @@ def test_msvc_verification_accepts_complete_local_loaded_runtime(msvc_runtime: P
     report = verify_python_runtime.verify_msvc_runtime(msvc_runtime)
 
     assert report["version"] == "14.42.34433.0"
-    assert report["loaded"] == {name: str(path) for name, path in paths.items()}
+    assert report["loaded"] == {name: str(path.resolve()) for name, path in paths.items()}
 
 
 def test_msvc_verification_rejects_system_dll_fallback(msvc_runtime: Path, monkeypatch: pytest.MonkeyPatch) -> None:

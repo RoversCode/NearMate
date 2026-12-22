@@ -5,7 +5,8 @@ param(
     [string]$Profile,
     [string]$PythonVersion = "3.12.13",
     [string]$OutputRoot = "$PSScriptRoot\..\.artifacts\python",
-    [string]$MsvcRuntimeDirectory = $env:NEARMATE_MSVC_RUNTIME_DIRECTORY
+    [string]$MsvcRuntimeDirectory = $env:NEARMATE_MSVC_RUNTIME_DIRECTORY,
+    [switch]$UseCachedStreamVox
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,8 +46,23 @@ try {
     uv venv --python $PythonVersion $runtimePath
     if ($LASTEXITCODE -ne 0) { throw "Python 虚拟环境创建失败" }
     $env:UV_PROJECT_ENVIRONMENT = $runtimePath
-    uv sync --locked --no-dev --no-install-project --extra $extra
+    $syncArgs = @('--locked', '--no-dev', '--no-install-project', '--extra', $extra)
+    if ($UseCachedStreamVox) {
+        # build_all 已把公开 wheel 校验并放进缓存。其余依赖（含各 profile 的可选依赖）仍由锁文件解析。
+        $syncArgs += @('--no-install-package', 'streamvox')
+    }
+    uv sync @syncArgs
     if ($LASTEXITCODE -ne 0) { throw "Python 锁定依赖安装失败" }
+    if ($UseCachedStreamVox) {
+        $wheelRoot = Join-Path $repoRoot '.artifacts\wheels'
+        Assert-NoReparsePoints $wheelRoot 'StreamVox wheel 缓存'
+        $requirement = & $pythonPath -I -B -X utf8 (Join-Path $PSScriptRoot 'locked_streamvox.py')
+        if ($LASTEXITCODE -ne 0 -or -not $requirement) { throw '无法读取锁定的 StreamVox wheel' }
+        $requirement | uv pip install --python $pythonPath --offline --no-index --no-deps --only-binary ':all:' --require-hashes --find-links $wheelRoot -r -
+        if ($LASTEXITCODE -ne 0) { throw '无法安装与 uv.lock 摘要一致的 StreamVox wheel' }
+        uv pip check --python $pythonPath
+        if ($LASTEXITCODE -ne 0) { throw 'StreamVox 运行时依赖检查失败' }
+    }
 }
 finally {
     Pop-Location

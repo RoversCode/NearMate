@@ -12,6 +12,29 @@ from installer.prepare_realtime_assets import prepare_realtime_assets
 from installer import runtime_asset_io
 
 
+def test_windows_wheel_uses_the_lock_instead_of_trusting_a_local_filename(tmp_path: Path) -> None:
+    from installer.locked_streamvox import windows_requirement
+
+    lock = tmp_path / "uv.lock"
+    prefix = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-"
+    digest = hashlib.sha256(b"windows wheel").hexdigest()
+    entry = f'''[[package]]
+name = "streamvox"
+version = "3.1.2"
+source = {{ url = "{prefix}win_amd64.whl" }}
+wheels = [{{ url = "{prefix}win_amd64.whl", hash = "sha256:{digest}" }}]
+'''
+    mac = entry.replace("win_amd64", "macosx_15_0_arm64").replace(digest, "b" * 64)
+    lock.write_text(mac + entry, encoding="utf-8")
+    assert windows_requirement(lock) == f"streamvox==3.1.2 --hash=sha256:{digest}"
+    for invalid in (
+        mac, entry + entry, entry.replace(digest, "bad"), entry.replace("win_amd64", "wrong", 1)
+    ):
+        lock.write_text(invalid, encoding="utf-8")
+        with pytest.raises(ValueError):
+            windows_requirement(lock)
+
+
 def test_fixed_download_verifies_before_caching_and_reuses_cache(tmp_path: Path, monkeypatch) -> None:
     """只有通过固定大小和摘要的下载可复用，第二次运行不再访问网络。"""
     payload = b"fixed public model"

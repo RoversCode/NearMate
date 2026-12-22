@@ -11,6 +11,13 @@ const require = createRequire(import.meta.url);
 const projectDir = fileURLToPath(new URL("..", import.meta.url));
 const sourceIcon = resolve(projectDir, "../assets/icon.png");
 
+test("Windows 封装复用已锁定的依赖，不在加载 sharp 后重装工作区或自动发布", async () => {
+  const builder = await readFile(join(projectDir, "electron-builder.yml"), "utf8");
+  const pkg = JSON.parse(await readFile(join(projectDir, "package.json"), "utf8"));
+  assert.match(builder, /^npmRebuild: false$/m);
+  assert.match(pkg.scripts["package:unpacked"], /--publish never\b/);
+});
+
 test("发行配置必须写入 EXE 图标，并让安装器和快捷方式使用同一品牌", async () => {
   const builder = await readFile(join(projectDir, "electron-builder.yml"), "utf8");
   const installer = await readFile(resolve(projectDir, "../installer/NearMate.iss"), "utf8");
