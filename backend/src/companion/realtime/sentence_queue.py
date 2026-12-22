@@ -82,7 +82,7 @@ class SentenceQueue:
 class StreamingSentenceBuffer:
     """按流式文本增量切出适合送入 TTS 的句子片段。
 
-    该缓冲区先等待最小 token 门槛，再优先按句末标点输出完整语义段；
+    该缓冲区先等待最小可播长度，再优先按句末标点输出完整语义段；
     只有缓冲过长且迟迟没有句末标点时，才用逗号级标点兜底。
     """
 
@@ -91,6 +91,7 @@ class StreamingSentenceBuffer:
         *,
         min_segment_tokens: int = 10,
         max_segment_tokens: int = 80,
+        min_han_characters: int | None = None,
         token_counter: Callable[[str], int] = count_text_tokens,
         speakable_projector: Callable[[str], str] = project_speakable_text,
     ) -> None:
@@ -99,6 +100,7 @@ class StreamingSentenceBuffer:
         Args:
             min_segment_tokens: 普通流式切分允许送入 TTS 的最小 token 数。
             max_segment_tokens: 超过该 token 数后才启用逗号级兜底切分。
+            min_han_characters: 中文可按可朗读汉字数提前满足长度要求，保留完整句子的播放位置。
             token_counter: 文本 token 计数函数，生产默认使用本地 tokenizer，测试可注入确定性计数器。
             speakable_projector: 将原始流式文本投影为可朗读文本的函数，控制标签不参与门槛判断。
         """
@@ -111,6 +113,7 @@ class StreamingSentenceBuffer:
         self._first_segment_released = False
         # 最小 token 门槛保护 TTS 不收到“嗯。”这类缺少上下文的短片段。
         self.min_segment_tokens = max(1, min_segment_tokens)
+        self._min_han_characters = max(1, min_han_characters) if min_han_characters is not None else None
         # 最大 token 门槛只负责触发逗号级兜底，不做硬字符截断，避免把半句话强行切碎。
         self.max_segment_tokens = max(self.min_segment_tokens, max_segment_tokens)
         self._token_counter = token_counter
@@ -132,7 +135,7 @@ class StreamingSentenceBuffer:
 
         # 将新 delta 接到历史半句后面，再从左到右寻找切分点，保证跨 delta 的句子也能被切出。
         self._buffer += delta
-        if not self._has_min_tokens(self._buffer):
+        if not self._has_min_length(self._buffer):
             return []
 
         completed_sentences = self._drain_by_sentence_end()
@@ -315,7 +318,7 @@ class StreamingSentenceBuffer:
             return [tail]
 
         # 短尾句单独播报会显得突兀，收口时优先并回最近一个完整句段改善 TTS 节奏。
-        if not self._has_min_tokens(tail):
+        if not self._has_min_length(tail):
             return [format_text(f"{pending_last_segment}{tail}")]
 
         return [pending_last_segment, tail]
@@ -327,22 +330,20 @@ class StreamingSentenceBuffer:
             segment: 待检查的候选句段。
 
         Returns:
-            同时具备语义文本和最低 token 数时返回 `True`。
+            同时具备语义文本和最低可播长度时返回 `True`。
         """
 
-        return self._has_semantic_text(segment) and self._has_min_tokens(segment)
+        return self._has_semantic_text(segment) and self._has_min_length(segment)
 
-    def _has_min_tokens(self, text: str) -> bool:
-        """判断文本是否达到最低流式推理 token 数。
+    def _has_min_length(self, text: str) -> bool:
+        """中文常用词可能把多个音节压成一个 token。长度判断沿用去除标签后的文本。"""
 
-        Args:
-            text: 待检查文本。
-
-        Returns:
-            token 数达到最低门槛时返回 `True`。
-        """
-
-        return self._token_count(self._project_speakable_text(text)) >= self.min_segment_tokens
+        spoken = self._project_speakable_text(text)
+        if self._token_count(spoken) >= self.min_segment_tokens:
+            return True
+        if self._min_han_characters is None or len(spoken) < self._min_han_characters:
+            return False
+        return sum("\u3400" <= ch <= "\u9fff" for ch in spoken) >= self._min_han_characters
 
     def _token_count(self, text: str) -> int:
         """计算文本 token 数，空白文本直接视为零。

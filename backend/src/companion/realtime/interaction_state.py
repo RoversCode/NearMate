@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from threading import RLock
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from companion.observability.logging_config import get_backend_logger
+
+if TYPE_CHECKING:
+    from companion.realtime.assistant_events import VoiceActionResult
 
 
 logger = get_backend_logger(__name__)
@@ -189,6 +192,10 @@ class InteractionState:
     last_activity_at: float | None = None
     last_followup_activity_at: float | None = None
     last_turn_finished_at: float | None = None
+    # 每个语音请求至多放行一批操作。与输入和播报身份共用同一把锁。
+    _voice_action_request: str | None = field(default=None, init=False, repr=False)
+    _voice_action_after: float = field(default=0.0, init=False, repr=False)
+    _voice_action_stopped: bool = field(default=False, init=False, repr=False)
     # Final ASR 的输入收口与输出接管会被不同线程观察，必须共享同一个状态读写边界。
     _state_lock: RLock = field(default_factory=RLock, init=False, repr=False, compare=False)
     _public_state_revision: int = field(default=0, init=False, repr=False, compare=False)
@@ -243,8 +250,13 @@ class InteractionState:
             return "processing"
         return "idle"
 
-    def current_assistant_output_identity(self) -> tuple[str, str | None] | None:
+    def current_assistant_output_identity(
+        self, *, playout_only: bool = False
+    ) -> tuple[str, str | None] | None:
         """原子读取当前仍在处理或播放的助手输出身份。
+
+        Args:
+            playout_only: 插话只针对已经开始播放的输出。
 
         Returns:
             活跃输出的请求编号和可选 generation 编号；没有活跃输出时返回空。
@@ -253,6 +265,8 @@ class InteractionState:
         with self._state_lock:
             output = self.assistant_output_state
             if output.state == "idle" or output.request_id is None:
+                return None
+            if playout_only and not output.playout_active:
                 return None
             return output.request_id, output.generation_id
 
@@ -321,12 +335,52 @@ class InteractionState:
             self.input_state.finish()
             if assistant_request_id is None:
                 return
+            self._voice_action_request = assistant_request_id
+            self._voice_action_after = now + 0.8
+            self._voice_action_stopped = False
             self.assistant_output_state.register_request(assistant_request_id)
             self._refresh_activity(
                 now=now,
                 refresh_followup=True,
                 reason="assistant_request_queued",
             )
+
+    def note_voice_onset(self, *, now: float) -> str | None:
+        """从首个 VAD 帧就暂缓放行，短噪声自行过期，连续人声由 input_state 接管。"""
+        with self._state_lock:
+            self._voice_action_after = max(self._voice_action_after, now + 0.25)
+            return self.pending_voice_action()
+
+    def pending_voice_action(self) -> str | None:
+        """返回仍有可能申请工具执行的语音请求，供下一次开口绑定。"""
+        with self._state_lock:
+            if self.assistant_output_state.request_id == self._voice_action_request:
+                return self._voice_action_request
+            return None
+
+    def stop_voice_action(self, request_id: str) -> None:
+        """只撤回开口时绑定的、还没有进入工具准备阶段的语音操作。"""
+        with self._state_lock:
+            if request_id == self._voice_action_request:
+                self._voice_action_stopped = True
+
+    def voice_action_decision(self, request_id: str, *, now: float) -> tuple[VoiceActionResult, float]:
+        """工具准备之前的唯一放行点。改口换了请求，旧结果不能重新取得资格。"""
+        with self._state_lock:
+            if (
+                not request_id
+                or request_id != self._voice_action_request
+                or request_id != self.assistant_output_state.request_id
+            ):
+                return "superseded", 0.0
+            if self._voice_action_stopped:
+                return "stopped", 0.0
+            if self.input_state.active:
+                return "wait", 0.1
+            if now < self._voice_action_after:
+                return "wait", self._voice_action_after - now
+            self._voice_action_request = None
+            return "allow", 0.0
 
     def register_assistant_request(
         self,
@@ -417,6 +471,8 @@ class InteractionState:
                 generation_id=generation_id,
             )
             if accepted:
+                if self._voice_action_request == request_id:
+                    self._voice_action_request = None
                 self._refresh_activity(now=now, refresh_followup=True, reason="assistant_audio_publishing_cancelled")
             return accepted
 
@@ -444,6 +500,8 @@ class InteractionState:
                 generation_id=generation_id,
             )
             if accepted:
+                if self._voice_action_request == request_id:
+                    self._voice_action_request = None
                 self.last_turn_finished_at = now
                 self._refresh_activity(now=now, refresh_followup=True, reason="assistant_output_finished")
             return accepted

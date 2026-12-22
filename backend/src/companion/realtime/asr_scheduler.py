@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from companion.observability.logging_config import get_backend_logger
+from companion.realtime.interjection_acoustics import AcousticCue, short_speech_cue
 
 
 logger = get_backend_logger(__name__)
@@ -43,6 +44,7 @@ class PartialAsrResult:
     byte_count: int
     # 原始请求提交时间，便于后续计算排队和推理耗时。
     submitted_at: float
+    acoustic_cue: AcousticCue | None = None
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,7 @@ class FinalAsrResult:
     byte_count: int
     # 原始请求提交时间。
     submitted_at: float
+    acoustic_cue: AcousticCue | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,7 @@ class EndpointEouResult:
     byte_count: int
     # 原始请求提交时间。
     submitted_at: float
+    acoustic_cue: AcousticCue | None = None
 
 
 @dataclass(frozen=True)
@@ -428,7 +432,7 @@ class AsrScheduler:
                         (self.now() - snapshot.submitted_at) * 1000,
                     )
                     result = self._run_partial_sync(snapshot)
-                    logger.info(f"结果：{result}")
+                    logger.info("partial ASR 完成 turn_id=%s text_length=%s", snapshot.turn_id, len(result.text))
                     with self._lock:
                         # stop 已请求时丢弃迟到结果，避免 stop 清理后又出现旧完成项。
                         if not self._stop_requested:
@@ -468,7 +472,8 @@ class AsrScheduler:
                 )
                 start_at = self.now()
                 result = self._run_final_sync(snapshot)
-                logger.info(f"turn_id {snapshot.turn_id}，final asr耗时 {self.now() - start_at}，结果：{result}")
+                logger.info("final ASR 完成 turn_id=%s duration=%.3f text_length=%s",
+                            snapshot.turn_id, self.now() - start_at, len(result.text))
                 with self._lock:
                     # stop 已请求时丢弃迟到结果，避免 room 结束后旧 final 回流。
                     if not self._stop_requested:
@@ -543,6 +548,7 @@ class AsrScheduler:
         transcript = asyncio.run(self.asr_provider.transcribe_partial(snapshot.pcm16))
         return PartialAsrResult(
             text=transcript.text,
+            acoustic_cue=short_speech_cue(transcript.text, snapshot.pcm16, partial=True),
             turn_id=snapshot.turn_id,
             input_track_generation=snapshot.input_track_generation,
             byte_count=snapshot.byte_count,
@@ -556,6 +562,7 @@ class AsrScheduler:
         text = asyncio.run(self.asr_provider.transcribe_final(snapshot.pcm16))
         return FinalAsrResult(
             text=text,
+            acoustic_cue=short_speech_cue(text, snapshot.pcm16),
             turn_id=snapshot.turn_id,
             input_track_generation=snapshot.input_track_generation,
             byte_count=snapshot.byte_count,
@@ -573,6 +580,7 @@ class AsrScheduler:
         probability = float(self.text_eou_provider.predict_end_probability(text))
         return EndpointEouResult(
             text=text,
+            acoustic_cue=short_speech_cue(text, snapshot.pcm16),
             eou_probability=probability,
             turn_id=snapshot.turn_id,
             input_track_generation=snapshot.input_track_generation,

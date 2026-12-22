@@ -18,6 +18,7 @@ from companion.foreground_self_reflection.tool_commit_broker import (
     SelfReflectionToolCommitBroker,
 )
 from companion.runtime_memory.compaction import RuntimeMemoryCompactionWorker
+from companion.realtime.voice_actions import VoiceActionBroker
 from companion.realtime.assistant_events import (
     AcknowledgeActivityProgressCommand,
     ActivityCancellationResultCommand,
@@ -32,6 +33,7 @@ from companion.realtime.assistant_events import (
     BackgroundAgentInteractionSubmissionRejectedCommand,
     RuntimeEvent,
     TaskMemoryLookupResultCommand,
+    VoiceActionDecisionCommand,
     TimedReminderCommandResultCommand,
     RuntimeMemoryCompactionPlanCommand,
     SelfReflectionToolCommitDecisionCommand,
@@ -63,6 +65,7 @@ class AssistantChildRuntime:
         work_interaction_submission_broker: WorkInteractionSubmissionBroker | None = None,
         task_memory_lookup_broker: TaskMemoryLookupBroker | None = None,
         activity_cancellation_broker: ActivityCancellationBroker | None = None,
+        voice_action_broker: VoiceActionBroker | None = None,
         timed_reminder_command_broker: TimedReminderCommandBroker | None = None,
         runtime_memory_compaction_worker: RuntimeMemoryCompactionWorker | None = None,
         self_reflection_coordinator: ForegroundSelfReflectionCoordinator | None = None,
@@ -93,6 +96,7 @@ class AssistantChildRuntime:
         )
         self._task_memory_lookup_broker = task_memory_lookup_broker
         self._activity_cancellation_broker = activity_cancellation_broker
+        self._voice_action_broker = voice_action_broker
         self._timed_reminder_command_broker = timed_reminder_command_broker
         self._runtime_memory_compaction_worker = runtime_memory_compaction_worker
         self._self_reflection_coordinator = self_reflection_coordinator
@@ -269,6 +273,10 @@ class AssistantChildRuntime:
         if isinstance(command, ActivityCancellationResultCommand):
             if self._activity_cancellation_broker is not None:
                 self._activity_cancellation_broker.apply_result(command)
+            return
+        if isinstance(command, VoiceActionDecisionCommand):
+            if self._voice_action_broker is not None:
+                self._voice_action_broker.apply_decision(command)
             return
         if isinstance(command, TimedReminderCommandResultCommand):
             if self._timed_reminder_command_broker is not None:

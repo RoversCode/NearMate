@@ -13,9 +13,14 @@ from companion.realtime.assistant_events import (
     CancelCurrentGenerationCommand,
     SelfReflectionToolCommitDecisionCommand,
     RuntimeEvent,
+    VoiceActionDecisionCommand,
+    VoiceActionResult,
 )
+from companion.realtime.voice_actions import MEMORY_ACTION_CHECK, VOICE_ACTION_CHECK
+from companion.personal_memory.conversation import MemoryConversation
+from companion.realtime.speech_resume import SpeechResumeBuffer
 from companion.realtime.assistant_output_contracts import progress_references_payload
-from companion.realtime.assistant_process_handle import SwappableAssistantProcessClient
+from companion.realtime.assistant_process_handle import AssistantProcessEpochError, SwappableAssistantProcessClient
 from companion.realtime.system_notice_playout import SystemNoticePlayoutTracker
 from companion.realtime.runtime_identity import (
     AssistantRequestIdentityConflict,
@@ -86,6 +91,9 @@ class AssistantProcessBridge:
         assistant_control_queue: Queue[AssistantControlCommand],
         event_queue: Queue[RuntimeEvent],
         audio_output_scheduler: AssistantAudioOutputLike,
+        voice_action_decider: Callable[[str], tuple[VoiceActionResult, float]] | None = None,
+        speech_resume: SpeechResumeBuffer | None = None,
+        memory_conversation: MemoryConversation | None = None,
         system_notice_playout_tracker: SystemNoticePlayoutTracker | None = None,
         request_committed_handler: Callable[[AssistantRequest], None] | None = None,
         request_identity_registry: AssistantRequestIdentityRegistry | None = None,
@@ -117,6 +125,9 @@ class AssistantProcessBridge:
         self.event_queue = event_queue
         # audio_output_scheduler 是音频事件的唯一出口，bridge 不直接调用 LiveKit capture_frame。
         self.audio_output_scheduler = audio_output_scheduler
+        self._voice_action_decider = voice_action_decider
+        self._speech_resume = speech_resume
+        self._memory_conversation = memory_conversation
         self.system_notice_playout_tracker = system_notice_playout_tracker
         # 请求提交回调用于在 Bridge 消费前确认 Notice lease 与 system request 身份。
         self.request_committed_handler = request_committed_handler
@@ -387,6 +398,10 @@ class AssistantProcessBridge:
             # 在加锁边界内做健康检查：输出链路不可用或正在停止时直接拒绝新请求。
             if not self._can_accept_submissions_locked():
                 return False
+            if self._speech_resume is not None:
+                request = self._speech_resume.prepare(request)
+            if self._memory_conversation is not None:
+                request = self._memory_conversation.prepare(request)
             try:
                 if self.request_identity_registry is not None:
                     self.request_identity_registry.claim(request)
@@ -415,6 +430,10 @@ class AssistantProcessBridge:
             if failed_requests is None:
                 # 请求越过队列提交边界，此后即使回调失败也视为已入队，不能再倒回。
                 self.assistant_request_queue.put(request)
+                if self._speech_resume is not None:
+                    self._speech_resume.register(request)
+                if self._memory_conversation is not None:
+                    self._memory_conversation.register(request)
             # request_committed_handler 负责请求入队后的主进程侧 bookkeeping：
             # 例如 system notice 需要登记输出身份，以及通知提醒协调器请求已入队。
             if failed_requests is None and self.request_committed_handler is not None:
@@ -781,6 +800,8 @@ class AssistantProcessBridge:
 
             # 插话取消必须先停止旧语音，再通知助手 runtime，减少用户听到旧回复尾音的窗口。
             if command.kind == "cancel_current_generation":
+                if self._speech_resume is not None:
+                    self._speech_resume.interrupt(command)
                 if command.request_id is None:
                     self.audio_output_scheduler.clear_pending_audio()
                 else:
@@ -896,6 +917,47 @@ class AssistantProcessBridge:
                 continue
             consumed = True
 
+    def _check_voice_action(self, event: RuntimeEvent) -> None:
+        """回复只能回到发起这次核对的子进程，不能进入公开事件流。"""
+        if event.retired_runtime_event or event.runtime_epoch != self.assistant_runtime.current_epoch:
+            return
+        request_id = event.payload.get("request_id")
+        generation_id = event.payload.get("generation_id")
+        check_id = event.payload.get("check_id")
+        if not all(isinstance(value, str) and value for value in (request_id, generation_id, check_id)):
+            return
+        memory_request = None
+        if event.type == MEMORY_ACTION_CHECK:
+            # 要写入的文字只取自已提交的原用户请求，子进程不能指定新内容或角色。
+            memory_request = self.request_ownership_ledger.get_request(request_id)
+            if memory_request is None or not memory_request.foreground_context.get("personal_memory_command"):
+                return
+        result: VoiceActionResult
+        if memory_request and memory_request.source == "text_input":
+            result, retry_after = "allow", 0.0
+        elif self._voice_action_decider is not None:
+            result, retry_after = self._voice_action_decider(request_id)
+        else:
+            result, retry_after = "unavailable", 0.0
+        reply = ""
+        if result == "allow" and memory_request and self._memory_conversation is not None:
+            reply = self._memory_conversation.execute(memory_request)
+        try:
+            self.assistant_runtime.submit_control_command_for_epoch(
+                VoiceActionDecisionCommand(
+                    check_id=check_id,
+                    request_id=request_id,
+                    generation_id=generation_id,
+                    result=result,
+                    retry_after=retry_after,
+                    local_reply=reply,
+                ),
+                runtime_epoch=event.runtime_epoch,
+            )
+        except AssistantProcessEpochError:
+            # 禁止向新进程补发旧许可。原等待方会因超时拒绝执行。
+            logger.warning("语音操作核对回执未送达 request_id=%s", request_id)
+
     def drain_assistant_runtime_once(self) -> bool:
         """把 assistant runtime 产生的事件分类发出去。
 
@@ -927,6 +989,11 @@ class AssistantProcessBridge:
                             else None
                         ),
                     )
+            if self._speech_resume is not None:
+                self._speech_resume.observe(event)
+            if event.type in {VOICE_ACTION_CHECK, MEMORY_ACTION_CHECK}:
+                self._check_voice_action(event)
+                continue
             if event.type == "assistant.tts_timing":
                 # 计时到主进程即止，既不广播，也不触发播放结束或请求结算。
                 if not event.retired_runtime_event:

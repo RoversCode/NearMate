@@ -65,6 +65,7 @@ from companion.observability.realtime_latency import RealtimeLatencyRecorder
 from companion.observability.prompt_audit import PromptAuditRecorder
 from companion.records.debug import InteractionDebugRecorder, NoopInteractionDebugRecorder
 from companion.prompt.builder import PromptBuilder
+from companion.realtime.voice_actions import VoiceActionBroker
 from companion.realtime.assistant_events import (
     AssistantControlCommand,
     ActivityCancellationResultCommand,
@@ -75,6 +76,7 @@ from companion.realtime.assistant_events import (
     BackgroundAgentInteractionAnswerCommand,
     BackgroundAgentInteractionSubmissionRejectedCommand,
     TaskMemoryLookupResultCommand,
+    VoiceActionDecisionCommand,
     TimedReminderCommandResultCommand,
     RuntimeMemoryCompactionPlanCommand,
     CancelCurrentGenerationCommand,
@@ -575,19 +577,20 @@ def _build_assistant_child_runtime(
         # 所有助手子进程事实共用这一条 FIFO，保证 Recovery 工具事实不会被普通输出超车。
         runtime_event_queue: Any = __import__("queue").Queue()
 
-        def emit_self_reflection_event(event: RuntimeEvent) -> None:
-            """写入 Self-Reflection 内部事实，并立即唤醒跨进程转发循环。
+        def emit_internal_event(event: RuntimeEvent) -> None:
+            """写入助手内部事实，并立即唤醒跨进程转发循环。
 
             Args:
-                event: Recovery 结果或同步工具提交请求。
+                event: Recovery 结果、同步工具提交或执行前核对请求。
             """
 
             runtime_event_queue.put(event)
             if event_notifier is not None:
                 event_notifier()
 
+        voice_action_broker = VoiceActionBroker(emit_event=emit_internal_event)
         self_reflection_tool_commit_broker = SelfReflectionToolCommitBroker(
-            emit_event=emit_self_reflection_event,
+            emit_event=emit_internal_event,
         )
 
         # 和风天气凭据按需通过单事务快照读取：修改或清除天气密钥时无需重建助手子进程；
@@ -669,6 +672,7 @@ def _build_assistant_child_runtime(
             ),
             task_memory_lookup_broker=task_memory_lookup_broker,
             activity_cancellation_broker=activity_cancellation_broker,
+            voice_action_broker=voice_action_broker,
             timed_reminder_command_broker=timed_reminder_command_broker,
             tool_waiting_policy_resolver=ToolWaitingPolicyResolver(
                 store=ToolWaitingPolicyStore(config.tool_waiting_policies_path)
@@ -777,6 +781,7 @@ def _build_assistant_child_runtime(
             ),
             task_memory_lookup_broker=task_memory_lookup_broker,
             activity_cancellation_broker=activity_cancellation_broker,
+            voice_action_broker=voice_action_broker,
             timed_reminder_command_broker=timed_reminder_command_broker,
             runtime_memory_compaction_worker=runtime_memory_compaction_worker,
             self_reflection_coordinator=self_reflection_coordinator,
@@ -950,6 +955,7 @@ def _process_assistant_control_command(
             BackgroundAgentInteractionSubmissionRejectedCommand,
             TaskMemoryLookupResultCommand,
             ActivityCancellationResultCommand,
+            VoiceActionDecisionCommand,
             TimedReminderCommandResultCommand,
             RuntimeMemoryCompactionPlanCommand,
             SelfReflectionToolCommitDecisionCommand,
@@ -969,6 +975,7 @@ def _process_assistant_control_command(
             BackgroundAgentInteractionSubmissionRejectedCommand,
             TaskMemoryLookupResultCommand,
             ActivityCancellationResultCommand,
+            VoiceActionDecisionCommand,
             TimedReminderCommandResultCommand,
             RuntimeMemoryCompactionPlanCommand,
             SelfReflectionToolCommitDecisionCommand,

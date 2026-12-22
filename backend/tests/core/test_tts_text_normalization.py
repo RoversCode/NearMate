@@ -244,6 +244,23 @@ def test_streamvox_model_profile_drives_residual_digit_policy(
     assert profile.force_remaining_digits is force_remaining_digits
 
 
+def test_spoken_han_length_respects_tags_and_keeps_short_acknowledgements_together() -> None:
+    sentence_buffer = StreamingSentenceBuffer(min_han_characters=10, token_counter=lambda _: 1)
+    opening = "[这些控制标签中的汉字不参与计数]嗯。"
+    line = "一座白色的灯塔在远处亮了起来。"
+    assert sentence_buffer.push_text_delta(opening + "好的。") == []
+    assert sentence_buffer.push_text_delta(line + "沿着海边") == [opening + "好的。" + line]
+    assert sentence_buffer.push_text_delta("的小路慢慢向前走。下一句。") == []
+    assert sentence_buffer.flush() == ["沿着海边的小路慢慢向前走。下一句。"]
+
+
+def test_spoken_han_length_is_optional_and_never_splits_english_words() -> None:
+    plain = StreamingSentenceBuffer(token_counter=lambda _: 1)
+    assert plain.push_text_delta("沿着海边的小路慢慢向前走。下一句。") == []
+    chinese = StreamingSentenceBuffer(min_han_characters=10, token_counter=lambda _: 1)
+    assert chinese.push_text_delta("Good evening. See you soon.") == []
+
+
 def test_streaming_sentence_buffer_preserves_semantic_hyphens() -> None:
     """分句阶段不得在 TTS 正则化之前破坏范围、型号或路径中的短横线。"""
 

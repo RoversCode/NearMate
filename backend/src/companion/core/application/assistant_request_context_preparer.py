@@ -34,6 +34,7 @@ from companion.materials.foreground_view import build_foreground_turn_material_s
 from companion.materials.models import MaterialWorkloadProfile, TurnMaterialContext
 from companion.observability.logging_config import get_backend_logger
 from companion.runtime_memory.store import RuntimeMemoryStore
+from companion.personal_memory.service import PersonalMemory
 from companion.realtime.assistant_output_contracts import (
     resolve_assistant_output_contract,
 )
@@ -116,6 +117,7 @@ class AssistantRequestContextPreparer:
         ]
         | None = None,
         runtime_memory_store: RuntimeMemoryStore | None = None,
+        personal_memory: PersonalMemory | None = None,
         activity_progress_ledger: ActivityProgressLedger | None = None,
         timed_reminder_service: TimedReminderService | None = None,
         timed_reminder_delivery: TimedReminderDeliveryCoordinator | None = None,
@@ -140,6 +142,7 @@ class AssistantRequestContextPreparer:
         self.activity_notice_result_context = activity_notice_result_context
         self.pending_work_interactions_provider = pending_work_interactions_provider
         self.runtime_memory_store = runtime_memory_store or RuntimeMemoryStore()
+        self.personal_memory = personal_memory
         self.activity_progress_ledger = (
             activity_progress_ledger or ActivityProgressLedger()
         )
@@ -479,6 +482,24 @@ class AssistantRequestContextPreparer:
             },
             runtime_memory_snapshot=self.runtime_memory_store.snapshot(),
             history_policy="stable_dialogue",
+        )
+
+    def prepare_short_voice_reply(self) -> PreparedAssistantRequestContext:
+        """两次识别一致的极短插话只做对话，不领取材料、环境、通知或权限。"""
+
+        profile = self.hub.current_prompt_profile_payload()
+        return PreparedAssistantRequestContext(
+            snapshot=AssistantRequestContextSnapshot(
+                character_card=profile["character_card"],
+                user_call_name=profile["user_call_name"],
+                user_self_intro=profile["user_self_intro"],
+                user_extra_notes=profile["user_extra_notes"],
+                turn_material_context_id=None,
+                environment_snapshot=None,
+                foreground_context={"short_reply_only": True},
+                runtime_memory_snapshot=self.runtime_memory_store.snapshot(),
+            ),
+            lease=CompositeAssistantRequestContextLease(leases=()),
         )
 
     def prepare_system_output_snapshot(self) -> AssistantRequestContextSnapshot:

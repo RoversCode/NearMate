@@ -18,6 +18,7 @@ from companion.realtime.assistant_events import RuntimeEvent
 from companion.realtime.media_tracks import AssistantAudioPublisher, create_assistant_audio_publisher
 from companion.realtime.notify_queue import NotifyQueue
 from companion.realtime.playout_delivery import PlayoutCompletion
+from companion.realtime.speech_resume import SpeechResumeBuffer
 from companion.realtime.system_notice_playout import SystemNoticePlayoutTracker
 
 
@@ -90,9 +91,11 @@ class _CancelledAudioRequest:
 
     Args:
         playout_cancelled_emitted: 是否已经发布过播放取消事实。
+        finished_seen: 取消的请求是否已收到音频完成事件。
     """
 
     playout_cancelled_emitted: bool = False
+    finished_seen: bool = False
 
 
 class AssistantAudioOutputScheduler:
@@ -115,6 +118,7 @@ class AssistantAudioOutputScheduler:
         latency_recorder: RealtimeLatencyRecorder | None = None,
         system_notice_playout_tracker: SystemNoticePlayoutTracker | None = None,
         audio_finished_handler: Callable[[str], object] | None = None,
+        speech_resume: SpeechResumeBuffer | None = None,
     ) -> None:
         """初始化调度器生命周期和跨线程队列。
 
@@ -159,6 +163,7 @@ class AssistantAudioOutputScheduler:
         self.latency_recorder = latency_recorder
         self.system_notice_playout_tracker = system_notice_playout_tracker
         self.audio_finished_handler = audio_finished_handler
+        self._speech_resume = speech_resume
 
         # _work_queue 承载音频 chunk 和 audio_finished，按助手运行时生产顺序串行处理。
         self._work_queue: NotifyQueue[QueuedAssistantAudioEvent] = NotifyQueue()
@@ -403,7 +408,7 @@ class AssistantAudioOutputScheduler:
                 cancelled_request.playout_cancelled_emitted = True
                 should_emit_cancelled = True
             if removed_finished:
-                self._cancelled_audio_requests.pop(normalized_request_id, None)
+                self._finish_cancelled_request_locked(normalized_request_id)
 
         if should_emit_cancelled and cancelled_playout is not None:
             self._emit_request_playout_cancelled(cancelled_playout)
@@ -593,6 +598,8 @@ class AssistantAudioOutputScheduler:
                 )
                 request_id = self._event_request_id(event)
                 if committed and request_id is not None:
+                    if self._speech_resume is not None:
+                        self._speech_resume.finished(request_id)
                     self._finish_system_notice_playout(request_id)
                     if self.audio_finished_handler is not None:
                         self.audio_finished_handler(request_id)
@@ -697,6 +704,10 @@ class AssistantAudioOutputScheduler:
             return
         # 新段不能依赖 call_soon 的执行顺序；清理回调晚到时在首帧前主动完成同一代际的清理。
         self._apply_pending_publisher_clear(queued_event.clear_generation)
+        if self._speech_resume is not None and output_pcm16 and "speech_offset" in event.payload:
+            self._speech_resume.publishing(
+                event, starts_at=self.now() + getattr(self._publisher, "queued_duration", 0.0)
+            )
         await self._publisher.publish_pcm16(pcm16=output_pcm16, sample_rate=self.output_sample_rate)
         # publish 的 await 期间可能发生清空或请求级取消；两项检查与播放身份登记
         # 必须在同一临界区完成，禁止取消后重新发布 started。
@@ -769,18 +780,22 @@ class AssistantAudioOutputScheduler:
             loop.call_soon_threadsafe(work_available.set)
 
     def _apply_pending_publisher_clear(self, expected_generation: int) -> None:
-        """在音频线程中只应用一次仍有效的全局清理代际。
+        """新段发布前，在音频线程中完成尚未执行的全局或请求级清理。
 
         Args:
             expected_generation: 回调或即将发布的音频绑定的清理代际。
         """
 
         with self._state_lock:
-            if (
-                self._clear_generation != expected_generation
-                or self._publisher_cleared_generation >= expected_generation
-                or self._publisher is None
-            ):
+            if self._clear_generation != expected_generation or self._publisher is None:
+                return
+            # 队列可能先于旧请求的 call_soon 回调拿到下一段。此时立即清掉旧缓存，
+            # 让迟到的回调找不到旧身份，不能在新段的第一帧之后清空整个共享音轨。
+            active_id = self._active_playout.request_id if self._active_playout is not None else None
+            if active_id is not None and active_id in self._cancelled_audio_requests:
+                self._active_playout = None
+                self._release_finished_cancellation_locked(active_id)
+            elif self._publisher_cleared_generation >= expected_generation:
                 return
             self._publisher.clear_queue()
             self._publisher_cleared_generation = expected_generation
@@ -922,19 +937,31 @@ class AssistantAudioOutputScheduler:
             if should_emit_cancelled:
                 cancelled_request.playout_cancelled_emitted = True
             if event.type == "assistant.audio_finished":
-                self._cancelled_audio_requests.pop(request_id, None)
-                if (
-                    self._active_playout is not None
-                    and self._active_playout.request_id == request_id
-                ):
-                    self._active_playout = None
-                if self._inflight_playout == identity:
-                    self._inflight_playout = None
+                self._finish_cancelled_request_locked(request_id)
             else:
                 self._cancelled_audio_requests.move_to_end(request_id)
         if should_emit_cancelled and identity is not None:
             self._emit_request_playout_cancelled(identity)
         return True
+
+    def _finish_cancelled_request_locked(self, request_id: str) -> None:
+        """音频完成事件可能早于正在发布的最后一帧返回。"""
+
+        cancelled = self._cancelled_audio_requests.get(request_id)
+        if cancelled is not None:
+            cancelled.finished_seen = True
+            self._release_finished_cancellation_locked(request_id)
+
+    def _release_finished_cancellation_locked(self, request_id: str) -> None:
+        """清理回调和在途帧都结束后，才能移除已经收到完成事件的取消记录。"""
+
+        cancelled = self._cancelled_audio_requests.get(request_id)
+        if cancelled is None or not cancelled.finished_seen:
+            return
+        for current in (self._inflight_playout, self._active_playout):
+            if current is not None and current.request_id == request_id:
+                return
+        self._cancelled_audio_requests.pop(request_id, None)
 
     def _remember_cancelled_request_locked(
         self,
@@ -976,6 +1003,8 @@ class AssistantAudioOutputScheduler:
         with self._state_lock:
             if self._inflight_playout == playout:
                 self._inflight_playout = None
+                if playout is not None and playout.request_id is not None:
+                    self._release_finished_cancellation_locked(playout.request_id)
 
     def _schedule_publisher_clear_for_request(self, request_id: str) -> None:
         """在音频线程中核对身份后清理指定请求的底层缓存。
@@ -1006,6 +1035,7 @@ class AssistantAudioOutputScheduler:
                     return
                 if active_matches:
                     self._active_playout = None
+                    self._release_finished_cancellation_locked(request_id)
             if publisher is None:
                 return
             try:
@@ -1025,6 +1055,7 @@ class AssistantAudioOutputScheduler:
                     and self._active_playout.request_id == request_id
                 ):
                     self._active_playout = None
+                    self._release_finished_cancellation_locked(request_id)
             return
         try:
             loop.call_soon_threadsafe(clear_if_request_is_still_current)
@@ -1040,6 +1071,7 @@ class AssistantAudioOutputScheduler:
                     and self._active_playout.request_id == request_id
                 ):
                     self._active_playout = None
+                    self._release_finished_cancellation_locked(request_id)
 
     def _commit_audio_finished_event(
         self,

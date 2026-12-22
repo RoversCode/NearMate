@@ -43,6 +43,8 @@ from companion.realtime.assistant_events import (
 )
 from companion.realtime.assistant_process_client import AssistantProcessClient
 from companion.realtime.assistant_audio_output import AssistantAudioOutputScheduler
+from companion.realtime.speech_resume import SpeechResumeBuffer
+from companion.personal_memory.conversation import MemoryConversation
 from companion.realtime.assistant_process_bridge import (
     AssistantOutputUnavailableError,
     AssistantProcessBridge,
@@ -634,6 +636,7 @@ class LiveKitMediaSession:
         self.audio_queue: NotifyQueue[AudioInputItem] = NotifyQueue(maxsize=300)
         self.control_queue: NotifyQueue[AudioControlCommand] = NotifyQueue()
         self.event_queue: NotifyQueue[RuntimeEvent] = event_queue or NotifyQueue()
+        self._speech_resume = SpeechResumeBuffer()
 
         if (
             self.assistant_output_enabled
@@ -641,6 +644,7 @@ class LiveKitMediaSession:
         ):
             self.assistant_audio_output_scheduler = AssistantAudioOutputScheduler(
                 event_queue=self.event_queue,
+                speech_resume=self._speech_resume,
                 assistant_audio_track_factory=self.assistant_audio_track_factory,
                 latency_recorder=self.latency_recorder,
                 system_notice_playout_tracker=self.system_notice_playout_tracker,
@@ -689,12 +693,25 @@ class LiveKitMediaSession:
                     "助手输出侧依赖缺失，无法启动 assistant runtime bridge"
                 )
             # 请求与控制队列只交给 Bridge 持有，所有生产者统一经过其健康提交端口。
+            personal_memory = getattr(self.assistant_request_context_preparer, "personal_memory", None)
             self.assistant_process_bridge = AssistantProcessBridge(
                 assistant_runtime=self.assistant_runtime,
                 assistant_request_queue=NotifyQueue(),
                 assistant_control_queue=NotifyQueue(),
                 event_queue=self.event_queue,
                 audio_output_scheduler=self.assistant_audio_output_scheduler,
+                speech_resume=self._speech_resume,
+                memory_conversation=(
+                    MemoryConversation(
+                        personal_memory, self.assistant_request_context_preparer.hub.character_cards.load_active_card_id
+                    )
+                    if personal_memory is not None else None
+                ),
+                voice_action_decider=lambda request_id: (
+                    self.realtime_input_runtime.interaction_state.voice_action_decision(
+                        request_id, now=time.monotonic()
+                    )
+                ),
                 system_notice_playout_tracker=self.system_notice_playout_tracker,
                 request_committed_handler=self._handle_assistant_request_committed,
                 request_identity_registry=self.assistant_request_identity_registry,
@@ -730,6 +747,8 @@ class LiveKitMediaSession:
             debug_audio_recorder=debug_audio_recorder,
             assistant_output_enabled=self.assistant_output_enabled,
             assistant_request_context_preparer=self.assistant_request_context_preparer,
+            speech_resume_available=self._speech_resume.can_resume,
+            listening_context_provider=self._expects_listening,
             voice_turn_started_handler=(
                 self.turn_admission_sequencer.hold_for_voice
                 if self.turn_admission_sequencer is not None
@@ -772,6 +791,16 @@ class LiveKitMediaSession:
         # SDK 彻底断开房间时的通知回调，由 Controller 在创建会话后注入；
         # 会话自身不持有 Controller 引用，避免双向依赖。
         self._on_final_disconnect_callback: Callable[[], None] | None = None
+
+    def _expects_listening(self, identity: tuple[str, str | None]) -> bool:
+        """用户可能是在接听邀请或指向刚放进材料区的音视频。只读取元数据。"""
+        if self._speech_resume.expects_listening(identity):
+            return True
+        hub = getattr(self.assistant_request_context_preparer, "hub", None)
+        materials = getattr(hub, "turn_materials", None)
+        return materials is not None and any(
+            item.media_class in {"audio", "video"} for item in materials.staged_materials()
+        )
 
     def set_on_final_disconnect(self, callback: Callable[[], None] | None) -> None:
         """注册或替换 LiveKit SDK 最终断连时要执行的通知回调。
