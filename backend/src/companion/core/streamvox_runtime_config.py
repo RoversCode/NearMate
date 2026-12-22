@@ -174,6 +174,10 @@ class PreparedStreamVoxVoice:
     llama_backend: str
     context: dict[str, Any]
 
+    def matches_voice_directory(self, directory: object) -> bool:
+        # Windows 可能为同一目录返回不同大小写。路径比较遵循本机语义，不跟随新的链接。
+        return isinstance(directory, str) and bool(directory) and Path(directory) == self.voice_directory
+
 
 def read_prepared_streamvox_voice(*, execution_config_path: Path, voice_setup_path: Path,
                                  model: str, role_name: str) -> PreparedStreamVoxVoice:

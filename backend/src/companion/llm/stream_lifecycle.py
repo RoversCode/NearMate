@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import socket
+import sys
 from collections.abc import Callable, Iterable, Iterator
 from threading import Event, Lock
 from typing import Protocol, TypeVar
@@ -43,7 +44,7 @@ def resolve_cancellation_reason(
 
 
 def _wake_http1_reader(stream: object) -> bool:
-    """在 macOS 上，另一线程 close 可能无法唤醒阻塞的 recv，导致续说一直等到超时。
+    """打断尚在等下一块数据的读取，让后续请求能立即开始。
 
     仅处理未归还连接池的 HTTP/1 独占响应。HTTP/2 及不提供该扩展的传输交给 SDK。
     """
@@ -60,6 +61,10 @@ def _wake_http1_reader(stream: object) -> bool:
         connection = get_info("socket")
         if isinstance(connection, socket.socket) and not response.is_closed:
             connection.shutdown(socket.SHUT_RDWR)
+            # Windows 的有限时读取会阻塞在 select，shutdown 本身不能唤醒它。
+            # macOS 则要保留描述符直到读线程收到 shutdown 的通知。
+            if sys.platform == "win32":
+                connection.close()
             return True
     except (OSError, RuntimeError, ValueError):
         # 对端可能恰在此时结束，后面仍按正常流程关闭流。
@@ -96,8 +101,7 @@ def iter_cancellable_stream(
             if stream_closed:
                 return
             if cancelled and reading.is_set() and _wake_http1_reader(stream):
-                # 正在阻塞读取的线程会进入 finally，并负责唯一一次 close。
-                # 这里抢先释放文件描述符可能让等待方收不到 shutdown 的唤醒。
+                # 读线程在 finally 中负责唯一一次 SDK 流关闭和归还连接池。
                 return
             try:
                 close_stream()

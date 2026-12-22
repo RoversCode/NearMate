@@ -269,7 +269,7 @@ export async function bootstrap(): Promise<void> {
         mainModuleDir: __dirname
       });
       updateStartupProgress(12, "安装资源检查完成", "正在装配 NearMate 的本地服务。", 25);
-      if (process.platform === "darwin" && !process.env.COMPANION_CONTROL_HTTP_URL?.trim()) {
+      if (!process.env.COMPANION_CONTROL_HTTP_URL?.trim()) {
         // 在服务和三个窗口冻结各自的控制地址之前完成选择。只影响当前进程。
         process.env.COMPANION_CONTROL_HTTP_URL = await chooseAvailableControlUrl(resolveControlHttpRootUrl());
         if (appLifecycle.isAppQuitting()) return;

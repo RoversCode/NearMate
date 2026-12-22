@@ -402,9 +402,9 @@ class RealtimeInputWorker:
 
         # 缓存尚未凑满固定 VAD 窗口的原始 PCM16 字节。
         self._vad_buffer = b""
-        # 较轻的起音可能在 VAD 稳定命中前约 160ms 出现。仅在 Mac 已唤醒会话中
+        # 较轻的起音可能在 VAD 稳定命中前约 160ms 出现。桌面端在已唤醒会话中
         # 保留最近六个 32ms 窗口，不计入声纹或有效人声时长。
-        self._onset_limit = 6 * self.vad_window_bytes if sys.platform == "darwin" else 0
+        self._onset_limit = 6 * self.vad_window_bytes if sys.platform in {"darwin", "win32"} else 0
         self._onset_history = b""
         # 保存尚未达到开口确认阈值的候选语音，确认后一次性并入当前 turn，避免丢失首帧。
         self._speech_start_candidate_pcm16 = b""
@@ -732,7 +732,7 @@ class RealtimeInputWorker:
                 if callable(reset_vad):
                     reset_vad()
 
-        # Silero 需要连续的输入才能区分安静背景和较轻的首音，跟进期间保留 Mac 的安静帧。
+        # Silero 需要连续的输入才能区分安静背景和较轻的首音，保留起音时不要跳过安静帧。
         if not self._onset_limit and not self._current_turn_has_speech and is_silence_fast(item.pcm16):
             return
 
@@ -2370,6 +2370,10 @@ class RealtimeInputWorker:
         interjection = self._classify_interjection(text, acoustic_cue, partial=True)
         if candidate is None or candidate.turn_id != turn_id:
             return pending and interjection is not None
+        # 同一声「嗯」在 Windows 上有时先转写为「嗯」再变成小写 n。
+        # 仅这轮先前已有附和证据时暂缓显示。最终仍需两声降调鼻音，不能吃掉字母或后文。
+        if candidate.heard_acknowledgement and text in {"n", "n n"} and not self._self_reflection_attention_active():
+            return True
         stop_probe = byte_count == candidate.stop_probe_byte_count
         candidate.heard_acknowledgement = interjection == "backchannel"
         candidate.literal_partial = (

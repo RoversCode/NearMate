@@ -72,7 +72,7 @@ def test_formal_engine_uses_local_path_and_confirmed_backends(prepared_voice, mo
     monkeypatch.setitem(sys.modules, 'streamvox', SimpleNamespace(TTSEngine=create_engine))
 
     provider = StreamVoxTtsProvider(config=prepared_voice)
-    assert observed['model'] == str(prepared_voice.model_directory)
+    assert observed['model'] == str(prepared_voice.model_directory.resolve())
     assert observed['voice_store_dir'] == prepared_voice.voice_directory / 'voices'
     assert observed['verify_model_sha256'] is True
     assert observed['onnx_provider'] == 'directml'
@@ -299,6 +299,38 @@ def test_character_apply_rejects_missing_role_without_rebuilding(character_voice
     runtime.switch_streamvox_config.assert_not_called()
     runtime.create_streamvox_role.assert_not_called()
     runtime.delete_streamvox_role.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Windows 音色目录大小写')
+def test_character_apply_checks_roles_with_different_path_casing(character_voice_application):
+    service, card, settings, runtime, _ = character_voice_application
+    state = runtime.get_streamvox_runtime_state.return_value
+    state['voice_directory'] = state['voice_directory'].swapcase()
+    state['roles'] = []
+    with pytest.raises(StateConflict, match='音色缓存缺失'):
+        service.apply(card, current_settings=settings)
+    runtime.switch_streamvox_config.assert_not_called()
+
+
+def test_wake_preview_matches_the_confirmed_voice_directory(character_voice_application):
+    from companion.core.wake_response_console_service import WakeResponseConsoleService
+
+    service, card, settings, runtime, supervisor = character_voice_application
+    state = runtime.get_streamvox_runtime_state.return_value
+    state['onnx_provider'] = 'directml'
+    if sys.platform == 'win32':
+        state['voice_directory'] = state['voice_directory'].swapcase()
+    runtime.preview_streamvox_role.return_value = {'wav_bytes': b'wav'}
+    hub = SimpleNamespace(settings=settings, character_cards=SimpleNamespace(load_card=lambda _: card),
+                          character_card_assets=service.hub.character_card_assets)
+    console = WakeResponseConsoleService(hub=hub, assistant_process_supervisor=supervisor,
+                                         prompt_audit_recorder=Mock())
+    assert console.synthesize_wav('current-card', '你好') == b'wav'
+    for other in (None, '', 'previous-voice-cache'):
+        state['voice_directory'] = other
+        with pytest.raises(RuntimeError, match='不一致'):
+            console.synthesize_wav('current-card', '你好')
+    runtime.preview_streamvox_role.assert_called_once()
 
 
 def test_character_apply_switches_directly_to_confirmed_role(character_voice_application):

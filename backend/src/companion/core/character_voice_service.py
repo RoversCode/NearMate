@@ -279,7 +279,7 @@ class CharacterVoiceService:
         previous_runtime_configuration = StreamVoxRuntimeConfiguration.from_runtime_state(runtime_state)
         if prepared is not None and (
             str(runtime_state.get("model", "")) == expected_model
-            and runtime_state.get("voice_directory") == str(prepared.voice_directory)
+            and prepared.matches_voice_directory(runtime_state.get("voice_directory"))
         ):
             roles = [
                 str(role)

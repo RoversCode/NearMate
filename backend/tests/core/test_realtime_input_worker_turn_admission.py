@@ -4,6 +4,8 @@ from queue import Queue
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
+
 from companion.config.realtime_audio import load_realtime_audio_config
 from companion.core.application.assistant_request_models import (
     AssistantRequestContextSnapshot,
@@ -550,9 +552,10 @@ def test_final_asr_diversion_failure_does_not_fall_through_to_normal_request() -
     assert resolved == [("voice-turn-failure", None)]
 
 
-async def test_macos_followup_feeds_continuous_windows_and_preserves_quiet_onset(monkeypatch):
-    """Core Audio 的安静帧参与 VAD 状态更新，开头弱音只进入转写，不计入有效语音。"""
-    monkeypatch.setattr("sys.platform", "darwin")
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+async def test_followup_feeds_continuous_windows_and_preserves_quiet_onset(monkeypatch, platform):
+    """安静帧参与 VAD 状态更新，开头弱音只进入转写，不计入有效语音。"""
+    monkeypatch.setattr("sys.platform", platform)
     worker, runtime, _scheduler = build_takeover_worker()
     runtime.apply_timeouts = lambda **_: []
     runtime.interaction_state.requires_wake_word = lambda: False
@@ -586,8 +589,9 @@ async def test_macos_followup_feeds_continuous_windows_and_preserves_quiet_onset
     assert not worker._onset_history
 
 
-async def test_macos_quiet_onset_does_not_survive_input_reset_or_wake(monkeypatch):
-    monkeypatch.setattr("sys.platform", "darwin")
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+async def test_quiet_onset_does_not_survive_input_reset_or_wake(monkeypatch, platform):
+    monkeypatch.setattr("sys.platform", platform)
     worker, runtime, _scheduler = build_takeover_worker()
     runtime.apply_timeouts = lambda **_: []
     worker.vad_provider.is_speech_frame = lambda _: False

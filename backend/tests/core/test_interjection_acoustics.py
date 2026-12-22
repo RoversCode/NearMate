@@ -211,3 +211,16 @@ def test_short_unstable_homophones_need_spectral_evidence_in_both_snapshots(text
 def test_a_nasal_voice_does_not_change_action_or_confirmation_words(text):
     assert short_speech_cue(text, nasal_pair(), partial=True) is None
     assert short_speech_cue(text, nasal_pair()) is None
+
+
+@pytest.mark.parametrize("pitch", [105, 175, 240])
+def test_spaced_lowercase_n_requires_two_separate_falling_hums(pitch):
+    first = syllable(pitch, (1.17, 1.13, 1, 0.86), 215)
+    second = syllable(pitch, (1.11, 1, 0.84, 0.74), 185)
+    phrase = first + bytes(32 * 310) + second
+    assert short_speech_cue("n n", phrase) == "nasal_pair"
+    assert short_speech_cue("n n", phrase + bytes(32 * 4500)) == "nasal_pair"
+    for text in ("n", "N N", "nn", "n n?", "n n 是什么意思？", "n n，再等等"):
+        assert short_speech_cue(text, phrase) is None
+    for audio in (first, first + second, two_syllables(pitch), phrase + bytes(32 * 200) + first):
+        assert short_speech_cue("n n", audio) is None

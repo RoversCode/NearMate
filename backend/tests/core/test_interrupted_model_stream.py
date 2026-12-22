@@ -122,10 +122,12 @@ def test_cancel_does_not_abort_shared_or_already_released_connections(protocol, 
     assert not thread.is_alive() and not seen and not probes
 
 
-def test_cancel_wakes_then_leaves_final_http1_close_to_the_reader():
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_cancel_wakes_then_leaves_final_http1_close_to_the_reader(monkeypatch, platform):
     import socket
     from threading import get_ident
 
+    monkeypatch.setattr("sys.platform", platform)
     started, awake, proceed = Event(), Event(), Event()
     close_threads = []
 
@@ -162,6 +164,7 @@ def test_cancel_wakes_then_leaves_final_http1_close_to_the_reader():
             assert started.wait(1)
             signal.cancel("barge_in")
             assert awake.is_set() and not close_threads
+            assert (sock.fileno() == -1) == (platform == "win32")
         finally:
             proceed.set()
             reader.join(2)
