@@ -17,7 +17,7 @@ async function close(server: Server) {
   if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
 }
 
-describe("Mac 安装版控制端口", () => {
+describe("安装版控制端口", () => {
   it("默认端口占用时保留原服务，不向原服务发请求，新端口交给后台独占", async () => {
     const { chooseAvailableControlUrl } = await import("./controlPort");
     let contacted = false;
@@ -50,8 +50,8 @@ describe("Mac 安装版控制端口", () => {
     await expect(chooseAvailableControlUrl("http://0.0.0.0:8123")).rejects.toThrow();
   });
 
-  it("后台读取的监听地址与桌面实际选择一致，不继承宿主的控制端口", () => {
-    const paths = resolveNearMateRuntimeLayout({ isPackaged: false, profile: "macos", repoRoot: "/tmp/fixture" });
+  it.each(["macos", "universal", "cuda"] as const)("%s 后台读取的监听地址与桌面实际选择一致，不继承宿主的控制端口", profile => {
+    const paths = resolveNearMateRuntimeLayout({ isPackaged: false, profile, repoRoot: "/tmp/fixture" });
     paths.manifestPath = "/tmp/fixture/runtime-manifest.json";
     const env = createPackagedBackendEnvironment(paths, "/tmp/profile", "http://127.0.0.1:58431", "test", {
       CONTROL_HOST: "0.0.0.0", CONTROL_PORT: "8765"
@@ -59,6 +59,7 @@ describe("Mac 安装版控制端口", () => {
     expect(env.CONTROL_PORT).toBe("58431");
     expect(env.CONTROL_HOST).toBe(host);
     expect(env.COMPANION_CONTROL_HTTP_URL).toBe("http://127.0.0.1:58431");
+    expect(() => createPackagedBackendEnvironment(paths, "/tmp/profile", "http://127.0.0.1:0", "test")).toThrow();
     expect(() => createPackagedBackendEnvironment(paths, "/tmp/profile", "http://0.0.0.0:8123", "test")).toThrow();
   });
 });

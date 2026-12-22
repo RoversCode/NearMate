@@ -527,8 +527,11 @@ def test_source_entry_reuses_shared_preparers_and_forwards_cancellation(tmp_path
 def test_installer_cli_imports_shared_package_in_isolated_python(script_name: str, tmp_path: Path) -> None:
     """构建 CLI 不依赖工作目录或 PYTHONPATH，也能找到当前 checkout 的共享实现。"""
     repository_root = Path(__file__).resolve().parents[3]
-    result = subprocess.run([sys.executable, "-I", "-B", str(repository_root / "installer" / script_name), "--help"],
-                            cwd=tmp_path, capture_output=True, text=True, timeout=10)
+    # -I 会忽略父进程的 PYTHONUTF8。Windows 上显式统一帮助文本的输出和解码。
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-X", "utf8", str(repository_root / "installer" / script_name), "--help"],
+        cwd=tmp_path, capture_output=True, encoding="utf-8", timeout=10,
+    )
     assert result.returncode == 0, result.stderr
     assert "--destination" in result.stdout
 

@@ -67,7 +67,7 @@ class WakeResponseConsoleService:
         if state.get("model") != card.meta.voice_binding.streamvox_model or state.get("role_name") != card.meta.voice_binding.role_name:
             raise RuntimeError("运行语音与当前角色已确认配置不一致，请先应用角色语音")
         if prepared is not None and (
-            state.get("voice_directory") != str(prepared.voice_directory)
+            not prepared.matches_voice_directory(state.get("voice_directory"))
             or state.get("onnx_provider") != prepared.onnx_provider
             or state.get("llama_backend") != prepared.llama_backend
         ):

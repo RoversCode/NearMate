@@ -82,7 +82,7 @@ class StubRunner:
         return AgentSessionResumeIdentity(
             agent_session_id=agent_session_id,
             sdk_session_id="sdk-session-a",
-            workspace_root=str(getattr(self.started_task, "workspace_root", "")),
+            workspace_root=str(Path(getattr(self.started_task, "workspace_root")).resolve()),
         )
 
     def answer_interaction(self, _answer: object) -> bool:

@@ -887,7 +887,8 @@ def test_session_material_capability_accumulates_and_replaces_paths(
         )
     )
 
-    assert str(old_path.resolve()) in {
+    # 材料能力保留授权时的词法路径，不跟随链接，也不替换 Windows 返回的大小写。
+    assert str(old_path.absolute()) in {
         material.local_path for material in turn.material_access.capabilities()
     }
     session.extend_materials(
@@ -898,8 +899,8 @@ def test_session_material_capability_accumulates_and_replaces_paths(
     readable_paths = {
         material.local_path for material in turn.material_access.capabilities()
     }
-    assert str(old_path.resolve()) not in readable_paths
-    assert str(new_path.resolve()) in readable_paths
+    assert str(old_path.absolute()) not in readable_paths
+    assert str(new_path.absolute()) in readable_paths
     assert "失效资料.txt" in session.material_limitations()
 
 

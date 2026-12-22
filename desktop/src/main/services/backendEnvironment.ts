@@ -26,13 +26,11 @@ export function createPackagedBackendEnvironment(
   liveKitConnection?: LiveKitConnectionSettings,
 ): NodeJS.ProcessEnv {
   const environment = createPackagedRuntimeEnvironment(paths, userDataDir, base);
-  if (paths.profile === "macos") {
-    // Python 的 Settings 从 CONTROL_HOST / CONTROL_PORT 读取实际监听地址。
-    const url = new URL(resolveControlHttpRootUrl(controlUrl));
-    if (url.port === "0") throw new Error("控制地址需要确定的本机端口");
-    environment.CONTROL_HOST = url.hostname === "[::1]" ? "::1" : url.hostname;
-    environment.CONTROL_PORT = url.port || "80";
-  }
+  // 所有安装版的 Python Settings 都从 CONTROL_HOST / CONTROL_PORT 读取实际监听地址。
+  const url = new URL(resolveControlHttpRootUrl(controlUrl));
+  if (url.port === "0") throw new Error("控制地址需要确定的本机端口");
+  environment.CONTROL_HOST = url.hostname === "[::1]" ? "::1" : url.hostname;
+  environment.CONTROL_PORT = url.port || "80";
   if (liveKitConnection) {
     // Windows 环境名不区分大小写，先去掉继承别名，避免新旧凭据同时传给 Python。
     for (const key of Object.keys(environment)) {

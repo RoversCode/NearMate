@@ -14,7 +14,7 @@ NearMate 构建不依赖私有目录或上游源码。`build_profile.ps1` 使用
 | Silero VAD | `snakers4/silero-vad` commit `bfdc0193023f121ea5b3cc7b176dbed570a68a59` 的原 ONNX | MIT；保留原有文件和摘要 |
 | Qwen ASR | [NearMate runtime-assets-v0.2.0](https://github.com/RoversCode/NearMate/releases/tag/runtime-assets-v0.2.0) 的三份原 FP16/F16 转换文件 | 原模型 Qwen3-ASR-0.6B，Apache-2.0；使用既有转换权重，不替换成上游较小的 INT4/Q4_K 包。附件随带来源、转换说明和原许可 |
 | Text EOU | `FireRedTeam/FireRedChat-turn-detector` commit `1a53b2145cdac39f247a8d55922630635aadfaef` | Apache-2.0；保留原中文/多语言 q8 ONNX 及 tokenizer |
-| TTS 模型目录 | 仓库中的 `installer/model-catalog.json` | 保留原五模型的 revision、文件摘要与下载合同；TTS 权重在首次配置下载，分别遵循各自许可 |
+| TTS 模型目录 | 仓库中的 `installer/model-catalog.json` | Windows 发行清单与 `models` 下六款模型的版本、清单摘要和大小保持一致。Apple Silicon 使用 `apple_silicon` 下的对应资源。权重按需下载，分别遵循各自许可 |
 | PortableGit | Git for Windows v2.44.0.windows.1 官方自解压归档 | 固定摘要由 `prepare_portable_git.ps1` 核对；随包保留原 Git 许可 |
 | MSVC | Microsoft 14.42.34433.0 固定官方下载归档 | `prepare_msvc_download.ps1` 准备源目录；`prepare_msvc_runtime.ps1` 再核对 10 个 DLL 的摘要、文件版本与 Microsoft 签名，原中英文许可不变 |
 | FFmpeg / LiveKit | 既有 `prepare_ffmpeg_runtime.ps1` / `prepare_livekit_runtime.ps1` 固定 URL 与摘要 | 保留 GPL v3 / Apache-2.0 原许可与来源说明 |

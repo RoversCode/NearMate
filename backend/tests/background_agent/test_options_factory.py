@@ -109,7 +109,7 @@ def test_ask_user_question_answer_exposes_new_material_manifest(tmp_path: Path) 
     assert "文件已附上，请重点检查利润变化。" in response
     assert "如果所需信息仍缺失或不明确，必须优先检查这些材料是否包含所需信息" in response
     assert "补充报告.pdf" in response
-    assert json.dumps(str(readable_path.resolve()), ensure_ascii=False) in response
+    assert json.dumps(str(readable_path.absolute()), ensure_ascii=False) in response
     assert "已失效附件.txt" in response
     assert "没有可读取的本地路径" in response
 

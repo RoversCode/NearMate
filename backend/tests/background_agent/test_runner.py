@@ -2200,7 +2200,7 @@ def test_agent_task_runner_authorizes_supplemental_material_before_question_resu
     assert updated_question_input is not None
     response = str(updated_question_input["response"])
     assert "supplemental.txt" in response
-    assert json.dumps(str(supplemental_path.resolve()), ensure_ascii=False) in response
+    assert json.dumps(str(supplemental_path.absolute()), ensure_ascii=False) in response
     runner.shutdown()
 
 

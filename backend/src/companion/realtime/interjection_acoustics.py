@@ -135,6 +135,19 @@ def _nasal_pair(samples: np.ndarray, runs: list[tuple[int, np.ndarray]]) -> bool
     )
 
 
+def _two_falling_hums(samples: np.ndarray, runs: list[tuple[int, np.ndarray]]) -> bool:
+    """两声分开的降调鼻音。字母连读或只有第二声下降时保留原文。"""
+    if len(runs) != 2:
+        return False
+    gap = runs[1][0] - runs[0][0] - len(runs[0][1])
+    return 12 <= gap <= 45 and all(
+        12 <= len(pitch) <= 34
+        and np.median(pitch[:4]) > np.median(pitch[-4:]) * 1.20
+        and _bass_share(samples, start + len(pitch) - 5) > 0.85
+        for start, pitch in runs
+    )
+
+
 def _token(text: str) -> str:
     if len(text) > 12:
         return ""
@@ -151,7 +164,7 @@ def candidate_cue(text: str, *, partial: bool = False) -> AcousticCue | None:
     # 同一声“嗯哼”经通话编码有时多出一个前缀。仍须严格只有两段发声。
     if len(token) == 4 and token[0] in "哦噢嗯" and token[1] in "，," and token[2:] in _HUM_CANDIDATES:
         return "hummed_ack"
-    if _NASAL_FRAGMENT.fullmatch(token):
+    if _NASAL_FRAGMENT.fullmatch(token) or (not partial and token == "n n"):
         return "nasal_pair"
     return None
 
@@ -177,6 +190,8 @@ def short_speech_cue(text: str, pcm16: bytes, *, partial: bool = False) -> Acous
             return None
     samples = pcm[:_SHORT_SAMPLES].astype(np.float32)
     runs = _voiced_runs(samples)
+    if _token(text) == "n n":
+        return "nasal_pair" if _two_falling_hums(samples, runs) else None
     if candidate == "rising_ting":
         if runs and _rising_first_syllable(runs[0][1]):
             return "rising_ting"

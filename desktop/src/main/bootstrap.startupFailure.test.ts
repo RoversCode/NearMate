@@ -41,7 +41,7 @@ async function flushMicrotasks(rounds = 12): Promise<void> {
 }
 
 describe("bootstrap 启动失败收口", () => {
-  it.runIf(process.platform === "darwin")("安装版统一向服务、窗口和控制台传递实际端口", async () => {
+  it("安装版统一向服务、窗口和控制台传递实际端口", async () => {
     const url = "http://127.0.0.1:51832";
     const choose = vi.fn(async () => url);
     vi.doMock("./services/controlPort", () => ({ chooseAvailableControlUrl: choose }));

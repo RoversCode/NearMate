@@ -169,6 +169,31 @@ async def test_text_without_a_reliable_audio_cue_remains_an_ordinary_interruptio
     assert len(s.cancellations) == 1 and s.requests == [text]
 
 
+async def test_spaced_n_needs_an_earlier_acknowledgement_and_confirmed_sound():
+    s = VoiceSession()
+    await s.frames(20)
+    s.partial("嗯。")
+    await s.frames(10)
+    s.partial("n")
+    await finish(s, "n n", "nasal_pair")
+    assert not s.requests and not s.cancellations and s.resolved
+    assert not any(e.type.startswith("user.") for e in s.events.queue)
+
+
+@pytest.mark.parametrize("early,final,cue", [
+    ("n", "n n", "nasal_pair"),
+    ("嗯。", "n n", None),
+    ("嗯。", "N N", "nasal_pair"),
+    ("嗯。", "n n 是什么意思？", "nasal_pair"),
+])
+async def test_spaced_n_without_corroboration_stays_literal(early, final, cue):
+    s = VoiceSession()
+    await s.frames(23)
+    s.partial(early)
+    await finish(s, final, cue)
+    assert s.requests == [final] and len(s.cancellations) == 1
+
+
 async def test_followup_after_ambiguous_partial_keeps_the_whole_request():
     s = VoiceSession(finished=False)
     await s.frames(23)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
+from time import monotonic
 from types import SimpleNamespace
 
 import httpx
@@ -28,13 +29,15 @@ def test_cancel_during_blocked_chat_stream_does_not_wait_for_server(protocol):
 
         def do_POST(self):
             self.close_connection = True
-            self.rfile.read(int(self.headers["Content-Length"]))
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            stalled = request["messages"][0]["content"] == "讲故事"
+            text = "故事的开头。" if stalled else "接着讲。"
             payload = {
                 "model": "local",
                 "object": "chat.completion.chunk",
                 "id": "test",
                 "created": 1,
-                "choices": [{"index": 0, "delta": {"content": "故事的开头。"}, "finish_reason": None}],
+                "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": None}],
             }
             chunk = ("data: " + json.dumps(payload) + "\n\n").encode()
             end = b"data: [DONE]\n\n"
@@ -44,7 +47,8 @@ def test_cancel_during_blocked_chat_stream_does_not_wait_for_server(protocol):
             self.end_headers()
             self.wfile.write(chunk)
             self.wfile.flush()
-            release.wait(3)
+            if stalled:
+                release.wait(10)
             try:
                 self.wfile.write(end)
             except OSError:
@@ -58,7 +62,7 @@ def test_cancel_during_blocked_chat_stream_does_not_wait_for_server(protocol):
             api_key="test",
             max_retries=0,
             timeout=3,
-            http_client=httpx.Client(trust_env=False),
+            http_client=httpx.Client(trust_env=False, limits=httpx.Limits(max_connections=1)),
         ) as client,
     ):
 
@@ -81,11 +85,22 @@ def test_cancel_during_blocked_chat_stream_does_not_wait_for_server(protocol):
         http.start()
         reader.start()
         try:
-            assert ready.wait(2), errors
+            # 首次加载 SDK 的开销与打断响应无关。收到首句后再计时，取消回调也计入预算。
+            assert ready.wait(10), errors
             assert not completed.wait(0.06)
+            deadline = monotonic() + 0.6
             cancel.cancel("barge_in")
-            assert completed.wait(0.6), "取消后不能等到服务器发送下一个 token 才开始续说"
+            assert completed.wait(max(0, deadline - monotonic())) and monotonic() <= deadline, (
+                "取消后不能等到服务器发送下一个 token 才开始续说"
+            )
             assert not errors
+            # 服务端仍未放行第一轮，下一轮必须能立即取得唯一的连接池名额。
+            followup = client.chat.completions.create(
+                model="local", messages=[{"role": "user", "content": "继续"}], stream=True
+            )
+            assert [item.choices[0].delta.content for item in iter_cancellable_stream(followup, CancellationToken())] == [
+                "接着讲。"
+            ]
         finally:
             release.set()
             reader.join(4)
@@ -122,10 +137,12 @@ def test_cancel_does_not_abort_shared_or_already_released_connections(protocol, 
     assert not thread.is_alive() and not seen and not probes
 
 
-def test_cancel_wakes_then_leaves_final_http1_close_to_the_reader():
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_cancel_wakes_then_leaves_final_http1_close_to_the_reader(monkeypatch, platform):
     import socket
     from threading import get_ident
 
+    monkeypatch.setattr("sys.platform", platform)
     started, awake, proceed = Event(), Event(), Event()
     close_threads = []
 
@@ -162,6 +179,7 @@ def test_cancel_wakes_then_leaves_final_http1_close_to_the_reader():
             assert started.wait(1)
             signal.cancel("barge_in")
             assert awake.is_set() and not close_threads
+            assert (sock.fileno() == -1) == (platform == "win32")
         finally:
             proceed.set()
             reader.join(2)

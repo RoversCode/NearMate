@@ -1,5 +1,13 @@
 # 在 Mac 上运行 NearMate
 
+## 在线安装预览
+
+v0.4.0 候选包面向 Apple Silicon 和 macOS 26.2 或更新系统。解压 `NearMate-0.4.0-macOS-arm64.zip` 后打开 NearMate Installer。初次打开会显示最大下载量，5 秒后自动开始。可提前选择“暂不下载”或改用完整包。
+
+默认从 GitHub 获取程序，检查个人或系统“应用程序”目录中已有的输入模型，从魔搭补齐缺少的文件。校验完成后，在访达中将 NearMate 拖入“应用程序”。已有旧版时请退出旧版，并替换原位置的应用，避免留下两个副本。完整包和本地文件的用法见[在线安装说明](installer/online/README.md)。
+
+候选包仅做了本地签名。尚未使用 Developer ID 签名或完成 Apple 公证，系统可能阻止打开。
+
 ## 第一次打开
 
 如果已安装，双击访达中个人“应用程序”文件夹里的 **NearMate**（`~/Applications/NearMate.app`）。只有本地构建时，也可以直接双击 `dist/macos-arm64/NearMate.app`。应用内置 Python、LiveKit、FFmpeg、原生音频组件和输入模型，运行时无需打开终端或安装 Homebrew。

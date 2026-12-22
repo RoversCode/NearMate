@@ -130,7 +130,8 @@ class ControlledRunner:
         return AgentSessionResumeIdentity(
             agent_session_id=self.session_name,
             sdk_session_id=f"sdk-{self.session_name}",
-            workspace_root=str(getattr(task, "workspace_root", "")),
+            # 真实 AgentSession 会将工作区解析为文件系统返回的规范路径。
+            workspace_root=str(Path(getattr(task, "workspace_root")).resolve()),
         )
 
     def answer_question(self, answer: object) -> bool:

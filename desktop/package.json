@@ -1,6 +1,6 @@
 {
   "name": "companion-desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "NearMate desktop shell",
   "author": "RoversCode",
   "private": true,
@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node scripts/runDev.mjs",
     "build": "electron-vite build",
-    "package:unpacked": "electron-builder --dir --config electron-builder.yml",
+    "package:unpacked": "electron-builder --dir --config electron-builder.yml --publish never",
     "preview": "electron-vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"

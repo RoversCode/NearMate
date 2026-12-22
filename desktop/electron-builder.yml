@@ -1,6 +1,8 @@
 appId: com.nearmate.desktop
 productName: NearMate
 asar: true
+# pnpm 已按锁文件安装所需的原生包。在此重装会尝试删除图标生成器占用的 sharp DLL。
+npmRebuild: false
 beforePack: ./scripts/prepareBrandIcon.cjs
 directories:
   output: dist-package/${env.NEARMATE_OUTPUT_DIR}
