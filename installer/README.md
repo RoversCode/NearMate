@@ -2,6 +2,8 @@
 
 macOS 使用独立的 [本机应用构建流程](../MACOS.md)，入口为 `pnpm macos:build`。
 
+双端小安装器的构建、固定模型来源和真实验收命令见[在线安装器](online/README.md)。下文的 Windows 完整分卷仍可独立安装。额外运行 `compile_setup.ps1 -Online` 会在独立的 `Output/online/<profile>` 下生成不含 18 个输入模型的程序组件。
+
 构建机需要 uv、pnpm 9.12.2 与 Inno Setup 6。Python 3.12.13、PortableGit、CPU 输入模型、ASR 模型和原生库都由固定公开来源准备。StreamVox 3.1.2 使用公开 GitHub Release wheel，依赖锁文件固定下载地址与摘要，首次构建会自动下载并校验。先用 `prepare_python_runtime.ps1` 冻结随包 Python，再用 `build_profile.ps1` 复制已经完成验证的 staging 资源；两个脚本都不会下载 TTS 权重，也不会复制用户数据。NearMate 与内置 StreamVox 免费使用，构建不需要激活材料或授权服务。业务 Python 源码保留在随包的 `site-packages` 中。
 
 两版冻结 Python 都通过 `prepare_msvc_runtime.ps1` 携带 Microsoft Visual C++ 2015-2022 x64 Runtime 14.42.34433.0 的完整 10 个 DLL，放在解释器同级的 `python/Scripts`。固定清单 `installer/msvc-runtime.json` 校验每个 DLL 的 SHA256、文件版本及 Microsoft 签名；构建可复用 Visual Studio 2022 的固定 `VC/Redist/MSVC/14.42.34433/x64/Microsoft.VC143.CRT` 目录；缺失时由 `prepare_msvc_download.ps1` 从固定 Microsoft 地址下载同版本归档并核对摘要。自定义构建机位置可设置 `NEARMATE_MSVC_RUNTIME_DIRECTORY`，单独准备 Python 时也可传 `-MsvcRuntimeDirectory`；不能从 `System32` 收集运行库。来源说明和未改动的官方中英文 RTF 许可保存在 `python/licenses/msvc-runtime`，安装器不写 Windows 系统目录、不要求客户预装全局 VC Redistributable。

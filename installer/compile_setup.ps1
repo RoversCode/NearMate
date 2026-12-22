@@ -5,6 +5,7 @@ param(
     [string]$Profile,
     [string]$Iscc = "C:\Users\$env:USERNAME\AppData\Local\Programs\Inno Setup 6\ISCC.exe",
     [string]$OutputRoot = "$PSScriptRoot\Output",
+    [switch]$Online,
     [ValidatePattern("^[A-Za-z]$")]
     [char]$DriveLetter = "N"
 )
@@ -15,6 +16,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $packageRoot = Join-Path $repoRoot "desktop\dist-package\$Profile-unpacked\win-unpacked"
 $issPath = Join-Path $PSScriptRoot "NearMate.iss"
 $outputRoot = [IO.Path]::GetFullPath($OutputRoot).TrimEnd('\')
+if ($Online) { $outputRoot = Join-Path $outputRoot 'online' }
 $outputDir = [IO.Path]::GetFullPath((Join-Path $outputRoot $Profile))
 
 function Reset-ProfileOutputDirectory([string]$Path, [string]$Root) {
@@ -156,6 +158,18 @@ Write-ReleaseOwnershipManifest $packageRoot
 # 旧分卷会让交付目录看起来像本次构建的结果；先清空精确 profile 目录，避免混入历史产物。
 Reset-ProfileOutputDirectory $outputDir $outputRoot
 
+$onlineArguments = @()
+if ($Online) {
+    # 在线包只外置清单中逐个核验的模型，编译目录与完整安装包隔离。
+    Push-Location -LiteralPath $repoRoot
+    try {
+        & (Join-Path $repoRoot '.venv\Scripts\python.exe') -m installer.online.models $Profile (Join-Path $packageRoot 'resources\runtime') $outputDir
+        if ($LASTEXITCODE -ne 0) { throw '生成在线安装清单失败' }
+    }
+    finally { Pop-Location }
+    $onlineArguments = @("/DOnlineLayout=$(Join-Path $outputDir 'online.iss')")
+}
+
 # subst 只能不带参数枚举映射；查询单个盘符会返回本地化错误，不能拿错误文字判断占用。
 $mappings = @{}
 $mappingLines = & subst
@@ -191,7 +205,7 @@ try {
     # Inno Setup 对传统 Windows 路径仍有限制；短盘符可以把深层 Python 包路径压回 260 字符以内。
     $shortPackageRoot = [IO.Path]::Combine($driveName, "desktop\dist-package\$Profile-unpacked\win-unpacked")
     Write-Host "安装构建使用路径映射：$driveName -> $repoRoot（本次创建：$mappedHere）"
-    & $Iscc "/O$outputDir" "/DProfile=$Profile" "/DPackageRoot=$shortPackageRoot" $issPath
+    & $Iscc "/O$outputDir" "/DProfile=$Profile" "/DPackageRoot=$shortPackageRoot" @onlineArguments $issPath
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup 编译失败，退出码：$LASTEXITCODE"
     }
@@ -202,6 +216,16 @@ finally {
     }
 }
 
+if ($Online) {
+    $runtimeSetup = Join-Path $outputDir "NearMate-$Profile-runtime.exe"
+    $length = (Get-Item -LiteralPath $runtimeSetup).Length
+    if ($length -le 0 -or $length -ge 2GB) { throw "在线组件不符合附件大小限制：$length" }
+    & (Join-Path $PSScriptRoot 'verify_brand_icon.ps1') -Executable $runtimeSetup -Icon $shortcutIcon
+    (Get-FileHash -LiteralPath $runtimeSetup -Algorithm SHA256).Hash.ToLowerInvariant() |
+        Set-Content -LiteralPath (Join-Path $outputDir 'runtime.sha256') -Encoding ascii
+    Write-Host "已生成在线程序组件：$runtimeSetup ($length bytes)"
+    return
+}
 $artifacts = Get-CurrentSetupArtifacts $outputDir $Profile
 & (Join-Path $PSScriptRoot 'verify_brand_icon.ps1') -Executable (Join-Path $outputDir "NearMate-$Profile-setup.exe") -Icon $shortcutIcon
 Write-Host "已生成安装程序及分卷：$($artifacts.Name -join ', ')"
