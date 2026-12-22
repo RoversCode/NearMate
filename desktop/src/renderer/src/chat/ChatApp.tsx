@@ -16,6 +16,7 @@ import {
 import { ChatComposer, type ChatComposerAttachment } from "./ChatComposer";
 import { classifyComposerPaste } from "./chatPasteClient";
 import { ChatMessageList, type ChatScrollState } from "./ChatMessageList";
+import { MemorySuggestion } from "./MemorySuggestion";
 import { ChatStatusRail, type PendingActivityInteraction } from "./ChatStatusRail";
 import { readMaterialFeedbackEvent } from "./chatMaterialFeedback";
 import { ChatResizeHandles } from "./ChatResizeHandles";
@@ -560,6 +561,12 @@ function ChatReadyApp() {
                 onRetryTurnSubmission={runtime.retryTurnSubmission}
                 onOpenOutputPath={openPathInFolder}
               />
+              {chatBridge?.runtime?.controlGateway?.httpBaseUrl ? (
+                <MemorySuggestion
+                  baseUrl={chatBridge.runtime.controlGateway.httpBaseUrl}
+                  refreshKey={runtime.state.companionName + "/" + (runtime.state.messages.at(-1)?.id ?? "")}
+                />
+              ) : null}
               <MaterialShelf
                 pool={runtime.materialContext}
                 removeMaterialItem={runtime.removeMaterialItem}

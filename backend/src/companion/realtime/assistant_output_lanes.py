@@ -29,6 +29,7 @@ from companion.realtime.assistant_output_contracts import (
     AssistantHistoryPolicy,
     AssistantOutputSettlementOutcome,
 )
+from companion.runtime_memory.models import RuntimeMemorySnapshot
 from companion.realtime.assistant_generation import (
     REQUEST_QUEUE_STOP,
     TTS_QUEUE_STOP,
@@ -152,6 +153,8 @@ class ForegroundStreamingAgent(Protocol):
         *,
         request_id: str,
         history_policy: AssistantHistoryPolicy,
+        runtime_memory_snapshot: RuntimeMemorySnapshot,
+        interaction_session_id: str,
     ) -> ForegroundEvent:
         """创建无需模型参与、但按普通正文提交的最终事件。
 
@@ -561,7 +564,14 @@ class AssistantOutputLanes:
             return
 
         # 增量文本先聚合成完整句，尽量让 TTS 边生成边开口，而不是等整段结束。
-        sentence_buffer = StreamingSentenceBuffer()
+        # 普通中文回复保留足够长的整句边界，避免打断第二句后还要从第一句重听。
+        min_han = (
+            10
+            if context.request.source in {"final_asr", "text_input"}
+            and context.request.history_policy == "stable_dialogue"
+            else None
+        )
+        sentence_buffer = StreamingSentenceBuffer(min_han_characters=min_han)
         # 失败态下不再把缓冲尾句继续送去播报。
         llm_failed = False
         # 请求时间事实直接透传给 agent，不能因为 0.0 等值被错误兜底。
@@ -582,20 +592,23 @@ class AssistantOutputLanes:
                 else ""
             )
             if direct_output_text:
-                # 权限卡短确认已经由主进程确定。这里只复用正文、TTS 和历史提交协议，
-                # 不能再让 Foreground LLM 扩写成任务结果或长期授权承诺。
+                # 主进程已确定的正文直接进入语音和历史，不能触发模型或重做工具。
                 direct_final_event = self.agent.create_direct_output_event(
                     direct_output_text,
                     request_id=context.request.request_id,
                     history_policy=context.request.history_policy,
+                    runtime_memory_snapshot=context.request.runtime_memory_snapshot,
+                    interaction_session_id=context.request.interaction_session_id,
                 )
-                if not self._publish_fallback_chunk(
-                    context,
+                if not self._supervisor.put_visible_text_event_if_current(
+                    context, ForegroundEvent(type="assistant.text_chunk", payload={"text": direct_output_text}),
                     text=direct_output_text,
-                    tag_sanitizer=tag_sanitizer,
-                    streamvox_profile=streamvox_profile,
                 ):
                     return
+                self.debug_recorder.record_llm_text_chunk(context, text=direct_output_text)
+                for sentence in sentence_buffer.push_text_delta(direct_output_text):
+                    self._queue_tts_sentence(context, sentence, tag_sanitizer, streamvox_profile, source="direct")
+                self._flush_sentence_buffer(context, sentence_buffer, tag_sanitizer, streamvox_profile)
                 if self._supervisor.put_foreground_event_if_current(
                     context,
                     direct_final_event,
@@ -667,7 +680,7 @@ class AssistantOutputLanes:
                     ):
                         if foreground_event.commit_action is not None:
                             foreground_event.commit_action.run_after_commit()
-                        sentence_buffer = StreamingSentenceBuffer()
+                        sentence_buffer = StreamingSentenceBuffer(min_han_characters=min_han)
                     continue
 
                 if foreground_event.type == "assistant.text_final":
@@ -899,6 +912,7 @@ class AssistantOutputLanes:
             return
 
         first_audio_chunk_seen = False
+        speech_offset = item.speech_offset
         self.debug_recorder.record_tts_segment(context, text=item.text)
         try:
             # 每轮只测开头的完整句段，避免把上一句待播的 PCM 当成本句的缓冲余量。
@@ -929,8 +943,11 @@ class AssistantOutputLanes:
                         pcm16=pcm16,
                         sample_rate=chunk.sample_rate,
                         is_final=chunk.is_final,
+                        speech_offset=speech_offset if pcm16 else None,
                     ):
                         break
+                    if pcm16:
+                        speech_offset = None
                     if turn is not None and pcm16:
                         turn.observe(time.perf_counter(), len(pcm16), chunk.sample_rate, context.tts_leading_gate)
                 else:
@@ -1007,6 +1024,7 @@ class AssistantOutputLanes:
         pcm16: bytes,
         sample_rate: int,
         is_final: bool,
+        speech_offset: int | None = None,
     ) -> bool:
         """发送单个 TTS 音频事件并同步写入调试录音。
 
@@ -1028,6 +1046,8 @@ class AssistantOutputLanes:
             "sample_rate": sample_rate,
             "is_final": is_final,
         }
+        if speech_offset is not None:
+            audio_payload["speech_offset"] = speech_offset
         if not self._supervisor.put_event_if_current(
             context,
             "assistant.audio_chunk",
@@ -1127,20 +1147,28 @@ class AssistantOutputLanes:
         speakable_sentence = project_speakable_text(sentence).strip()
         logger.info(
             "TTS句段入队 tts_source=%s generation_id=%s request_id=%s raw_tokens=%s speakable_tokens=%s "
-            "sanitized_length=%s text=%r",
+            "sanitized_length=%s",
             source,
             context.generation_id,
             context.request.request_id,
             count_text_tokens(sentence),
             count_text_tokens(speakable_sentence) if speakable_sentence else 0,
             len(normalized_tts_sentence),
-            normalized_tts_sentence,
         )
+        # 只在确切对齐时前进。未对齐的规范化片段回退到最近可确认的句首。
+        speech_offset = None
+        if context.request.source in {"final_asr", "text_input"}:
+            original = "".join(context.visible_parts)
+            position = original.find(sentence, context.next_speech_offset)
+            if position >= 0:
+                speech_offset = position
+                context.next_speech_offset = position + len(sentence)
         self._tts_queue.put(
             TtsSegmentWorkItem(
                 context=context,
                 text=normalized_tts_sentence,
                 streamvox_model=streamvox_profile.model,
+                speech_offset=speech_offset,
             )
         )
 

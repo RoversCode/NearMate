@@ -278,6 +278,9 @@ export function createAppMock() {
  * bootstrap 单测只关心壳层生命周期，不需要穿透到快捷键服务的网络细节。
  */
 function mockFollowupShortcutServices() {
+  vi.doMock("./services/controlPort", () => ({
+    chooseAvailableControlUrl: vi.fn(async (preferred: string) => preferred)
+  }));
   vi.doMock("./services/managedLiveKitSupervisor", () => ({
     createManagedLiveKitSupervisor: vi.fn(() => ({
       start: vi.fn(async () => ({ url: "ws://127.0.0.1:20001", apiKey: "test-key", apiSecret: "test-secret" })),

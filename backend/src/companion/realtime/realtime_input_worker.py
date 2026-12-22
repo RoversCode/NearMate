@@ -46,12 +46,17 @@ from companion.realtime.assistant_events import (
 )
 from companion.realtime.barge_in_policy import (
     BargeInCandidate,
+    PlayoutIdentity,
+    PlayoutInterjection,
     SpeakerGateStatus,
     can_confirm_barge_in,
+    classify_playout_interjection,
     initial_speaker_gate_status,
     speaker_gate_allows_barge_in,
 )
+from companion.realtime.interjection_acoustics import AcousticCue, candidate_cue, literal_short_reply
 from companion.realtime.transcript_filter import classify_final_transcript
+from companion.realtime.speech_resume import is_resume_phrase
 from companion.realtime.runtime_identity import RuntimeIdentityFactory
 from companion.audio.silence import is_silence_fast
 
@@ -204,6 +209,7 @@ class SmartTurnEndState:
     timeout_multiplier: float = 1.0
     cached_final_text: str | None = None
     cached_final_submitted_at: float | None = None
+    cached_acoustic_cue: AcousticCue | None = None
 
 
 @dataclass
@@ -262,6 +268,8 @@ class RealtimeInputWorker:
         | None = None,
         speaker_verification_provider: Any = None,
         voice_turn_started_handler: Callable[[str], object] | None = None,
+        speech_resume_available: Callable[[], bool] | None = None,
+        listening_context_provider: Callable[[PlayoutIdentity], bool] | None = None,
         voice_turn_resolved_handler: Callable[..., object] | None = None,
         assistant_request_submission_failed_handler: Callable[[str], object]
         | None = None,
@@ -337,6 +345,10 @@ class RealtimeInputWorker:
         # final transcript 与控制命令只能通过 Bridge 的原子健康边界提交。
         self.assistant_request_submitter = assistant_request_submitter
         self.assistant_control_submitter = assistant_control_submitter
+        self.speech_resume_available = speech_resume_available
+        self.listening_context_provider = listening_context_provider
+        self._turn_expects_listening = False
+        self._turn_can_resume = False
         # input-only 模式关闭助手输出侧，final ASR 只广播输入事实并释放 turn_state。
         self.assistant_output_enabled = assistant_output_enabled
         # 请求准备器在入队前冻结当前配置、材料、环境和提醒，并返回显式提交事务。
@@ -396,6 +408,10 @@ class RealtimeInputWorker:
         self._onset_history = b""
         # 保存尚未达到开口确认阈值的候选语音，确认后一次性并入当前 turn，避免丢失首帧。
         self._speech_start_candidate_pcm16 = b""
+        self._speech_start_playout: PlayoutIdentity | None = None
+        self._speech_start_voice_target: str | None = None
+        self._speech_start_during_finalization = False
+        self._turn_voice_target: str | None = None
         # 记录候选语音已连续命中的 VAD 窗口数，遇到静音会清零。
         self._speech_start_candidate_window_count = 0
 
@@ -635,6 +651,10 @@ class RealtimeInputWorker:
         )
         # 当前时刻
         reset_at = self.now()
+        if self._turn_voice_target and reason in {
+            "final_asr_failed", "final_asr_submit_rejected", "room_disconnected", "track_switched",
+        }:
+            self.realtime_input_runtime.interaction_state.stop_voice_action(self._turn_voice_target)
         self._clear_smart_turn_end_state(reason=reason, now=reset_at)
         # input 重置事件
         reset_events = self.realtime_input_runtime.apply_input_reset(reason, now=reset_at)
@@ -760,6 +780,11 @@ class RealtimeInputWorker:
             return pcm16
 
         # 尚未确认开口时，先累计候选窗口；确认后再整体进入 turn，避免防抖吞掉开头音频。
+        if self._speech_start_candidate_window_count == 0 and self.assistant_output_enabled:
+            # 固定在首个语音窗口。防抖期间和上一轮 Final 等待期间都可能换一条播报。
+            self._speech_start_voice_target = self.realtime_input_runtime.interaction_state.note_voice_onset(now=self.now())
+            self._speech_start_during_finalization = self._finalizing_turn_id is not None
+            self._speech_start_playout = self._current_playout()
         self._speech_start_candidate_pcm16 += pcm16
         self._speech_start_candidate_window_count += 1
         if self._speech_start_candidate_window_count < self.vad_speech_start_window_count:
@@ -821,10 +846,8 @@ class RealtimeInputWorker:
 
         # 第一次检测到语音时才广播用户 turn 开始，业务上避免同一 turn 的连续语音重复创建前端状态。
         if not self._current_turn_has_speech:
-            assistant_was_playing = self.realtime_input_runtime.interaction_state.assistant_output_state.playout_active
             self._apply_user_turn_started(now=now)
-            if assistant_was_playing:
-                self._start_barge_in_candidate()
+            self._start_barge_in_candidate()
 
         # 语音窗口代表用户继续表达，必须取消 Smart Turn 的延迟收束或等待续说状态。
         self._clear_smart_turn_end_state(reason="speech_resumed", now=now)
@@ -877,6 +900,20 @@ class RealtimeInputWorker:
                 )
 
         self._silence_ms += duration_ms
+        # 单字「停」往往在首个 500ms 字幕窗口前就说完了。两个静音帧后先用
+        # partial 通道判断一次，不提前结束输入，也不改变正常字幕的提交游标。
+        candidate = self._barge_in_candidate
+        if (
+            candidate is not None
+            and self._silence_ms >= 2 * duration_ms
+            and self._last_partial_at_ms is None
+            and candidate.stop_probe_byte_count is None
+            and self._can_check_short_stop()
+        ):
+            now = self.now()
+            self._submit_partial_asr_snapshot(
+                submitted_at=now, submitted_at_ms=now * 1000, stop_probe=candidate
+            )
         if self._silence_ms < self.turn_silence_timeout_ms:  # 200 ms
             return
 
@@ -943,6 +980,7 @@ class RealtimeInputWorker:
                 self._apply_cached_endpoint_final_text(
                     text=state.cached_final_text,
                     submitted_at=state.cached_final_submitted_at,
+                    acoustic_cue=state.cached_acoustic_cue,
                 )
                 return
             self._submit_final_asr_snapshot()
@@ -989,6 +1027,11 @@ class RealtimeInputWorker:
 
     def _handle_unfinished_smart_turn_decision(self, *, decision_probability: float) -> None:
         """处理 Smart Turn 认为尚未结束的边界判断。"""
+
+        if self._can_check_short_stop():
+            # 保留补说窗口。「停，改成七点」继续积累原句，单独叫停无需等长句超时。
+            self._enter_pending_final_grace(decision_probability=decision_probability)
+            return
 
         # 文本 EOU 只辅助 Smart Turn 未完成区间；提交失败时立即回退原始等待逻辑。
         if self.text_eou_enabled and self._submit_endpoint_eou_snapshot(decision_probability=decision_probability):
@@ -1053,6 +1096,7 @@ class RealtimeInputWorker:
         decision_probability: float,
         cached_final_text: str | None = None,
         cached_final_submitted_at: float | None = None,
+        cached_acoustic_cue: AcousticCue | None = None,
     ) -> None:
         """进入 Smart Turn 已结束后的短观察期。"""
 
@@ -1062,6 +1106,7 @@ class RealtimeInputWorker:
             probability=decision_probability,
             cached_final_text=cached_final_text,
             cached_final_submitted_at=cached_final_submitted_at,
+            cached_acoustic_cue=cached_acoustic_cue,
         )
 
     def _enter_waiting_user_continue(
@@ -1257,9 +1302,53 @@ class RealtimeInputWorker:
         )
         return self._speaker_gate_status
 
+    def _can_recheck_literal(self, candidate: BargeInCandidate) -> bool:
+        """核对同一播报下的易混短词，不能跨到下一条回复或绕过声纹。"""
+
+        length = self._current_turn_speech_pcm16_length
+        if (
+            not candidate.literal_partial or length >= self.min_final_asr_audio_length
+            or self.speaker_verification_provider is not None
+            or self._speaker_gate_status != "disabled"
+            or self._self_reflection_attention_active()
+        ):
+            return False
+        minimum = self._milliseconds_to_pcm16_bytes(500)
+        if not candidate.cancel_sent:
+            # 通话编码和音频帧对齐会影响 VAD 有声帧数。平声短探测须等最终快照再次证实。
+            return (
+                candidate.stop_probe_byte_count is not None
+                and candidate.literal_partial in {"听一下", "聽一下"}
+                and self._milliseconds_to_pcm16_bytes(400) <= length < minimum
+                and candidate.matches_playout(self._current_playout())
+            )
+        current = self.realtime_input_runtime.interaction_state.current_assistant_output_identity()
+        return length >= minimum and (current is None or candidate.matches_playout(current))
+
+    def _can_check_short_stop(self) -> bool:
+        """短插话可做一次本地判断。已打断的易混短词也需要最终识别来核对。"""
+
+        candidate = self._barge_in_candidate
+        return (
+            self._current_turn_speech_pcm16_length < self.min_final_asr_audio_length
+            and self.speaker_verification_provider is None
+            and (
+                self._turn_voice_target is not None
+                or self._turn_can_resume
+                or (
+                    candidate is not None
+                    and (candidate.matches_playout(self._current_playout()) or self._can_recheck_literal(candidate))
+                )
+            )
+            and not self._self_reflection_attention_active()
+        )
+
     def _submit_final_asr_snapshot(self) -> None:
         """提交当前 turn 的 final ASR 快照。"""
-        if self._current_turn_speech_pcm16_length < self.min_final_asr_audio_length:
+        if (
+            self._current_turn_speech_pcm16_length < self.min_final_asr_audio_length
+            and not self._can_check_short_stop()
+        ):
             logger.info("这一轮 turn 有效人声太短，放弃当前输入 turn 并回到 idle")
             self._reset_input_buffers(reason="short_turn_ignored")
             return
@@ -1353,14 +1442,17 @@ class RealtimeInputWorker:
 
             # now 捕获应用 partial 的事实时间；不同于提交时间，反映文本真正可见的时刻。
             now = self.now()
-            self._confirm_barge_in_if_actionable_transcript(
+            local_only = self._confirm_barge_in_if_actionable_transcript(
                 turn_id=result.turn_id,
                 text=normalized_text,
+                byte_count=result.byte_count,
                 now=now,
+                acoustic_cue=result.acoustic_cue,
             )
-            partial_events = self.realtime_input_runtime.apply_partial_transcript(normalized_text)
-            self._enqueue_runtime_events(partial_events, produced_at=now)
-            # 只有公共事件成功进入运行时队列后才推进展示版本；提交版本不能在这里复用，否则慢 ASR 会被误判过期。
+            # Desktop 收到用户字幕会清掉助手气泡。附和及短词探测只在本地消费。
+            if not local_only:
+                partial_events = self.realtime_input_runtime.apply_partial_transcript(normalized_text)
+                self._enqueue_runtime_events(partial_events, produced_at=now)
             self._last_partial_applied_byte_count = result.byte_count
 
     def _drain_endpoint_eou_results(self) -> None:
@@ -1488,15 +1580,27 @@ class RealtimeInputWorker:
         # 如果这个为True，说明这一环，smart turn那边的等待阈值都过了，这个结果可以直接使用当作final asr
         if state.finalize_when_ready:
             self._clear_smart_turn_end_state(reason="endpoint_eou_ready_after_timeout", now=self.now())
-            self._apply_cached_endpoint_final_text(text=result.text, submitted_at=result.submitted_at)
+            self._apply_cached_endpoint_final_text(
+                text=result.text, submitted_at=result.submitted_at, acoustic_cue=result.acoustic_cue
+            )
             return
 
-        if result.eou_probability >= self.text_eou_high_finish_probability:
-            self._clear_smart_turn_end_state(reason="endpoint_eou_high_finish", now=self.now())
+        # 纯附和与叫停通常不像完整的句子。无需等待长句超时，仍保留补说窗口。
+        candidate = self._barge_in_candidate
+        pending = self._turn_voice_target is not None
+        local_interjection = (
+            (pending or (candidate is not None and candidate.turn_id == result.turn_id))
+            and self._classify_interjection(result.text, result.acoustic_cue) is not None
+            and not self._self_reflection_attention_active()
+        )
+        if local_interjection or result.eou_probability >= self.text_eou_high_finish_probability:
+            reason = "playout_interjection" if local_interjection else "endpoint_eou_high_finish"
+            self._clear_smart_turn_end_state(reason=reason, now=self.now())
             self._enter_pending_final_grace(
                 decision_probability=state.smart_turn_probability,
                 cached_final_text=result.text,
                 cached_final_submitted_at=result.submitted_at,
+                cached_acoustic_cue=result.acoustic_cue,
             )
             return
 
@@ -1531,9 +1635,12 @@ class RealtimeInputWorker:
             byte_count=result.byte_count,
             input_track_generation=result.input_track_generation,
             submitted_at=result.submitted_at,
+            acoustic_cue=result.acoustic_cue,
         )
 
-    def _apply_cached_endpoint_final_text(self, *, text: str, submitted_at: float | None) -> None:
+    def _apply_cached_endpoint_final_text(
+        self, *, text: str, submitted_at: float | None, acoustic_cue: AcousticCue | None = None
+    ) -> None:
         """复用 endpoint EOU 阶段已经生成的 final ASR 文本。"""
 
         source_turn_id = self.realtime_input_runtime.input_turn_session.current_turn_id
@@ -1546,6 +1653,7 @@ class RealtimeInputWorker:
             byte_count=len(self._current_turn_pcm16),
             input_track_generation=self.active_input_track_generation,
             submitted_at=submitted_at,
+            acoustic_cue=acoustic_cue,
         )
 
     def _apply_final_transcript_text(
@@ -1556,6 +1664,7 @@ class RealtimeInputWorker:
         byte_count: int,
         input_track_generation: int,
         submitted_at: float | None,
+        acoustic_cue: AcousticCue | None = None,
     ) -> None:
         """应用 final ASR 文本并完成当前 turn 收束。"""
 
@@ -1563,6 +1672,30 @@ class RealtimeInputWorker:
         now = self.now()
         final_transcript_decision = classify_final_transcript(final_text)
         final_text_is_empty = final_transcript_decision.ignored_reason == "empty"
+        candidate = self._barge_in_candidate
+        overlapped = candidate is not None and candidate.turn_id == source_turn_id
+        voice_target = self._turn_voice_target
+        pending = voice_target is not None
+        interjection = (
+            self._classify_interjection(final_text, acoustic_cue)
+            if overlapped or pending else None
+        )
+        resume_only = (
+            self._turn_can_resume and is_resume_phrase(final_text)
+            and speaker_gate_allows_barge_in(self._speaker_gate_status)
+            and not self._self_reflection_attention_active()
+        )
+        short_reply_only = (
+            candidate is not None and overlapped and interjection is None
+            and (candidate.cancel_sent or acoustic_cue == "level_ting")
+            and self._can_recheck_literal(candidate)
+            and candidate.literal_partial == literal_short_reply(final_text)
+        )
+        short_overlap = (
+            (overlapped or pending or self._turn_can_resume) and not resume_only
+            and not short_reply_only
+            and self._current_turn_speech_pcm16_length < self.min_final_asr_audio_length
+        )
         runtime_identity_factory = getattr(
             self,
             "runtime_identity_factory",
@@ -1570,12 +1703,12 @@ class RealtimeInputWorker:
         )
         assistant_request_id = (
             runtime_identity_factory.new("final-asr")
-            if self.assistant_output_enabled and not final_text_is_empty
+            if self.assistant_output_enabled and not final_text_is_empty and not short_overlap
             else None
         )
         diversion_result = None
         if self.assistant_output_enabled and assistant_request_id is not None:
-            # 所有非空 Final 都先走 Attention 线性化点。普通短句得到的 lease 会在下方
+            # 达到普通语音门槛的非空 Final 先走 Attention 线性化点。普通短句得到的 lease 会在下方
             # 立即回滚；Self-Reflection active 时则不会被短句过滤漏出 episode。
             diversion_result = self._divert_final_input(
                 input_identity=source_turn_id,
@@ -1586,17 +1719,30 @@ class RealtimeInputWorker:
         diversion_blocks_normal = input_diversion_blocks_normal_request(
             diversion_result
         )
+        ordinary_input = not diverted_to_episode and not diversion_blocks_normal
+        # 核对一致的易混短词只可问答。短音频中识别出的授权或任务指令不得提交或进入历史。
+        local_reason = interjection or ("short_turn_ignored" if short_overlap else None)
         should_start_ordinary_assistant = (
-            final_transcript_decision.should_request_assistant
-            and not diverted_to_episode
-            and not diversion_blocks_normal
+            ordinary_input and local_reason is None
+            and (final_transcript_decision.should_request_assistant or resume_only)
         )
-        if should_start_ordinary_assistant:
+        if (
+            ordinary_input and voice_target is not None
+            and speaker_gate_allows_barge_in(self._speaker_gate_status)
+            and interjection != "backchannel"
+            and (not should_start_ordinary_assistant or short_reply_only)
+        ):
+            # 不能把「别发」或很短的「七点」当成对旧操作的默认许可。
+            self.realtime_input_runtime.interaction_state.stop_voice_action(voice_target)
+        if should_start_ordinary_assistant or (ordinary_input and interjection == "stop_playout"):
             self._confirm_barge_in_if_actionable_decision(
                 turn_id=source_turn_id,
-                should_request_assistant=True,
+                should_interrupt=True,
                 now=now,
             )
+            if short_reply_only and candidate is not None and not candidate.cancel_sent:
+                should_start_ordinary_assistant = False
+                local_reason = "short_turn_ignored"
         self.debug_audio_recorder.record_final_asr_result(
             source_turn_id,
             text=final_text,
@@ -1606,7 +1752,9 @@ class RealtimeInputWorker:
                 "byte_count": byte_count,
                 "input_track_generation": input_track_generation,
                 "submitted_at": submitted_at,
-                "ignored_reason": final_transcript_decision.ignored_reason,
+                "ignored_reason": (
+                    local_reason if ordinary_input and local_reason else final_transcript_decision.ignored_reason
+                ),
             },
         )
 
@@ -1625,6 +1773,10 @@ class RealtimeInputWorker:
                         now=now,
                         reason="input_ownership_uncommitted",
                     )
+                )
+            elif ordinary_input and local_reason:
+                final_events = self.realtime_input_runtime.close_uncommitted_final_transcript(
+                    now=now, reason=local_reason
                 )
             else:
                 final_events = self.realtime_input_runtime.apply_final_transcript(
@@ -1697,6 +1849,9 @@ class RealtimeInputWorker:
                         source_session_id=source_session_id,
                         interaction_session_id=interaction_session_id,
                         attention_lease=attention_lease,
+                        revises_pending_voice=pending and not short_reply_only,
+                        short_reply_only=short_reply_only,
+                        resume_only=resume_only,
                         raise_on_failure=True,
                     )
                 else:
@@ -1711,6 +1866,9 @@ class RealtimeInputWorker:
                             source_session_id=source_session_id,
                             interaction_session_id=interaction_session_id,
                             attention_lease=attention_lease,
+                            revises_pending_voice=pending and not short_reply_only,
+                            short_reply_only=short_reply_only,
+                            resume_only=resume_only,
                         ),
                     )
             else:
@@ -1721,13 +1879,15 @@ class RealtimeInputWorker:
                     diversion_result.assistant_request_lease.rollback()
                 if self.voice_turn_resolved_handler is not None:
                     self.voice_turn_resolved_handler(source_turn_id, None)
-                if final_text_is_empty:
+                if local_reason:
+                    logger.debug("播报期间输入已在本地处理 reason=%s", local_reason)
+                elif final_text_is_empty:
                     logger.warning("当前turn，最终的ASR结果是空的，不对此做任何回应。")
                 else:
                     logger.warning(
-                        "当前turn，最终的ASR结果过短，不对此做任何回应 ignored_reason=%s text=%s",
+                        "最终 ASR 结果过短 ignored_reason=%s text_length=%s",
                         final_transcript_decision.ignored_reason,
-                        final_text,
+                        len(final_text),
                     )
 
         # 当前 turn 已经完整收束，清理 worker 本地缓存，下一次语音从新 turn 开始。
@@ -1930,6 +2090,9 @@ class RealtimeInputWorker:
         source_session_id: str,
         interaction_session_id: str,
         attention_lease: AssistantRequestAdmissionLeaseProtocol | None = None,
+        revises_pending_voice: bool = False,
+        resume_only: bool = False,
+        short_reply_only: bool = False,
         raise_on_failure: bool = False,
     ) -> bool:
         """在顺序屏障清空后准备并提交一条 Final ASR 助手请求。
@@ -1952,6 +2115,8 @@ class RealtimeInputWorker:
             if self.assistant_request_context_preparer is None:
                 raise RuntimeError("助手请求上下文准备器不可用")
             prepared_context = (
+                self.assistant_request_context_preparer.prepare_short_voice_reply()
+                if short_reply_only else
                 self.assistant_request_context_preparer.prepare_final_asr_request_context(
                     request_id=request_id,
                     source_turn_id=source_turn_id,
@@ -1971,7 +2136,12 @@ class RealtimeInputWorker:
                 source_turn_id=source_turn_id,
                 requested_at=requested_at,
                 turn_material_context_id=snapshot.turn_material_context_id,
-                foreground_context=snapshot.foreground_context,
+                foreground_context=(
+                    {**snapshot.foreground_context, "speech_resume_only": True}
+                    if resume_only else
+                    {**snapshot.foreground_context, "revises_pending_voice": True}
+                    if revises_pending_voice else snapshot.foreground_context
+                ),
                 environment_snapshot=snapshot.environment_snapshot,
                 frozen_visual_input=snapshot.frozen_visual_input,
                 runtime_memory_snapshot=snapshot.runtime_memory_snapshot,
@@ -2079,9 +2249,10 @@ class RealtimeInputWorker:
         if result.input_track_generation != self.active_input_track_generation:
             return False
 
-        current_turn_id = self.realtime_input_runtime.input_turn_session.current_turn_id
-        # 没有活跃输入 turn 时，任何 partial 都已经失去可见性归属，不能发布成无轮次事件。
-        if current_turn_id is None:
+        session = self.realtime_input_runtime.input_turn_session
+        current_turn_id = session.current_turn_id
+        # Final 后保留最近一次 turn id 供事件引用，不能因此重新打开字幕。
+        if current_turn_id is None or session.turn_audio_state == "finalized":
             return False
 
         # turn_id 是用户语音轮次边界，final/reset 后迟到的 partial 不能落到新 turn 上。
@@ -2095,6 +2266,11 @@ class RealtimeInputWorker:
 
         return True
 
+    def _current_playout(self) -> PlayoutIdentity | None:
+        return self.realtime_input_runtime.interaction_state.current_assistant_output_identity(
+            playout_only=True
+        )
+
     def _start_barge_in_candidate(self) -> None:
         """为当前用户 turn 创建插话候选。
 
@@ -2106,11 +2282,23 @@ class RealtimeInputWorker:
         """
 
         turn_id = self.realtime_input_runtime.input_turn_session.current_turn_id
-        if turn_id is None:
+        playout = self._speech_start_playout
+        self._speech_start_playout = None
+        if self.assistant_output_enabled:
+            # 正在等上一轮 Final 时，上一轮请求身份要等到交接才会建立。
+            self._turn_voice_target = (
+                self.realtime_input_runtime.interaction_state.pending_voice_action()
+                if self._speech_start_during_finalization else self._speech_start_voice_target
+            )
+            self._turn_can_resume = bool(self.speech_resume_available and self.speech_resume_available())
+            # 首次取消可能在最终转写之前清理播放记录，先冻结这轮的听取语境。
+            self._check_listening_context(playout)
+        if turn_id is None or playout is None:
             return
 
         self._barge_in_candidate = BargeInCandidate(
             turn_id=turn_id,
+            playout=playout,
             speaker_status=self._speaker_gate_status,
         )
 
@@ -2125,7 +2313,7 @@ class RealtimeInputWorker:
         """
 
         candidate = self._barge_in_candidate
-        if candidate is None or not candidate.text_actionable_seen:
+        if candidate is None or candidate.cancel_sent or not candidate.text_actionable_seen:
             return
         if candidate.speaker_status == "rejected":
             self._barge_in_candidate = None
@@ -2137,27 +2325,78 @@ class RealtimeInputWorker:
         self._update_speaker_gate_state(is_final=False)
         self._try_confirm_barge_in(turn_id=candidate.turn_id, now=now)
 
-    def _confirm_barge_in_if_actionable_transcript(self, *, turn_id: str | None, text: str, now: float) -> None:
-        """根据 ASR 文本质量记录候选插话文本事实。"""
+    def _check_listening_context(self, identity: PlayoutIdentity | None) -> None:
+        """开口和收口任一时刻有听取对象都保留原话。可选的上下文不可用时也保留。"""
+        if identity is None and self._turn_voice_target is not None:
+            identity = (self._turn_voice_target, None)
+        if self._turn_expects_listening or identity is None or self.listening_context_provider is None:
+            return
+        try:
+            self._turn_expects_listening = self.listening_context_provider(identity)
+        except (AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
+            self._turn_expects_listening = True
+            logger.warning("听取语境暂不可用，本轮保留原转写")
 
-        decision = classify_final_transcript(text)
+    def _classify_interjection(
+        self, text: str, cue: AcousticCue | None, *, partial: bool = False
+    ) -> PlayoutInterjection | None:
+        """声音只消解本轮短语的歧义。普通输入、授权与有明确指代的听取请求保留原文。"""
+        pending = self._turn_voice_target is not None
+        explicit = classify_playout_interjection(text, pending_action=pending)
+        if explicit is not None or cue is None or self._self_reflection_attention_active():
+            return explicit
+        if cue != candidate_cue(text, partial=partial):
+            return None
+        candidate = self._barge_in_candidate
+        if cue == "rising_ting" and (candidate is not None or pending):
+            self._check_listening_context(candidate.playout if candidate else None)
+            if not self._turn_expects_listening:
+                return "stop_playout"
+        if cue == "hummed_ack" and candidate is not None:
+            return "backchannel"
+        if cue == "nasal_pair" and candidate is not None and (partial or candidate.heard_acknowledgement):
+            # 先暂缓打断。最终语音也符合且最近的中间识别支持附和，才消费这种不稳的转写。
+            return "backchannel"
+        return None
+
+    def _confirm_barge_in_if_actionable_transcript(
+        self, *, turn_id: str | None, text: str, byte_count: int, now: float,
+        acoustic_cue: AcousticCue | None = None,
+    ) -> bool:
+        """确认中间转写是否打断播报，返回该快照是否只供本地消费。"""
+
+        candidate = self._barge_in_candidate
+        pending = self._turn_voice_target is not None
+        interjection = self._classify_interjection(text, acoustic_cue, partial=True)
+        if candidate is None or candidate.turn_id != turn_id:
+            return pending and interjection is not None
+        stop_probe = byte_count == candidate.stop_probe_byte_count
+        candidate.heard_acknowledgement = interjection == "backchannel"
+        candidate.literal_partial = (
+            literal_short_reply(text)
+            if interjection is None and (not stop_probe or acoustic_cue == "level_ting") else None
+        )
+        if interjection == "backchannel" or (stop_probe and interjection is None):
+            # 声纹仍在等待时，更新后的附和判定应撤销旧的打断意图。
+            candidate.text_actionable_seen = False
+            return True
         self._confirm_barge_in_if_actionable_decision(
             turn_id=turn_id,
-            should_request_assistant=decision.should_request_assistant,
+            should_interrupt=(
+                interjection == "stop_playout" or classify_final_transcript(text).should_request_assistant
+            ),
             now=now,
         )
+        return interjection is not None
 
     def _confirm_barge_in_if_actionable_decision(
         self,
         *,
         turn_id: str | None,
-        should_request_assistant: bool,
+        should_interrupt: bool,
         now: float,
     ) -> None:
         """记录有效文本事实，并在说话人 gate 通过后取消当前助手播报。"""
-
-        if not should_request_assistant:
-            return
 
         candidate = self._barge_in_candidate
         if candidate is None:
@@ -2165,56 +2404,50 @@ class RealtimeInputWorker:
         if turn_id != candidate.turn_id:
             return
 
-        candidate.text_actionable_seen = True
+        candidate.text_actionable_seen = should_interrupt
         self._try_confirm_barge_in(turn_id=turn_id, now=now)
 
     def _try_confirm_barge_in(self, *, turn_id: str | None, now: float) -> None:
         """在文本和说话人 gate 都满足时发送插话取消命令。"""
 
+        candidate = self._barge_in_candidate
+        if candidate is None or candidate.cancel_sent or not candidate.text_actionable_seen:
+            return
         if self._self_reflection_attention_active():
             # Self-Reflection 的 Recovery 与正式正文不可被用户输入取消。最终文本仍会
             # 在 Final ASR 边界进入 episode，并由辅助 lane 决定是否需要回应。
             return
 
-        candidate = self._barge_in_candidate
-        if candidate is None:
-            return
-
-        if turn_id == candidate.turn_id and not self.realtime_input_runtime.interaction_state.assistant_output_state.playout_active:
-            self._barge_in_candidate = None
-            return
-
-        if not can_confirm_barge_in(
+        current_playout = self._current_playout()
+        if current_playout is None or not can_confirm_barge_in(
             candidate,
             turn_id=turn_id,
-            assistant_playout_active=self.realtime_input_runtime.interaction_state.assistant_output_state.playout_active,
+            current_playout=current_playout,
         ):
             return
 
-        candidate.cancel_sent = True
-        # 输入侧已经不再读取输出侧 generation 上下文；插话事实统一表达为“取消当前活跃回复”。
-        barge_in_events = self.realtime_input_runtime.apply_barge_in_detected(None, now=now)
-        self._enqueue_runtime_events(barge_in_events, produced_at=now)
-
-        # 取消真正交给 assistant runtime 执行；generation_id 为空表示由输出侧自行命中当前活跃 generation。
-        self._enqueue_barge_in_cancel_command(generation_id=None, now=now)
-        self._barge_in_candidate = None
-
-    def _enqueue_barge_in_cancel_command(self, *, generation_id: str | None, now: float) -> None:
-        """投递插话取消命令。"""
-
-        # 控制命令必须保留插话事实时间；输出侧运行时会决定 None 目标命中哪个当前 generation。
+        request_id, generation_id = current_playout
+        # Bridge 按 request_id 只清理目标音频，即使命令出队时已换成另一条回复。
         if self.assistant_control_submitter is None:
             return
         accepted = self.assistant_control_submitter(
             CancelCurrentGenerationCommand(
+                request_id=request_id,
                 generation_id=generation_id,
                 reason="barge_in",
                 issued_at=now,
             )
         )
         if not accepted:
+            # 只等下一次有效转写重试，不要每个音频帧都重发。
+            candidate.text_actionable_seen = False
             logger.warning("助手输出侧不可用，插话取消命令未提交")
+            return
+
+        # 保留候选直到 Final，已停播的「停」不能再发起回答，追加的纠正仍要完整提交。
+        candidate.cancel_sent = True
+        barge_in_events = self.realtime_input_runtime.apply_barge_in_detected(generation_id, now=now)
+        self._enqueue_runtime_events(barge_in_events, produced_at=now)
 
     def _stage_pending_next_turn_speech_window(self, pcm16: bytes, *, now: float) -> None:
         """暂存 final ASR 运行期间到来的下一轮语音窗口。"""
@@ -2262,8 +2495,7 @@ class RealtimeInputWorker:
 
         # 旧 turn 已经通过 apply_final_transcript 归档，此时输入 turn 状态机可以安全分配新 turn id。
         self._apply_user_turn_started(now=pending_started_at, produced_at=promoted_at)
-        if self.realtime_input_runtime.interaction_state.assistant_output_state.playout_active:
-            self._start_barge_in_candidate()
+        self._start_barge_in_candidate()
 
         # 暂存音频成为新 turn 的当前上下文，后续 ASR、Smart Turn 都从这里继续推进。
         self._current_turn_pcm16 = pending_pcm16
@@ -2277,12 +2509,15 @@ class RealtimeInputWorker:
         if self._should_run_partial_asr(now_ms=promoted_at_ms):
             self._submit_partial_asr_snapshot(submitted_at=promoted_at, submitted_at_ms=promoted_at_ms)
 
-    def _submit_partial_asr_snapshot(self, *, submitted_at: float, submitted_at_ms: float) -> None:
+    def _submit_partial_asr_snapshot(
+        self, *, submitted_at: float, submitted_at_ms: float, stop_probe: BargeInCandidate | None = None
+    ) -> None:
         """提交当前 Turn 的 Partial ASR 快照并同步节流游标。
 
         Args:
             submitted_at: 快照提交时的单调时钟秒数。
             submitted_at_ms: 同一提交时刻的毫秒值，用于后续节流。
+            stop_probe: 提前识别短叫停时的候选，正常字幕不传。
 
         Returns:
             None: Scheduler 拒绝快照时保留原游标，等待后续音频重试。
@@ -2314,6 +2549,9 @@ class RealtimeInputWorker:
             )
             return
 
+        if stop_probe is not None:
+            stop_probe.stop_probe_byte_count = len(self._current_turn_pcm16)
+            return
         self._last_partial_submitted_byte_count = len(self._current_turn_pcm16)
         self._last_partial_at_ms = submitted_at_ms
 
@@ -2334,6 +2572,9 @@ class RealtimeInputWorker:
         # 候选插话只属于当前 turn；turn 收束或重置后必须释放。
         self._barge_in_candidate = None
         # partial 游标重置保证下一轮 turn 按完整阈值重新开始节流。
+        self._turn_voice_target = None
+        self._turn_can_resume = False
+        self._turn_expects_listening = False
         self._last_partial_submitted_byte_count = 0
         self._last_partial_applied_byte_count = 0
         self._last_partial_at_ms = None

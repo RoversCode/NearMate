@@ -29,7 +29,7 @@ def _partial_worker(*results: PartialAsrResult) -> tuple[Any, list[dict]]:
     worker.asr_scheduler = SimpleNamespace(drain_completed=lambda: list(results))
     worker.active_input_track_generation = 7
     worker.realtime_input_runtime = SimpleNamespace(
-        input_turn_session=SimpleNamespace(current_turn_id="turn-1"),
+        input_turn_session=InputTurnSession(current_turn_id="turn-1", turn_audio_state="collecting"),
         apply_partial_transcript=lambda text: events.append({"text": text})
         or [{"type": "user.partial_transcript", "payload": {"text": text}}],
     )

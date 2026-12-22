@@ -352,6 +352,9 @@ class RuntimeMemoryStore:
             if request_id in self._committed_request_ids:
                 return None
             foreground_context = getattr(request, "foreground_context", {})
+            if isinstance(foreground_context, dict) and foreground_context.get("personal_memory_command"):
+                # 本地记忆命令不能借近期会话再次送给模型，尤其是被拒绝的敏感内容。
+                return None
             material_note = render_material_history_note(
                 foreground_context.get("turn_material_summary")
                 if isinstance(foreground_context, dict)

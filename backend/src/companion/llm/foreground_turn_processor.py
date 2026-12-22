@@ -23,6 +23,7 @@ from companion.llm.output_policies import LlmProtocolLeakError
 from companion.llm.request_intent import LlmInvocationIntent
 from companion.llm.tool_protocol import build_assistant_tool_call_message
 from companion.llm.response_commit import ForegroundResponseCommit
+from companion.realtime.voice_actions import VoiceActionBroker, requires_voice_release
 from companion.materials.foreground_text import load_foreground_text_batch
 from companion.materials.foreground_images import (
     FrozenVisualInput,
@@ -333,6 +334,7 @@ class ForegroundTurnProcessor:
         task_memory_lookup_broker: TaskMemoryLookupBroker | None = None,
         activity_cancellation_broker: ActivityCancellationBroker | None = None,
         timed_reminder_command_broker: TimedReminderCommandBroker | None = None,
+        voice_action_broker: VoiceActionBroker | None = None,
         runtime_memory_compaction_worker: RuntimeMemoryCompactionWorker | None = None,
         background_agent_tool_executor: BackgroundAgentToolExecutor | None = None,
         background_commit_barrier: BackgroundCommitDrainBarrier | None = None,
@@ -364,6 +366,7 @@ class ForegroundTurnProcessor:
         self._client = client
         self._prompt_builder = prompt_builder
         self._session_context = session_context
+        self._voice_action_broker = voice_action_broker
         self._foreground_tools = foreground_tools
         self._tool_waiting_policy_resolver = tool_waiting_policy_resolver
         self._cognitive_activity_executor = cognitive_activity_executor
@@ -566,6 +569,8 @@ class ForegroundTurnProcessor:
         *,
         request_id: str,
         history_policy: AssistantHistoryPolicy,
+        runtime_memory_snapshot: RuntimeMemorySnapshot | None = None,
+        interaction_session_id: str = "",
     ) -> ForegroundEvent:
         """创建不经过 Foreground LLM 的普通最终正文事件。
 
@@ -585,6 +590,11 @@ class ForegroundTurnProcessor:
 
             if history_policy != "stable_dialogue":
                 return
+            if runtime_memory_snapshot is not None:
+                # 直出不经过 stream_user_text，也要以此轮历史为基线，避免重交上一轮工具协议。
+                self._session_context.load_runtime_snapshot(
+                    runtime_memory_snapshot, interaction_session_id=interaction_session_id
+                )
             self._session_context.record_assistant_reply(content=text)
             self._attach_memory_commit(
                 response_payload,
@@ -729,6 +739,22 @@ class ForegroundTurnProcessor:
         turn_current_time = format_local_datetime_text(turn_datetime)
 
         frozen_foreground_context = dict(foreground_context or {})
+        if request_mode == "user_turn" and frozen_foreground_context.get("personal_memory_command") is True:
+            # 在构造模型请求、读取附件及登记近期历史之前结束，防止敏感指令回流到模型。
+            reply = "本地记忆暂时不可用，这次没有修改。"
+            if request_trace is not None and self._voice_action_broker is not None:
+                reply = self._voice_action_broker.memory_reply(
+                    request_id=active_request_id, generation_id=request_trace.generation_id,
+                    cancellation_event=cancellation_event,
+                )
+            if reply and not (cancellation_event is not None and cancellation_event.is_set()):
+                parts: list[str] = []
+                yield from self._text_chunk_events(text_chunk=reply, visible_parts=parts)
+                yield from self._finish_visible_text_stream(visible_parts=parts, request_id=active_request_id)
+            return
+        speech_resume = request_mode == "user_turn" and bool(frozen_foreground_context.get("speech_resume"))
+        short_reply = request_mode == "user_turn" and frozen_foreground_context.get("short_reply_only") is True
+        conversation_only = speech_resume or short_reply
         current_user_message = None
         if request_policy.records_user_message:
             # 先写入用户消息，交给会话层完成消息编号和空闲态维护。
@@ -770,7 +796,7 @@ class ForegroundTurnProcessor:
         # 生产请求在准备阶段已经冻结图片；直接调用编排器时也只读取一次。
         # Recovery 缺少来源像素时只使用冻结截图，不能重读可能已经改变的本地图片。
         visual_input = FrozenVisualInput()
-        if request_policy.accepts_materials:
+        if request_policy.accepts_materials and not conversation_only:
             visual_input = frozen_visual_input or load_foreground_visual_input(
                 None if is_self_reflection_recovery else frozen_foreground_context.get("active_turn_material_context"),
                 environment_snapshot,
@@ -859,44 +885,41 @@ class ForegroundTurnProcessor:
 
         # 首轮文本只在短窗口内暂存；system notice 由厂商协议层完整校验后才会到达这里。
         invocation_intent = LlmInvocationIntent(
-            tool_mode="auto" if request_policy.allows_tools else "forbid",
+            tool_mode="auto" if request_policy.allows_tools and not conversation_only else "forbid",
             allow_parallel_tools=(
-                request_policy.allows_tools and not is_self_reflection_recovery
+                request_policy.allows_tools and not is_self_reflection_recovery and not conversation_only
             ),
             thinking_level=request_policy.thinking_level,
         )
-        try:
-            model_stream = iter(
-                self._client.stream_message(
-                    messages=messages,
-                    tools=tools,
-                    intent=invocation_intent,
-                    audit_source=(
-                        request_trace.request_source
-                        if request_trace is not None
-                        else request_mode
-                    ),
-                    audit_operation="initial",
-                    trace=(
-                        request_trace.llm_call("initial")
-                        if request_trace is not None
-                        else None
-                    ),
-                    cancellation_event=cancellation_event,
-                )
+
+        def initial_stream() -> Iterable[ForegroundModelStreamChunk]:
+            # 有的客户端在创建迭代器时就拒绝违规输出，和消费流时的拒绝走同一分支。
+            yield from self._client.stream_message(
+                messages=messages,
+                tools=tools,
+                intent=invocation_intent,
+                audit_source=request_trace.request_source if request_trace is not None else request_mode,
+                audit_operation="initial",
+                trace=request_trace.llm_call("initial") if request_trace is not None else None,
+                cancellation_event=cancellation_event,
             )
-        except LlmProtocolLeakError as exception:
-            yield self._provider_protocol_failure_event(
-                exception=exception,
-                request_trace=request_trace,
-            )
-            return
+
+        model_stream = iter(initial_stream())
         while True:
             try:
                 stream_chunk = next(model_stream)
             except StopIteration:
                 break
             except LlmProtocolLeakError as exception:
+                if conversation_only:
+                    log_event(
+                        foreground_logger, logging.WARNING, "foreground_conversation_output_blocked",
+                        **_request_trace_fields(request_trace),
+                        provider_id=exception.provider_id,
+                        protocol=exception.protocol,
+                    )
+                    tool_call_started = True
+                    break
                 yield self._provider_protocol_failure_event(
                     exception=exception,
                     request_trace=request_trace,
@@ -924,7 +947,8 @@ class ForegroundTurnProcessor:
                     continue
 
                 pre_tool_text_chunks.append(stream_chunk.text)
-                if self._has_pre_tool_prefix_min_tokens(pre_tool_text_chunks):
+                # 极短插话只允许口头回应。等校验结束再展示，避免播出未执行操作的确认语。
+                if not short_reply and self._has_pre_tool_prefix_min_tokens(pre_tool_text_chunks):
                     visible_transition_kind = VisibleTransitionKind.MODEL_PREFIX
                     for text_chunk in pre_tool_text_chunks:
                         for event in self._push_visible_text_chunk(
@@ -950,6 +974,18 @@ class ForegroundTurnProcessor:
             if stream_chunk.kind == "tool_calls":
                 tool_calls.extend(stream_chunk.tool_calls)
 
+        # 用户已打断时，丢弃尚未公开的回答及本地澄清语。
+        if conversation_only and cancellation_event is not None and cancellation_event.is_set():
+            return
+        # 即便供应商返回了工具请求，续说或短句核对也只能产生文字。
+        if conversation_only and (tool_calls or tool_call_started):
+            tool_calls.clear()
+            pre_tool_text_chunks.clear()
+            if not visible_parts:
+                pre_tool_text_chunks.append(
+                    "这次没能接上刚才的话，能提醒我讲到哪儿了吗？"
+                    if speech_resume else "刚才那句我没听清，能再说完整一点吗？"
+                )
         # 是否进入工具分支完全由模型显式输出决定，不做关键词猜测。
         if tool_calls:
             if self_reflection_recovery_context is not None:
@@ -1173,7 +1209,11 @@ class ForegroundTurnProcessor:
                 ),
                 prompt_environment=prompt_environment,
             )
-        if not request_policy.includes_activity_state:
+        if (
+            not request_policy.includes_activity_state
+            or frozen_foreground_context.get("speech_resume")
+            or frozen_foreground_context.get("short_reply_only") is True
+        ):
             return ForegroundExecutionContext(
                 available_tools=(),
                 prompt_environment=dict(frozen_foreground_context),
@@ -1673,6 +1713,31 @@ class ForegroundTurnProcessor:
         active_request_id = (
             request_trace.request_id if request_trace is not None else ""
         )
+
+        if (
+            request_trace is not None
+            and request_trace.request_source == "final_asr"
+            and requires_voice_release(tool_calls)
+        ):
+            decision = "unavailable"
+            if self._voice_action_broker is not None:
+                decision = self._voice_action_broker.authorize(
+                    request_id=active_request_id,
+                    generation_id=request_trace.generation_id,
+                    cancellation_event=cancellation_event,
+                )
+            if decision == "superseded" or (cancellation_event is not None and cancellation_event.is_set()):
+                return
+            if decision != "allow":
+                text = (
+                    "好，刚才的操作没有执行。" if decision == "stopped"
+                    else "还没确认你是否说完，这次没有执行。请再说一次。"
+                )
+                yield from self._text_chunk_events(text_chunk=text, visible_parts=visible_parts)
+                yield from self._finish_visible_text_stream(
+                    visible_parts=visible_parts, request_id=active_request_id
+                )
+                return
 
         tool_orchestrator = self._tool_call_orchestrator
 
@@ -2562,7 +2627,7 @@ class ForegroundTurnProcessor:
             try:
                 started = start_activity(normalized_activity_id)
             except Exception:
-                logger.exception(
+                foreground_logger.exception(
                     "后台 Activity 提交后启动异常 source=%s activity_id=%s",
                     source,
                     normalized_activity_id,

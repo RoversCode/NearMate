@@ -291,6 +291,7 @@ def test_input_reset_releases_confirmed_voice_hold() -> None:
     worker.debug_audio_recorder = SimpleNamespace(reset=lambda _reason: None)
     worker.asr_scheduler = SimpleNamespace(reset=lambda: None)
     worker._vad_buffer = b"voice"
+    worker._turn_voice_target = None
 
     RealtimeInputWorker._reset_input_buffers(worker, reason="short_turn_ignored")
 
@@ -378,6 +379,9 @@ def test_final_asr_diversion_happens_after_public_event_before_request_prepare()
     worker.now = lambda: 3.0
     worker.assistant_output_enabled = True
     worker.input_diversion_port = Diversion()
+    worker._barge_in_candidate = None
+    worker._turn_voice_target = None
+    worker._turn_can_resume = False
     worker.current_runtime_epoch = lambda: 9
     worker.final_input_materials_provider = lambda _turn_id: (
         UnattendedMaterialReference(file_name="a.wav", media_type="audio/wav"),
@@ -492,6 +496,9 @@ def test_final_asr_diversion_failure_does_not_fall_through_to_normal_request() -
     worker.now = lambda: 3.0
     worker.assistant_output_enabled = True
     worker.input_diversion_port = FailingDiversion()
+    worker._barge_in_candidate = None
+    worker._turn_voice_target = None
+    worker._turn_can_resume = False
     worker.current_runtime_epoch = lambda: 9
     worker.realtime_input_runtime = SimpleNamespace(
         current_audio_session_id="audio-session",

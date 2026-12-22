@@ -95,6 +95,7 @@ from companion.realtime.assistant_output_health import AssistantOutputHealthLedg
 from companion.realtime.assistant_request_ownership import AssistantRequestOwnershipLedger
 from companion.realtime.notify_queue import NotifyQueue
 from companion.runtime_memory.store import RuntimeMemoryStore
+from companion.personal_memory.service import PersonalMemory
 from companion.foreground_self_reflection.registry import ForegroundAttentionCoordinator
 from companion.foreground_self_reflection.service import ForegroundSelfReflectionService
 from companion.foreground_self_reflection.contracts import (
@@ -210,6 +211,7 @@ class ApplicationContainer:
     task_result_delivery_coordinator: TaskResultDeliveryCoordinator
     # Backend 进程级 Foreground 聊天、滚动摘要和任务详情权威账本。
     runtime_memory_store: RuntimeMemoryStore
+    personal_memory: PersonalMemory
     # Backend 进程级 Self-Reflection Attention、episode 和恢复租约控制面。
     self_reflection_service: ForegroundSelfReflectionService
     # Backend 进程级 Activity Progress 临时账本。
@@ -666,6 +668,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     )
     # Progress、任务记忆和 Activity 中断共用同一主进程终态结算边界。
     runtime_memory_store = RuntimeMemoryStore()
+    personal_memory = PersonalMemory(hub.bootstrap_secret_store.db_path.parent / "personal-memory")
     foreground_attention = ForegroundAttentionCoordinator(
         runtime_epoch=max(assistant_process_supervisor.client.current_epoch, 1),
     )
@@ -704,6 +707,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     notice_delivery_coordinator = NoticeDeliveryCoordinator()
     assistant_request_context_preparer = AssistantRequestContextPreparer(
         hub=hub,
+        personal_memory=personal_memory,
         realtime_input_runtime_owner=realtime_input_runtime_owner,
         notice_coordinator=notice_delivery_coordinator,
         activity_notice_result_context=ActivityNoticeResultContextProjector(
@@ -1178,6 +1182,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     # 装配完成：注入全部显式依赖；末尾内联构造的是仅供调试/辅助的控制台服务。
     return ApplicationContainer(
         settings=settings,
+        personal_memory=personal_memory,
         realtime_audio_config=realtime_audio_config,
         hub=hub,
         application_status=application_status,

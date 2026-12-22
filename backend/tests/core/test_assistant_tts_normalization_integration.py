@@ -745,3 +745,62 @@ def test_first_segment_timing_uses_playable_pcm_and_ignores_incomplete_streams(c
     assert saved == ([True] if complete else [])
     timings = [event for event in runner.drain_events() if event.type == "assistant.tts_timing"]
     assert [event.payload["audio_ms"] for event in timings] == ([1000] if complete else [])
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (
+            "沿着海边的小路一直向前走500米，就能看见白色的灯塔。",
+            "再走50米，就能看见一家很小的咖啡店。",
+            "沿着石板路走到海边，阳光照亮了整片沙滩。",
+        ),
+        (
+            "沿着海边的小路慢慢向前走。",
+            "一座白色的灯塔在远处亮了起来。",
+            "灯塔旁边有一家老爷爷开的咖啡店。",
+        ),
+        (
+            "嗯。好的。沿着海边的小路慢慢向前走。",
+            "一座白色的灯塔在远处亮了起来。",
+            "沿着海边的小路慢慢向前走。",
+        ),
+    ],
+)
+def test_segment_progress_uses_visible_sentence_offsets_before_normalization(lines: tuple[str, ...]) -> None:
+    from companion.audio.providers.base import TtsChunk
+
+    class StoryAgent:
+        def stream_user_text(self, _text, **_kwargs):
+            for line in lines:
+                yield ForegroundEvent(type="assistant.text_chunk", payload={"text": line})
+            yield ForegroundEvent(type="assistant.text_final", payload={"text": "".join(lines)})
+
+    class Speech(RecordingTtsProvider):
+        def stream_segment(self, text, generation_id):
+            yield TtsChunk(generation_id, b"\x00\x40" * 8000, sample_rate=16000)
+            yield TtsChunk(generation_id, b"\x00\x40" * 8000, sample_rate=16000)
+            yield TtsChunk(generation_id, b"", sample_rate=16000, is_final=True)
+
+    runner = AssistantOutputLanes(agent=StoryAgent(), tts_provider=Speech("voxcpm2-gguf"), now=lambda: 1.0)
+    runner.start_request(
+        AssistantRequest(
+            request_id="story",
+            source_session_id="s",
+            interaction_session_id="i",
+            character_card=cast(CharacterCardDefinition, None),
+            user_call_name="用户",
+            user_self_intro="",
+            user_extra_notes="",
+            user_text="讲个故事",
+            source="text_input",
+            source_turn_id=None,
+            requested_at=1.0,
+        )
+    )
+    runner._run_llm_generation(runner._request_queue.get_nowait().context)
+    while isinstance(item := runner._tts_queue.get_nowait(), TtsSegmentWorkItem):
+        runner._run_tts_segment(item)
+    chunks = [e.payload for e in runner.drain_events(limit=100) if e.type == "assistant.audio_chunk"]
+    markers = [p["speech_offset"] for p in chunks if "speech_offset" in p]
+    assert markers == [0, len(lines[0]), len(lines[0] + lines[1])]

@@ -317,6 +317,22 @@ class ActivityCancellationResultCommand:
     )
 
 
+VoiceActionResult = Literal["allow", "wait", "superseded", "stopped", "unavailable"]
+
+
+@dataclass(frozen=True)
+class VoiceActionDecisionCommand:
+    """只适用于目标请求、生成和本次检查的内部回执。"""
+
+    check_id: str
+    request_id: str
+    generation_id: str
+    result: VoiceActionResult
+    retry_after: float = 0.0
+    local_reply: str = ""
+    kind: Literal["voice_action_decision"] = field(default="voice_action_decision", init=False)
+
+
 @dataclass(frozen=True)
 class TimedReminderCommandResultCommand:
     """把主进程完成的定时提醒写结果送回助手子进程。
@@ -385,6 +401,7 @@ AssistantControlCommand: TypeAlias = (
     | BackgroundAgentInteractionSubmissionRejectedCommand
     | TaskMemoryLookupResultCommand
     | ActivityCancellationResultCommand
+    | VoiceActionDecisionCommand
     | TimedReminderCommandResultCommand
     | RuntimeMemoryCompactionPlanCommand
     | AcknowledgeActivityProgressCommand

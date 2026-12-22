@@ -1159,3 +1159,74 @@ def test_releasing_timed_reminder_reservation_allows_next_system_notice() -> Non
     sequencer.release_notice_reservation("timed-reminder-a")
 
     assert sequencer.reserve_system_notice("system-notice-a") is True
+
+
+@pytest.mark.parametrize("bound", [False, True])
+async def test_slow_voice_context_never_blocks_audio_or_control_loop_and_remains_ordered(bound):
+    """首次只说话和已经发过文本时，环境快照等待都不能占住音频或控制线程。"""
+    from threading import Event, Thread, get_ident
+
+    sequencer, *_ = build_sequencer()
+    if bound:
+        sequencer._remember_running_loop()
+    main_id = get_ident()
+    ready, release, returned, second = Event(), Event(), Event(), Event()
+    dispatch_threads = []
+
+    def dispatch():
+        dispatch_threads.append(get_ident())
+        ready.set()
+        release.wait(2.0)
+        return True
+
+    def from_audio():
+        sequencer.hold_for_voice("turn-a")
+        sequencer.resolve_voice_turn(turn_id="turn-a", assistant_request_id="A", dispatch_request=dispatch)
+        returned.set()
+
+    audio = Thread(target=from_audio)
+    audio.start()
+    try:
+        assert await asyncio.to_thread(ready.wait, 1)
+        assert await asyncio.to_thread(returned.wait, 0.4)
+        assert dispatch_threads[0] not in {main_id, audio.ident}
+        assert not sequencer.reserve_timed_reminder("timer")
+        sequencer.resolve_voice_turn(
+            turn_id="turn-b", assistant_request_id="B", dispatch_request=lambda: second.set() or True
+        )
+        assert not second.is_set()
+        release.set()
+        sequencer.handle_output_settled(settled("A"))
+        assert await asyncio.to_thread(second.wait, 1)
+    finally:
+        release.set()
+        audio.join(1)
+
+
+async def test_transition_drains_inflight_preparation_before_retiring_its_identity():
+    from threading import Event
+
+    sequencer, *_ = build_sequencer()
+    ready, release = Event(), Event()
+
+    def dispatch():
+        ready.set()
+        release.wait(2)
+        sequencer.register_assistant_request("A", "final_asr")
+        return True
+
+    launch = asyncio.create_task(
+        asyncio.to_thread(
+            sequencer.resolve_voice_turn, turn_id="a", assistant_request_id="A", dispatch_request=dispatch
+        )
+    )
+    try:
+        assert await asyncio.to_thread(ready.wait, 1)
+        transition = asyncio.create_task(sequencer.clear_pending_for_runtime_transition())
+        await asyncio.sleep(0.03)
+        assert not transition.done()
+    finally:
+        release.set()
+        await launch
+        await transition
+    assert not sequencer.is_request_unsettled("A")

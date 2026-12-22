@@ -115,7 +115,7 @@
 
 @layer components {
   .settings-tabs {
-    @apply flex gap-1 overflow-x-auto border-b;
+    @apply flex flex-wrap gap-1 border-b;
   }
 
   .settings-tab {

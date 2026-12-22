@@ -172,3 +172,14 @@ describe("设置分类", () => {
     }
   });
 });
+
+it("从设置进入长期记忆面板，不预先获取私人记录",async () => {
+  const api=createConsoleFetchMock();
+  vi.stubGlobal("fetch",api);
+  render(<App />);
+  const tab=await screen.findByRole("tab",{name:"长期记忆"});
+  expect(api.mock.calls.some(([url])=>String(url).includes("/api/personal-memory"))).toBe(false);
+  fireEvent.click(tab);
+  await waitFor(()=>expect(api.mock.calls.some(([url])=>String(url).includes("/api/personal-memory"))).toBe(true));
+  expect(screen.getByRole("tabpanel").getAttribute("id")).toBe("settings-panel-memory");
+});

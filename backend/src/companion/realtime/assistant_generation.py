@@ -53,6 +53,8 @@ class GenerationContext:
     tts_completed: bool = False
     # tts_gate_released 标记 TTS 首响门控已经释放过首个可播音频，避免重复打 latency marker。
     tts_gate_released: bool = False
+    # 用切句前的原文标记播报位置，不能用数字展开和网址替换后的长度。
+    next_speech_offset: int = 0
     # response_committed 表示该 generation 的最终历史和 final 事件已经完成唯一提交。
     response_committed: bool = False
     # output_settled 表示该 generation 已经发出唯一主进程可见输出结算事件。
@@ -82,6 +84,7 @@ class TtsSegmentWorkItem:
     text: str
     # streamvox_model 是 LLM lane 规范化文本时冻结的完整模型名，用于拒绝切换后的过期句段。
     streamvox_model: str
+    speech_offset: int | None = None
 
 
 @dataclass(frozen=True)

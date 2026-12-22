@@ -170,7 +170,8 @@ def test_public_transition_with_strong_notice_uses_notice_only_followup() -> Non
     assert _final_text(events) == "好，我查一下。另外，会议纪要已经整理完成。"
 
 
-def test_start_failure_survives_public_transition() -> None:
+@pytest.mark.parametrize("raises", [False, True])
+def test_start_failure_survives_public_transition(raises: bool) -> None:
     """提交后的启动失败必须纠正等待句形成的预期。"""
 
     class FailingActivityCommitExecutor(ActivityCommitExecutor):
@@ -186,6 +187,8 @@ def test_start_failure_survives_public_transition() -> None:
                 固定返回假，触发最终启动失败事实。
             """
 
+            if raises:
+                raise RuntimeError("执行器拒绝启动")
             return False
 
     client = RecordingClient([

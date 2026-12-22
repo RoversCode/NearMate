@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -28,6 +29,8 @@ from companion.core.wake_response_console_service import WakeResponseConsoleServ
 from companion.realtime.task_result_delivery import TaskResultDeliveryCoordinator
 from companion.realtime.assistant_output_health import AssistantOutputHealthLedger
 from companion.timed_reminders.service import TimedReminderService
+from companion.personal_memory.service import PersonalMemory
+from companion.character_cards.models import CharacterCardDefinition
 
 
 def get_application_container(connection: HTTPConnection) -> ApplicationContainer:
@@ -37,6 +40,19 @@ def get_application_container(connection: HTTPConnection) -> ApplicationContaine
 
 # 这个别名同时声明容器类型和 FastAPI 依赖来源，让各路由复用同一条取值规则。
 ContainerDependency = Annotated[ApplicationContainer, Depends(get_application_container)]
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalMemoryApiDependencies:
+    memory: PersonalMemory
+    active_card: Callable[[], CharacterCardDefinition]
+
+
+def get_personal_memory_dependencies(container: ContainerDependency) -> PersonalMemoryApiDependencies:
+    return PersonalMemoryApiDependencies(container.personal_memory, container.hub.character_cards.load_active_card)
+
+
+PersonalMemoryDependency = Annotated[PersonalMemoryApiDependencies, Depends(get_personal_memory_dependencies)]
 
 
 @dataclass(frozen=True, slots=True)

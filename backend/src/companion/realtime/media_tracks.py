@@ -20,6 +20,11 @@ class AssistantAudioPublisher:
     audio_source: object
     _queue_generation: int = field(default=0, init=False, repr=False)
 
+    @property
+    def queued_duration(self) -> float:
+        """当前仍在 LiveKit AudioSource 排队的秒数。"""
+        return max(0.0, float(getattr(self.audio_source, "queued_duration", 0.0)))
+
     async def publish_pcm16(self, *, pcm16: bytes, sample_rate: int = 16000) -> None:
         """逐帧发布单声道音频；清队列后停止本段剩余帧。
 

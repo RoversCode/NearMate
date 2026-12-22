@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { AudioLines, SlidersHorizontal, Cpu, UserRound } from "lucide-react";
+import { AudioLines, BookHeart, SlidersHorizontal, Cpu, UserRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ShortcutSettingsPanel } from "./ShortcutSettingsPanel";
 import { UserProfileSettingsForm } from "./UserProfileSettingsForm";
+import { PersonalMemoryPanel } from "./PersonalMemoryPanel";
 
 import { ServiceKeysPanel } from "../bootstrap/ServiceKeysPanel";
 import { LlmConfigPanel } from "../llm/LlmConfigPanel";
@@ -76,13 +77,14 @@ const settingsCategories = [
   { id: "general", label: "常用", icon: SlidersHorizontal },
   { id: "voice", label: "声音与语音", icon: AudioLines },
   { id: "services", label: "AI 与服务", icon: Cpu },
+  { id: "memory", label: "长期记忆", icon: BookHeart },
   { id: "profile", label: "我的信息", icon: UserRound }
 ];
 
-type DirtySource = "audio" | "toolWaiting" | "backgroundAgent" | "llm" | "qweather" | "profile";
+type DirtySource = "audio" | "toolWaiting" | "backgroundAgent" | "llm" | "qweather" | "profile" | "memory";
 
 /**
- * 渲染控制台设置页，按四个分区保持挂载并向上汇总未保存草稿状态。
+ * 渲染控制台设置页，按分区保持挂载并向上汇总未保存草稿状态。
  *
  * Args:
  *   props: 各配置领域的当前快照、独立保存状态与提交回调。
@@ -128,7 +130,8 @@ export function SettingsPage({
     backgroundAgent: false,
     llm: false,
     qweather: false,
-    profile: false
+    profile: false,
+    memory: false
   });
 
   const updateDirty = useCallback((source: DirtySource, dirty: boolean) => {
@@ -141,6 +144,7 @@ export function SettingsPage({
   const handleLlmDirtyChange = useCallback((dirty: boolean) => updateDirty("llm", dirty), [updateDirty]);
   const handleQWeatherDirtyChange = useCallback((dirty: boolean) => updateDirty("qweather", dirty), [updateDirty]);
   const handleProfileDirtyChange = useCallback((dirty: boolean) => updateDirty("profile", dirty), [updateDirty]);
+  const handleMemoryDirtyChange = useCallback((dirty: boolean) => updateDirty("memory", dirty), [updateDirty]);
 
   useEffect(() => {
     const anyDirty = Object.values(dirtyMap).some(Boolean);
@@ -157,7 +161,8 @@ export function SettingsPage({
     general: false,
     voice: dirtyMap.audio || dirtyMap.toolWaiting,
     services: dirtyMap.backgroundAgent || dirtyMap.llm || dirtyMap.qweather,
-    profile: dirtyMap.profile
+    profile: dirtyMap.profile,
+    memory: dirtyMap.memory
   };
 
   if (settings === null) {
@@ -321,6 +326,10 @@ export function SettingsPage({
           successMessage={qweatherSaveSuccessMessage}
           title="扩展服务"
         />
+      </div>
+
+      <div aria-labelledby="settings-tab-memory" className="settings-panel" hidden={activeCategory !== "memory"} id="settings-panel-memory" role="tabpanel" tabIndex={0}>
+        <PersonalMemoryPanel baseUrl={baseUrl} active={activeCategory === "memory"} onDirtyChange={handleMemoryDirtyChange} />
       </div>
 
       <div aria-labelledby="settings-tab-profile" className="settings-panel" hidden={activeCategory !== "profile"} id="settings-panel-profile" role="tabpanel" tabIndex={0}>

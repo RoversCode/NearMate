@@ -92,7 +92,8 @@ def test_idle_audio_thread_applies_clear_before_the_next_request() -> None:
 
 
 @pytest.mark.asyncio
-async def test_new_audio_applies_clear_even_when_its_callback_is_late() -> None:
+@pytest.mark.parametrize("scoped", [False, True])
+async def test_new_audio_applies_clear_even_when_its_callback_is_late(scoped: bool) -> None:
     """新段即使先获得执行机会，也须先完成清理；迟到回调不能再次截断它。"""
 
     callbacks: list[object] = []
@@ -112,7 +113,13 @@ async def test_new_audio_applies_clear_even_when_its_callback_is_late() -> None:
     scheduler = AssistantAudioOutputScheduler(event_queue=Queue())
     scheduler._publisher = AssistantAudioPublisher(AudioSource())
     scheduler._loop = SimpleNamespace(call_soon_threadsafe=callbacks.append)
-    scheduler.clear_pending_audio(interrupt_before=10.0)
+    if scoped:
+        scheduler._active_playout = ActiveAssistantPlayout("generation-a", "request-a", "delivery-a")
+        scheduler._increment_pending_count()
+        scheduler._work_queue.put(QueuedAssistantAudioEvent(_audio_finished_event(), 0))
+        scheduler.clear_pending_audio_for_request("request-a")
+    else:
+        scheduler.clear_pending_audio(interrupt_before=10.0)
     pcm16 = b"\x01\x00" * 2400
     await scheduler._handle_audio_event(QueuedAssistantAudioEvent(
         RuntimeEvent(type="assistant.audio_chunk", source="test", produced_at=11.0, payload={
@@ -121,6 +128,9 @@ async def test_new_audio_applies_clear_even_when_its_callback_is_late() -> None:
         }), scheduler._current_clear_generation(),
     ))
     assert b"".join(captured) == pcm16
+    if scoped:
+        assert "request-a" not in scheduler._cancelled_audio_requests
+        assert scheduler._active_playout.request_id == "new"
 
 
 def test_manual_clear_settles_completed_request_that_has_not_started_playout() -> None:
@@ -149,7 +159,7 @@ def test_manual_clear_settles_completed_request_that_has_not_started_playout() -
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interruption", ["all", "request", "wake"])
+@pytest.mark.parametrize("interruption", ["all", "request", "wake", "queued_finish", "late_finish"])
 async def test_real_publisher_stops_remaining_frames_after_clear_and_keeps_next_request(interruption: str) -> None:
     """用真实逐帧发布器锁定清队列期间的旧尾音，并验证新请求仍能完整播放。"""
 
@@ -184,8 +194,17 @@ async def test_real_publisher_stops_remaining_frames_after_clear_and_keeps_next_
     )
     publishing = asyncio.create_task(scheduler._handle_audio_event(QueuedAssistantAudioEvent(old_event, 0)))
     await asyncio.wait_for(first_frame_started.wait(), timeout=1)
-    if interruption == "request":
+    if interruption in {"request", "queued_finish", "late_finish"}:
+        finished = _audio_finished_event(
+            request_id="old", generation_id="generation-old", delivery_id="delivery-old"
+        )
+        if interruption == "queued_finish":
+            scheduler._increment_pending_count()
+            scheduler._work_queue.put(QueuedAssistantAudioEvent(finished, 0))
         scheduler.clear_pending_audio_for_request("old")
+        if interruption == "late_finish":
+            # 旧帧仍在 await capture_frame，完成事件先于清理回调到达。
+            assert scheduler._discard_cancelled_audio_event(finished)
     else:
         scheduler.clear_pending_audio(interrupt_before=10.0)
     await asyncio.wait_for(publishing, timeout=1)
@@ -200,6 +219,13 @@ async def test_real_publisher_stops_remaining_frames_after_clear_and_keeps_next_
         scheduler._current_clear_generation(),
     ))
     assert b"".join(captured[1:]) == new_pcm
+    started = [
+        event.payload["request_id"] for event in scheduler.event_queue.queue
+        if event.type == "assistant.audio_publishing_started"
+    ]
+    assert started == ["new"], "旧块从 await 返回后不能重新占用播放身份"
+    if interruption in {"queued_finish", "late_finish"}:
+        assert "old" not in scheduler._cancelled_audio_requests
 
 
 def test_manual_interruption_reports_audio_identity_and_drops_late_wake() -> None:

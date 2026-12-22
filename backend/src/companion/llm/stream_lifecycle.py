@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import socket
 from collections.abc import Callable, Iterable, Iterator
-from threading import Lock
+from threading import Event, Lock
 from typing import Protocol, TypeVar
+
+import httpx
 
 from companion.observability.logging_config import get_backend_logger
 
@@ -39,6 +42,31 @@ def resolve_cancellation_reason(
     return fallback
 
 
+def _wake_http1_reader(stream: object) -> bool:
+    """在 macOS 上，另一线程 close 可能无法唤醒阻塞的 recv，导致续说一直等到超时。
+
+    仅处理未归还连接池的 HTTP/1 独占响应。HTTP/2 及不提供该扩展的传输交给 SDK。
+    """
+    response = getattr(stream, "response", None)
+    if not isinstance(response, httpx.Response) or response.is_closed:
+        return False
+    if response.extensions.get("http_version") not in (b"HTTP/1.0", b"HTTP/1.1"):
+        return False
+    network_stream = response.extensions.get("network_stream")
+    get_info = getattr(network_stream, "get_extra_info", None)
+    if not callable(get_info):
+        return False
+    try:
+        connection = get_info("socket")
+        if isinstance(connection, socket.socket) and not response.is_closed:
+            connection.shutdown(socket.SHUT_RDWR)
+            return True
+    except (OSError, RuntimeError, ValueError):
+        # 对端可能恰在此时结束，后面仍按正常流程关闭流。
+        return False
+    return False
+
+
 def iter_cancellable_stream(
     stream: Iterable[T],
     cancellation_signal: CancellationSignal | None,
@@ -56,8 +84,9 @@ def iter_cancellable_stream(
     close_stream = getattr(stream, "close", None)
     close_lock = Lock()
     stream_closed = False
+    reading = Event()
 
-    def close_once() -> None:
+    def close_once(*, cancelled: bool = False) -> None:
         """保证取消回调与 finally 竞争时底层流只关闭一次。"""
 
         nonlocal stream_closed
@@ -65,6 +94,10 @@ def iter_cancellable_stream(
             return
         with close_lock:
             if stream_closed:
+                return
+            if cancelled and reading.is_set() and _wake_http1_reader(stream):
+                # 正在阻塞读取的线程会进入 finally，并负责唯一一次 close。
+                # 这里抢先释放文件描述符可能让等待方收不到 shutdown 的唤醒。
                 return
             try:
                 close_stream()
@@ -77,15 +110,15 @@ def iter_cancellable_stream(
     unregister: Callable[[], None] = lambda: None
     register = getattr(cancellation_signal, "register", None)
     if callable(register) and callable(close_stream):
-        unregister = register(close_once)
+        unregister = register(lambda: close_once(cancelled=True))
 
     stream_iterator = iter(stream)
     try:
         while True:
-            if cancellation_signal is not None and cancellation_signal.is_set():
-                return
-
             try:
+                reading.set()
+                if cancellation_signal is not None and cancellation_signal.is_set():
+                    return
                 item = next(stream_iterator)
             except StopIteration:
                 return
@@ -94,6 +127,8 @@ def iter_cancellable_stream(
                 if cancellation_signal is not None and cancellation_signal.is_set():
                     return
                 raise
+            finally:
+                reading.clear()
 
             if cancellation_signal is not None and cancellation_signal.is_set():
                 return

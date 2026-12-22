@@ -17,6 +17,7 @@ import {
 } from "./services/runtimeLayout";
 import { assertPackagedResourcesIntact } from "./services/packagedResourceVerifier";
 import { createControlSettingsSyncService } from "./services/controlSettingsSync";
+import { chooseAvailableControlUrl } from "./services/controlPort";
 import { createEnvironmentCaptureService } from "./services/contextCapture";
 import { createEnvironmentImageEncoder } from "./services/environmentImageEncoder";
 import { cleanupLegacyEnvironmentSnapshots } from "./services/environmentLegacyCleanup";
@@ -268,6 +269,11 @@ export async function bootstrap(): Promise<void> {
         mainModuleDir: __dirname
       });
       updateStartupProgress(12, "安装资源检查完成", "正在装配 NearMate 的本地服务。", 25);
+      if (process.platform === "darwin" && !process.env.COMPANION_CONTROL_HTTP_URL?.trim()) {
+        // 在服务和三个窗口冻结各自的控制地址之前完成选择。只影响当前进程。
+        process.env.COMPANION_CONTROL_HTTP_URL = await chooseAvailableControlUrl(resolveControlHttpRootUrl());
+        if (appLifecycle.isAppQuitting()) return;
+      }
     }
     const services = ensureDesktopServices();
     updateStartupProgress(20, "正在准备桌面服务", "正在读取控制面和本机语音配置。", 25);

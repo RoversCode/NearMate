@@ -6,6 +6,7 @@ import asyncio
 import mimetypes
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePath
@@ -237,6 +238,10 @@ class TurnAdmissionSequencer:
         self._records: OrderedDict[str, _TextSubmissionRecord] = OrderedDict()
         self._unsettled_requests: OrderedDict[str, str] = OrderedDict()
         self._pending_voice_requests: OrderedDict[str, _PendingVoiceRequest] = OrderedDict()
+        # 快照等待和材料读取都是同步操作。只让一个后台线程按顺序准备语音请求，
+        # 音频输入线程和接收桌面快照的事件循环都不能在这里等候。
+        self._voice_executor: ThreadPoolExecutor | None = None
+        self._voice_preparation: Future[None] | None = None
         self._voice_hold_turn_id: str | None = None
         self._revision = 0
         self._next_created_order = 1
@@ -261,13 +266,20 @@ class TurnAdmissionSequencer:
         """
         async with self._dispatch_lock:
             with self._state_lock:
+                self._runtime_transition_blocked = True
+                preparing = self._voice_preparation
+            if preparing is not None:
+                await asyncio.shield(asyncio.wrap_future(preparing))
+            with self._state_lock:
+                if self._voice_executor is not None:
+                    self._voice_executor.shutdown(wait=False)
+                    self._voice_executor = None
                 if not self._transition_cleanup:
                     self._transition_cleanup = {
                         record.turn_material_context_id: (False, [])
                         for record in self._records.values()
                     }
                 self._transition_cleanup_pending = True
-                self._runtime_transition_blocked = True
                 self._records.clear()
                 self._pending_voice_requests.clear()
                 self._voice_hold_turn_id = None
@@ -834,6 +846,7 @@ class TurnAdmissionSequencer:
                 or bool(self._records)
                 or bool(self._unsettled_requests)
                 or bool(self._pending_voice_requests)
+                or self._voice_preparation is not None
             ):
                 if (
                     self._notice_reservation is not None
@@ -1127,6 +1140,7 @@ class TurnAdmissionSequencer:
                 for source in self._unsettled_requests.values()
             )
             or self._pending_voice_requests
+            or self._voice_preparation is not None
             or self._notice_reservation is not None
         ):
             return None
@@ -1397,13 +1411,19 @@ class TurnAdmissionSequencer:
             and not self._records
             and not self._unsettled_requests
             and not self._pending_voice_requests
+            and self._voice_preparation is None
             and self._notice_reservation is None
         )
 
     def _allows_new_timed_reminder_locked(self) -> bool:
         """判断定时提醒是否可以预留一次普通 Foreground takeover。"""
 
-        if self._runtime_transition_blocked or self._records or self._pending_voice_requests:
+        if (
+            self._runtime_transition_blocked
+            or self._records
+            or self._pending_voice_requests
+            or self._voice_preparation is not None
+        ):
             return False
         if self._has_protected_timed_reminder_request_locked():
             return False
@@ -1534,40 +1554,39 @@ class TurnAdmissionSequencer:
         )
 
     def _schedule_voice_dispatch(self) -> None:
-        """调度一项待结算语音请求，保证不在输出结算锁内执行上下文准备。"""
-
-        event_loop = self._event_loop
-        if event_loop is not None and not event_loop.is_closed():
-            event_loop.call_soon_threadsafe(self._dispatch_next_voice_request)
-            return
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            self._dispatch_next_voice_request()
-        else:
-            asyncio.get_running_loop().call_soon(self._dispatch_next_voice_request)
-
-    def _dispatch_next_voice_request(self) -> None:
-        """在顺序屏障清空后领取并执行最早的语音提交回调。"""
+        """在同一把锁内认领最早的语音提交，耗时工作交给单独的准备线程。"""
 
         with self._state_lock:
             if (
-                self._unsettled_requests
+                self._runtime_transition_blocked
+                or self._voice_preparation is not None
+                or self._unsettled_requests
                 or self._notice_reservation is not None
                 or not self._pending_voice_requests
             ):
                 return
             request_id, pending = self._pending_voice_requests.popitem(last=False)
             self._unsettled_requests[request_id] = "final_asr"
+            if self._voice_executor is None:
+                self._voice_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voice-context")
+            self._voice_preparation = self._voice_executor.submit(self._dispatch_voice_request, pending)
 
+    def _dispatch_voice_request(self, pending: _PendingVoiceRequest) -> None:
+        """准备完成前保留请求位置。极短回复可能早于提交回调返回就完成结算。"""
+        accepted = False
         try:
             accepted = pending.dispatch_request()
         except Exception:
-            logger.exception("Final ASR 延迟派发失败 request_id=%s", request_id)
-            accepted = False
-        if accepted:
-            return
-        self.handle_request_submission_failed(request_id)
+            logger.exception("Final ASR 延迟派发失败 request_id=%s", pending.request_id)
+        finally:
+            with self._state_lock:
+                self._voice_preparation = None
+                if not accepted:
+                    self._unsettled_requests.pop(pending.request_id, None)
+                should_drain = not self._unsettled_requests
+            if should_drain:
+                self._schedule_voice_dispatch()
+                self._schedule_drain()
 
     def _schedule_snapshot_broadcast(self, event: dict[str, object]) -> None:
         """从同步语音回调调度一次队列快照广播。

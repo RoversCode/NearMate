@@ -51,6 +51,12 @@ class ForegroundContext(TypedDict, total=False):
     foreground_text_available: NotRequired[bool]
     pending_work_interactions: NotRequired[list[dict[str, object]]]
     activity_progress_reports: NotRequired[list[dict[str, object]]]
+    revises_pending_voice: bool
+    speech_resume_only: bool
+    short_reply_only: bool
+    speech_resume: dict[str, str]
+    personal_memory_command: bool
+    personal_memories: list[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +178,11 @@ class AssistantRequestContextPreparerProtocol(Protocol):
         source_turn_id: str,
     ) -> PreparedAssistantRequestContext:
         """激活 Final ASR 材料后冻结请求资料。"""
+
+        ...
+
+    def prepare_short_voice_reply(self) -> PreparedAssistantRequestContext:
+        """只提供普通问答所需的角色和对话资料。"""
 
         ...
 

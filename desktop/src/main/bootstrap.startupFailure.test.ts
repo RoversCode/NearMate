@@ -41,6 +41,36 @@ async function flushMicrotasks(rounds = 12): Promise<void> {
 }
 
 describe("bootstrap 启动失败收口", () => {
+  it.runIf(process.platform === "darwin")("安装版统一向服务、窗口和控制台传递实际端口", async () => {
+    const url = "http://127.0.0.1:51832";
+    const choose = vi.fn(async () => url);
+    vi.doMock("./services/controlPort", () => ({ chooseAvailableControlUrl: choose }));
+    const create = vi.fn(() => ({ start: vi.fn(), stop: vi.fn() }));
+    vi.doMock("./services/backendSupervisor", () => ({ createBackendSupervisor: create }));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ is_initialized: false }))));
+
+    const harness = await setupBootstrapHarness({ isPackaged: true });
+    expect(choose).toHaveBeenCalledWith("http://127.0.0.1:8765");
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ controlUrl: url }));
+    expect(process.env.COMPANION_CONTROL_HTTP_URL).toBe(url);
+    expect(harness.openExternal).toHaveBeenCalledWith(url + "/console?section=settings");
+    harness.openExternal.mockClear();
+    harness.ipcMainMock.emit("desktop:open-console", undefined, { section: "settings" });
+    expect(harness.openExternal).toHaveBeenCalledWith(url + "/console?section=settings");
+  });
+
+  it("显式指定控制地址时不擅自改端口", async () => {
+    const url = "http://127.0.0.1:51321";
+    const choose = vi.fn();
+    vi.doMock("./services/controlPort", () => ({ chooseAvailableControlUrl: choose }));
+    const create = vi.fn(() => ({ start: vi.fn(), stop: vi.fn() }));
+    vi.doMock("./services/backendSupervisor", () => ({ createBackendSupervisor: create }));
+    stubBootstrapConsoleFetch();
+    await setupBootstrapHarness({ isPackaged: true, controlHttpUrl: url });
+    expect(choose).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ controlUrl: url }));
+  });
+
   it("模型冷启动超时说明等待时长并提供日志入口，不误导用户重装", async () => {
     const timeoutCause = new Error("后台启动超时：等待 120 秒后仍未就绪。本地模型可能加载较慢，请重新打开 NearMate。");
     const startupError = Object.assign(new Error("internal error and local path", { cause: timeoutCause }), {
