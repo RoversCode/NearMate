@@ -1,7 +1,7 @@
 import { readFile, readdir, realpath, stat, lstat } from "node:fs/promises";
 import { resolve, dirname, relative, isAbsolute, sep, extname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { validateReleaseManifest } from "../assets/js/release-manifest.js";
+import { renderRelease } from "./downloads.mjs";
 
 const defaultSiteRoot = fileURLToPath(new URL("../", import.meta.url));
 
@@ -13,7 +13,7 @@ export const PUBLIC_SITE_ENTRIES = ["index.html", "guide", "assets", "data", ".n
  * @param {object} [options] 可选的站点目录和输出函数，方便对独立样例执行检查。
  * @param {string} [options.rootDirectory] 网站源文件所在目录，默认使用当前仓库。
  * @param {(message: string) => void} [options.log] 校验通过后的输出函数。
- * @returns {Promise<void>} 所有页面、资源和发行清单校验通过后结束；失败时抛出错误。
+ * @returns {Promise<string>} 已校验、已填入下载链接的首页 HTML。
  */
 export async function checkSite({ rootDirectory = defaultSiteRoot, log = console.log } = {}) {
   const siteRoot = await realpath(rootDirectory);
@@ -22,14 +22,15 @@ export async function checkSite({ rootDirectory = defaultSiteRoot, log = console
     await checkPublicTree(siteRoot, resolve(siteRoot, entry));
   }
   const manifest = JSON.parse(await readFile(resolve(siteRoot, "data/release.json"), "utf8"));
-  validateReleaseManifest(manifest);
+  const homePath = resolve(siteRoot, "index.html");
+  const homepage = renderRelease(await readFile(homePath, "utf8"), manifest);
 
-  const pagePaths = [resolve(siteRoot, "index.html"), ...await findGuidePages(resolve(siteRoot, "guide"))];
+  const pagePaths = [homePath, ...await findGuidePages(resolve(siteRoot, "guide"))];
   const pages = new Map();
 
   // 先收齐每页的 ID，再检查跨页链接，文件遍历顺序不会影响锚点判断。
   for (const pagePath of pagePaths) {
-    const html = await readFile(pagePath, "utf8");
+    const html = pagePath === homePath ? homepage : await readFile(pagePath, "utf8");
     const label = relative(siteRoot, pagePath);
     if (!/<title>\s*[^<]*\S[^<]*<\/title>/i.test(html)) throw new Error(`${label} 缺少页面标题。`);
     if (!/<html\b[^>]*\blang=["']zh-CN["']/i.test(html) || !/<meta\b[^>]*\bname=["']viewport["']/i.test(html)) {
@@ -76,6 +77,7 @@ export async function checkSite({ rootDirectory = defaultSiteRoot, log = console
   }
   await stat(resolve(siteRoot, "assets/js/release-manifest.js"));
   log(`校验通过：${pages.size} 个 HTML 页面、README、站内资源与锚点及 v${manifest.version} 发行清单（${manifest.status}）。`);
+  return homepage;
 }
 
 /**

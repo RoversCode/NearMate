@@ -12,7 +12,7 @@
 | Windows x64 · 通用版 | 0.63 GB | 2.32 GB | 2.95 GB | 2.27 GB |
 | Windows x64 · CUDA | 1.78 GB | 2.32 GB | 4.10 GB | 3.42 GB |
 
-表中使用十进制 GB，按本次候选包取整，不含可选的合成模型。默认方式减少 GitHub 流量。完整包统一压缩，首次总流量更少。两条路径都会用到 GitHub，网络完全无法访问 GitHub 时，可在其他设备下载文件后复制到本机。
+表中使用十进制 GB，按 v0.4.0 文件大小四舍五入，不含可选的合成模型。默认方式减少 GitHub 流量。完整包统一压缩，首次总流量更少。两条路径都会用到 GitHub，网络完全无法访问 GitHub 时，可在其他设备下载文件后复制到本机。
 
 - **默认方式** 从 GitHub Releases 取当前平台的程序组件。从 [NearMate](https://www.modelscope.cn/models/ChengHee/NearMate) 与 [Apple Silicon ASR](https://www.modelscope.cn/models/ChengHee/StreamVox-Qwen3-ASR-0.6B-Apple) 的固定提交补齐输入模型。Windows 两种配置共用模型缓存。安装器只读检查默认安装位置的模型，校验通过的文件直接复用。不会读取角色、聊天记录或密钥。
 - **完整包** 勾选“使用 GitHub 完整包”可跳过魔搭。下载途中切换方式会重新准备另一套文件，可能增加总流量。
@@ -51,7 +51,7 @@
 .venv/bin/python -m installer.online.tests.check_payload dist/online-mac macos .artifacts/mac-models --models
 ```
 
-构建从只读镜像读取真实最低系统版本，核对签名与 Apple 模型固定版本。程序 ZIP 只含 `Contents` 内的文件，跳过清单内 23 项模型资源。完整 DMG 切为小于 2 GiB 的附件。正式分发前请完成 Apple 签名与公证，并重新生成受影响文件的固定摘要和入口。
+构建从只读镜像读取真实最低系统版本，核对签名与 Apple 模型固定版本。程序 ZIP 只含 `Contents` 内的文件，跳过清单内 23 项模型资源。完整 DMG 切为小于 2 GiB 的附件。后续如使用 Developer ID 签名和 Apple 公证，应在签名与公证后重新生成受影响文件的摘要和入口，使用独立的版本号发布。
 
 ### Windows
 

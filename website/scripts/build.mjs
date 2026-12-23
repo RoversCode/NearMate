@@ -1,4 +1,4 @@
-import { cp, mkdir, lstat, rm } from "node:fs/promises";
+import { cp, mkdir, lstat, rm, writeFile } from "node:fs/promises";
 import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkSite, PUBLIC_SITE_ENTRIES } from "./check.mjs";
@@ -6,7 +6,7 @@ import { checkSite, PUBLIC_SITE_ENTRIES } from "./check.mjs";
 const siteRoot = fileURLToPath(new URL("../", import.meta.url));
 const outputDirectory = resolve(siteRoot, "dist");
 
-await checkSite();
+const homepage = await checkSite();
 
 // 只清理仓库自己的 dist，拒绝符号链接，避免误删旁边的项目或用户目录。
 if (dirname(outputDirectory) !== resolve(siteRoot) || basename(outputDirectory) !== "dist") {
@@ -22,6 +22,8 @@ await mkdir(outputDirectory, { recursive: true });
 
 // 明确列出公开资源，不把仓库文档、工作流或任何安装包复制到 Pages。
 for (const entry of PUBLIC_SITE_ENTRIES) {
-  await cp(resolve(siteRoot, entry), resolve(outputDirectory, entry), { recursive: true });
+  const destination = resolve(outputDirectory, entry);
+  if (entry === "index.html") await writeFile(destination, homepage);
+  else await cp(resolve(siteRoot, entry), destination, { recursive: true });
 }
 console.log(`静态网站已生成：${outputDirectory}`);
