@@ -1,16 +1,16 @@
 # 在 Mac 上运行 NearMate
 
-## 在线安装预览
+## 在线安装
 
-v0.4.0 候选包面向 Apple Silicon 和 macOS 26.2 或更新系统。解压 `NearMate-0.4.0-macOS-arm64.zip` 后打开 NearMate Installer。初次打开会显示最大下载量，5 秒后自动开始。可提前选择“暂不下载”或改用完整包。
+[下载 v0.4.0 Mac 安装器](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip)（291 KB）。需要 Apple Silicon 和 macOS 26.2 或更新系统。解压 ZIP 后打开 NearMate Installer。初次打开会显示最大下载量，5 秒后自动开始。可提前选择“暂不下载”或改用完整包。
 
 默认从 GitHub 获取程序，检查个人或系统“应用程序”目录中已有的输入模型，从魔搭补齐缺少的文件。校验完成后，在访达中将 NearMate 拖入“应用程序”。已有旧版时请退出旧版，并替换原位置的应用，避免留下两个副本。完整包和本地文件的用法见[在线安装说明](installer/online/README.md)。
 
-候选包仅做了本地签名。尚未使用 Developer ID 签名或完成 Apple 公证，系统可能阻止打开。
+首次下载约 2.98 GB。安装器和应用只有本地签名，未使用 Developer ID 签名，也未通过 Apple 公证，系统可能阻止打开。请参阅 [Apple 的安全说明](https://support.apple.com/zh-cn/102445)和[下载问题排查](https://roverscode.github.io/NearMate/guide/troubleshooting.html#installer)。
 
 ## 第一次打开
 
-如果已安装，双击访达中个人“应用程序”文件夹里的 **NearMate**（`~/Applications/NearMate.app`）。只有本地构建时，也可以直接双击 `dist/macos-arm64/NearMate.app`。应用内置 Python、LiveKit、FFmpeg、原生音频组件和输入模型，运行时无需打开终端或安装 Homebrew。
+在访达中打开刚刚安装的 **NearMate**。如果此前选择了个人“应用程序”目录，位置为 `~/Applications/NearMate.app`。只有本地构建时，也可以直接双击 `dist/macos-arm64/NearMate.app`。应用内置 Python、LiveKit、FFmpeg、原生音频组件和输入模型，运行时无需打开终端或安装 Homebrew。
 
 1. 在桌面角色旁选择 **打开控制台**。如果角色被收起，从菜单栏打开控制台，或按 ⌘⌥P。
 2. 按向导配置 DeepSeek 和 Qwen。Qwen 需要 API Key 以及百炼 WorkspaceId 或兼容接口地址。密钥只填写在控制台里。天气和后台工作的服务配置可按需添加。
@@ -129,7 +129,7 @@ open dist/macos-arm64/NearMate.app
 
 - `macos:build` 可以单独生成应用。加上 `--all-voices` 会先检查已安装的六套合成模型，复用验证通过的本机文件。缺少 Mac 权重时直接下载到当前用户的默认目录，不会额外下载一份到源码目录。移动应用到另一台 Mac 时，需在目标机器另外准备这些模型。
 - 六套原生合成权重合计约 20.14 GiB，实时输入资源约 2.2 GiB。应用本身约 3.9 GiB，包含输入模型。构建和下载期间还需要依赖与临时空间。在支持写时复制的 APFS 卷上优先克隆已校验文件。升级前请备份有改动的文件。安装器会替换旧版的模型权重。
-- 构建过程会用本机临时签名并验证完整性，适用于本机使用。公开发行需另行处理 Developer ID 签名、公证和相关组件再分发条件。
+- 构建过程会用本机临时签名并验证完整性，适用于本机使用。如需通过系统默认的开发者身份验证，应另行使用 Developer ID 签名并完成 Apple 公证。再分发时请核对各组件的许可。
 - Apple Silicon 使用 [StreamVox 3.1.2 的原生 wheel](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.2)，包含 [llama.cpp b8683](https://github.com/ggml-org/llama.cpp/releases/tag/b8683) 的 Metal 库。`uv.lock` 固定安装包和摘要。文本断句的可选 SME 算子在 [installer/macos/turn](installer/macos/turn) 单独构建。
 
 ## 本机性能与音质检查

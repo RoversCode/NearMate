@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="NearMate 使用手册：从 Windows 安装、首次初始化，到聊天、语音和选配服务。">
+    <meta name="description" content="在 Windows 或 Mac 上安装 NearMate，配置模型，试用语音、角色记忆和后台工作。">
     <title>使用手册 · NearMate</title>
     <link rel="icon" href="../assets/images/nearmate.png">
     <link rel="stylesheet" href="../assets/css/site.css">
@@ -34,7 +34,7 @@
           <p class="guide-intro">先跟着向导完成设置，再从一条消息开始。这里按你实际会做的事说明，不需要编程基础。</p>
         </header>
         <div class="guide-note">
-          <p><strong>适用界面：</strong>本文六步流程对应新版首次引导。如果你的版本显示“连接 AI”，请在同一页填写 DeepSeek 和 Qwen，再统一验证并保存；后续检查电脑、准备语音和试听流程一致。请以实际安装界面为准。</p>
+          <p>还没安装？先看<a href="#before-install">两个系统的下载方式</a>。已经安装？从<a href="./first-run.html">首次设置</a>开始，准备好 DeepSeek 和 Qwen 的凭据。</p>
         </div>
         <div class="guide-card-grid">
           <article class="guide-card">
@@ -55,17 +55,18 @@
           </article>
         </div>
         <section id="before-install">
-          <h2>下载适合这台电脑的版本</h2>
-          <p>当前支持 Windows x64。配备兼容 NVIDIA 显卡的电脑可选择 CUDA 版；AMD、Intel 等设备可查看 Universal 通用版。安装后还会检查这台电脑的实际运行能力。</p>
+          <h2>只下载一个小安装器</h2>
+          <p>从<a href="../index.html#download">官网下载区</a>选择对应的平台。Windows 10 / 11 需要 x64 处理器，Mac 需要 Apple Silicon 和 macOS 26.2 或更高版本。</p>
           <ol>
-            <li>打开<a href="../index.html#download">官网下载区</a>，选中一个版本。</li>
-            <li>逐个下载这个版本的 <strong>.exe 安装程序和全部 .bin 分卷</strong>。</li>
-            <li>将它们放在同一文件夹，保留文件名，然后双击 .exe 安装。</li>
-            <li>从桌面或开始菜单打开 NearMate，进入首次初始化。</li>
+            <li><strong>打开安装器。</strong>Windows 运行文件名以 Windows-x64.exe 结尾的程序。Mac 解压 macOS-arm64.zip 后打开 NearMate Installer。升级时先退出旧版。</li>
+            <li><strong>查看下载量。</strong>5 秒后自动开始。可点「暂不下载」或切换方式。Windows 默认通用版，有兼容 NVIDIA 显卡可选 CUDA。切换后点下载按钮继续。</li>
+            <li><strong>等待文件就绪。</strong>程序来自 GitHub，语音输入模型从魔搭下载。安装器会校验和复用已有的同版模型，中途可暂停或退出。</li>
+            <li><strong>完成安装。</strong>Windows 按安装向导操作。Mac 在访达里将 NearMate 拖入“应用程序”。已有旧版时替换原位置的应用，避免留下两个版本。</li>
           </ol>
           <div class="guide-note">
-            <p>不同版本或不同发行的分卷不能混用。不要只下载 .exe；缺少任意分卷都无法完成安装。软件自带必要运行组件，不需要另外安装 Python、Torch 或 CUDA Toolkit。</p>
+            <p>Windows 安装器尚无发行者签名。Mac 安装器和应用仅使用本地签名，未使用 Developer ID 签名，也未通过 Apple 公证。系统可能阻止运行。请查看<a href="./troubleshooting.html#installer">安装与下载问题</a>。</p>
           </div>
+          <p>安装版自带运行组件。首次启动时仍需连接模型服务，另选语音合成模型并试听。Mac 用户还可以看<a href="https://github.com/RoversCode/NearMate/blob/main/MACOS.md">权限与语音设置</a>。</p>
         </section>
         <section id="prepare">
           <h2>开始前准备什么</h2>
@@ -93,7 +94,7 @@
         <section id="data">
           <h2>使用时记住这两件事</h2>
           <p>对话以及选用的屏幕和材料内容，会按功能需要发送给已配置的模型服务。模型厂商的数据政策和费用需要由你自己确认。</p>
-          <p>近期对话与任务上下文保留在当前运行期间；退出后台进程后不继续保留。设置与角色卡单独保存。需要长期保存的成果，请及时保存交付文件。</p>
+          <p>退出后台会清除近期对话、任务上下文和待确认建议。主动保存的<a href="./chat-and-voice.html#memory">长期记忆</a>按角色留在本机，设置与角色卡也会保留。请单独保存需要的交付文件。</p>
         </section>
         <nav class="guide-pagination" aria-label="继续阅读">
           <a href="../index.html">← 返回官网</a><a href="./first-run.html">下一页：首次初始化 →</a>
@@ -101,7 +102,7 @@
       </main>
     </div>
     <footer class="guide-footer">
-      NearMate Windows 使用手册 · 页面按当前首次向导编写。需要帮助时，可<a href="../index.html#community">加入体验交流</a>。
+      NearMate 使用手册 · 页面按当前首次向导编写。需要帮助时，可<a href="../index.html#community">加入体验交流</a>。
     </footer>
   </body>
 </html>

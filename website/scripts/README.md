@@ -11,37 +11,39 @@ npm run build
 python -m http.server 4173 --bind 127.0.0.1 --directory dist
 ```
 
-在浏览器打开 [localhost:4173](http://localhost:4173/)。通过 HTTP 预览，避免浏览器阻止直接读取下载清单。
+在浏览器打开 [localhost:4173](http://localhost:4173/)。请预览构建后的 dist，首页下载按钮和分卷列表会在构建时写入 HTML。
 
 ```text
 index.html                      页面内容、语义结构与 FAQ
 guide/                          用户教程的唯一源文件，五个静态 HTML 页面
 assets/css/guide.css             教程正文、章节导航和移动端布局
-assets/css/site.css             响应式布局、主题和无障碍状态
-assets/js/site.js               手机导航、安装版本选择和下载列表
-assets/js/release-manifest.js   浏览器与构建共用的发行清单校验
+assets/css/site.css             指南公共样式
+assets/css/home.css             官网首页、下载区和移动端布局
+assets/js/site.js               移动导航与年份
+assets/js/release-manifest.js   双端附件、版本和网址校验
 assets/images/                 品牌图与真实社区二维码
 data/release.json               当前版本、下载附件、大小与 SHA256
 scripts/check.mjs               本地资源、页面锚点与发行清单校验
 scripts/check.test.mjs          嵌套路径、跨页锚点和越界文件回归检查
-scripts/build.mjs               校验后复制公开资源到 dist
+scripts/downloads.mjs           核对校验文件摘要并渲染静态下载区
+scripts/build.mjs               写入已验证的首页，复制其他公开资源到 dist
 .github/workflows/pages.yml     GitHub Pages 自动部署
 releases/                      版本说明、模板与发布流程
 ```
 
-页面采用系统字体，不加载统计脚本、外部字体或第三方前端库。未发布、网络失败和清单错误时保留 Releases 入口，不推测安装文件地址；禁用 JavaScript 时仍可访问 Releases。
+页面采用系统字体，不加载统计脚本、外部字体或第三方前端库。发布前仅保留 Releases 入口。发布后两个安装器和三组手动分卷均为静态链接，禁用 JavaScript 仍可使用。清单错误会阻止构建，线上保留上一次成功部署的版本。
 
 ## GitHub Pages
 
 1. 在仓库 **Settings → Pages → Build and deployment** 中选择 **GitHub Actions**。
-2. 将官网更新推送到 `main`，或手动运行 **Deploy GitHub Pages** 工作流。
+2. 将官网更新从 `dev` 通过 PR 合入 `main`，或手动运行 **Deploy GitHub Pages** 工作流。
 3. 工作流先校验清单和静态资源，只把 `dist` 上传到 Pages。
 
 站点地址为 **https://roverscode.github.io/NearMate/**。所有站内资源采用相对路径，兼容仓库名子路径。大型安装包托管在 GitHub Releases，不放在 Git 或 Pages 产物中。
 
 ## 使用手册维护
 
-公开教程只维护 `guide/` 中的 HTML；应用仓库只引用在线地址，避免出现两份正文。`guide/index.html` 是目录，首次初始化、聊天与语音、选配功能、问题排查各有独立页面。教程不加载首页的下载脚本，禁用 JavaScript 也可以阅读。
+公开教程只维护 `guide/` 中的 HTML；应用仓库只引用在线地址，避免出现两份正文。`guide/index.html` 是目录，首次初始化、聊天与语音、选配功能、问题排查各有独立页面。教程不需要脚本，禁用 JavaScript 也可以阅读。
 
 页面中的本地链接以当前 HTML 所在目录为起点，使用 `./` 或 `../`，不能写 `/assets/` 或 `/guide/`。应用内章节链接使用固定英文 ID，例如 `first-run.html#deepseek`、`first-run.html#qwen`、`chat-and-voice.html#voice`；修改这些 ID 前须同步应用入口。
 

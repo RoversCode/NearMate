@@ -4,17 +4,18 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#070914">
-    <meta name="description" content="NearMate 是常驻 Windows 桌面的实时语音 AI 搭子：喊一声就唤醒，能打开应用、看懂屏幕替你操作、定时提醒、把大活儿交给后台。免费开源，下载 Windows 版，配置你自己的模型服务即可使用。">
+    <meta name="description" content="NearMate 是 Windows 和 Mac 上的开源语音桌面助手。让火花帮你读屏、整理文件、设置提醒。说错能改，打断能续，偏好由你决定是否保存。">
     <title>NearMate · 喊一声，她就动手</title>
     <link rel="icon" type="image/png" href="./assets/images/nearmate.png">
     <link rel="canonical" href="https://roverscode.github.io/NearMate/">
     <meta property="og:type" content="website">
     <meta property="og:locale" content="zh_CN">
     <meta property="og:title" content="NearMate · 喊一声，她就动手">
-    <meta property="og:description" content="常驻 Windows 桌面的实时语音 AI 搭子。不用打字、不用切窗口，说句话，她就动手。">
+    <meta property="og:description" content="Windows 和 Mac 上的开源语音搭子。说错能改，打断能续，偏好由你决定是否保存。">
+    <meta property="og:image" content="https://roverscode.github.io/NearMate/assets/images/demo-operate.jpg">
     <meta property="og:url" content="https://roverscode.github.io/NearMate/">
-    <link rel="stylesheet" href="./assets/css/home.css">
-    <script type="module" src="./assets/js/site.js"></script>
+    <link rel="stylesheet" href="./assets/css/home.css?v=2">
+    <script type="module" src="./assets/js/site.js?v=2"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">跳到正文</a>
@@ -31,16 +32,20 @@
         <div class="hero-glow" aria-hidden="true"></div>
         <div class="page-width hero-layout">
           <div class="hero-copy">
-            <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>实时语音 · Windows 桌面搭子</p>
+            <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span>开源语音助手 · Windows 和 Mac</p>
             <h1 id="hero-title">喊一声，<br><span class="gradient-text">她就动手。</span></h1>
-            <p class="hero-description">不用打字，不用切窗口。<br>叫一声名字，说你想做的事——打开应用、操作电脑、定个提醒，她都接得住，还会顺嘴损你两句。</p>
+            <p class="hero-description">叫声「你好火花」，让她看屏幕、设提醒、整理文件。动手前可以改口，打断后说「接着刚才说」就能续听。</p>
             <div class="hero-actions">
-              <a class="button button-primary" href="#download"><svg aria-hidden="true" viewBox="0 0 20 20"><path d="M2 3.5 9 2.5v7H2zm8-1.2L18 1v8.5h-8zM2 10.5h7v7l-7-1zm8 0h8V19l-8-1.2z"/></svg>下载 Windows 版</a><a class="button button-ghost" href="#film"><span class="play-icon" aria-hidden="true"></span>看 2 分半宣传片</a>
+              <!-- release:actions -->
+            </div>
+            <div class="hero-links">
+              <a href="#film"><span class="play-icon" aria-hidden="true"></span>看实机演示</a>
+              <a href="#download">系统要求、下载量和签名说明 ↓</a>
             </div>
             <ul class="hero-facts" aria-label="基本信息">
-              <li><strong>开源</strong><span>Apache-2.0 · 免费使用</span></li>
-              <li><strong>x64</strong><span>Windows 10 / 11</span></li>
-              <li><strong>2 版</strong><span>CUDA 与 Universal</span></li>
+              <li><strong>Windows</strong><span>10 / 11 · x64</span></li>
+              <li><strong>Mac</strong><span>Apple Silicon<!-- release:minimum --></span></li>
+              <li><strong>开源</strong><span>模型 API 自备</span></li>
             </ul>
           </div>
           <figure class="hero-stage">
@@ -61,8 +66,8 @@
         </div>
         <div class="marquee" aria-hidden="true">
           <div class="marquee-track">
-            <span>语音唤醒</span><span>打开应用</span><span>看懂屏幕</span><span>替你操作</span><span>定时提醒</span><span>后台任务</span><span>天气出行</span><span>角色卡</span><span>专属音色</span>
-            <span>语音唤醒</span><span>打开应用</span><span>看懂屏幕</span><span>替你操作</span><span>定时提醒</span><span>后台任务</span><span>天气出行</span><span>角色卡</span><span>专属音色</span>
+            <span>语音唤醒</span><span>打开应用</span><span>看懂屏幕</span><span>替你操作</span><span>执行前改口</span><span>打断后续说</span><span>长期记忆</span><span>后台任务</span><span>角色卡</span><span>专属音色</span>
+            <span>语音唤醒</span><span>打开应用</span><span>看懂屏幕</span><span>替你操作</span><span>执行前改口</span><span>打断后续说</span><span>长期记忆</span><span>后台任务</span><span>角色卡</span><span>专属音色</span>
           </div>
         </div>
       </section>
@@ -130,7 +135,7 @@
           <div class="feature-copy">
             <span class="feature-index">05</span>
             <h3>大活儿丢给后台</h3>
-            <p>格式转换、视频总结这类耗时任务交给后台智能体。动文件前先问你授权，结果放进卡片里。</p>
+            <p>配置后台工作后，把格式转换、视频总结交给她。需要授权时在聊天里确认，从结果卡取回文件。</p>
             <div class="dialogue">
               <p class="say say-spark"><span>火花</span>好，本次授权已经生效。</p>
               <p class="say say-spark"><span>火花</span>转好了哈。完整的已经发到聊天窗口了，想细看就去结果卡里翻。</p>
@@ -171,7 +176,7 @@
         <div class="section-heading section-heading-center">
           <p class="eyebrow">PRODUCT FILM</p>
           <h2 id="film-title">两分半，<span class="gradient-text">看她干活。</span></h2>
-          <p>全部实机录屏与角色原声，请开声音观看。</p>
+          <p>实机录屏与角色原声，请开声音观看。<a class="inline-link" href="https://github.com/RoversCode/NearMate/releases/download/v0.2.0/NearMate-Product-Film-1080p.mp4">下载 1080p 视频 ↓</a></p>
         </div>
         <figure class="film-card">
           <video controls playsinline preload="none" poster="./assets/images/film-poster.jpg" width="1920" height="1080" aria-label="NearMate 产品宣传片">
@@ -191,13 +196,13 @@
           <ol class="setup-steps">
             <li>
               <span class="step-number">1</span>
-              <h3>下载合适的版本</h3>
-              <p>NVIDIA 显卡选 CUDA，其他设备选 Universal。同一版本的所有分卷放进同一个文件夹，再运行安装程序。</p>
+              <h3>选一个安装器</h3>
+              <p>Windows 打开 EXE，Mac 解压 ZIP 后打开安装器。程序和输入模型会自动下载，可暂停续传。</p>
             </li>
             <li>
               <span class="step-number">2</span>
-              <h3>免费使用，连接 AI</h3>
-              <p>NearMate 免费开源。按向导配置自己的模型 API；模型服务费用由对应厂商单独收取。</p>
+              <h3>连接模型服务</h3>
+              <p>跟随向导连接自己的 DeepSeek 和 Qwen 服务。模型 API 费用由服务商收取。</p>
             </li>
             <li>
               <span class="step-number">3</span>
@@ -205,7 +210,7 @@
               <p>按向导检查电脑、下载语音模型并试听。设置好角色，喊她的名字就能开始。</p>
             </li>
           </ol>
-          <p class="trial-note"><strong>免费开源：</strong>软件与内置语音无需购买，也没有使用期限。模型 API 需自行准备。<a class="inline-link" href="./guide/">查看完整使用手册 →</a></p>
+          <p class="trial-note">软件与内置语音免费，后台工作需另行配置。<a class="inline-link" href="./guide/">查看完整使用手册 →</a></p>
         </div>
       </section>
 
@@ -214,37 +219,14 @@
           <div class="download-heading">
             <div>
               <p class="eyebrow">DOWNLOAD</p>
-              <h2 id="download-title">给搭子，留个位置。</h2>
-              <p>选择适合这台电脑的安装包。</p>
+              <h2 id="download-title">下载 NearMate</h2>
             </div>
-            <span class="version-badge" data-release-version>正在读取版本信息</span>
+            <!-- release:version -->
           </div>
-          <div class="download-content">
-            <div class="profile-picker" role="group" aria-label="选择安装版本">
-              <button class="profile-choice is-selected" type="button" data-profile="universal" aria-pressed="true" aria-controls="profile-universal"><span class="choice-head"><strong>Universal</strong><span class="choice-type">通用版</span></span><span class="choice-description">AMD / Intel 等设备<br>DirectML · Vulkan · CPU</span><span class="choice-check" aria-hidden="true">✓</span></button><button class="profile-choice" type="button" data-profile="cuda" aria-pressed="false" aria-controls="profile-cuda"><span class="choice-head"><strong>CUDA</strong><span class="choice-type">NVIDIA 版</span></span><span class="choice-description">配备兼容的 NVIDIA 显卡<br>CUDA 加速运行环境</span><span class="choice-check" aria-hidden="true">✓</span></button>
-            </div>
-            <div class="download-detail">
-              <div id="profile-universal" class="profile-panel" data-download-panel="universal">
-                <h3>Universal 安装文件</h3>
-                <p class="download-status" data-profile-status="universal" role="status">安装文件发布后，将在这里提供直接下载。</p>
-                <ul class="asset-list" data-assets="universal" aria-label="Universal 安装文件"></ul>
-              </div>
-              <div id="profile-cuda" class="profile-panel" data-download-panel="cuda" hidden>
-                <h3>CUDA 安装文件</h3>
-                <p class="download-status" data-profile-status="cuda" role="status">安装文件发布后，将在这里提供直接下载。</p>
-                <ul class="asset-list" data-assets="cuda" aria-label="CUDA 安装文件"></ul>
-              </div>
-              <p class="split-note"><strong>分卷安装，文件要放在一起。</strong>请逐个下载所选版本的全部文件（.exe 与 .bin），放在同一文件夹中，保留原文件名，然后运行 .exe。两个版本的分卷不能混用。</p>
-              <div class="download-links">
-                <a href="https://github.com/RoversCode/NearMate/releases" target="_blank" rel="noreferrer">在 GitHub Releases 下载 ↗</a><a data-checksums hidden>SHA256 校验文件</a>
-              </div>
-              <noscript>
-                <p class="no-script">当前浏览器未启用 JavaScript，请通过上方 GitHub Releases 入口下载完整安装文件。</p>
-              </noscript>
-            </div>
-          </div>
+          <!-- release:files -->
           <div class="download-footnote">
-            <span>Windows 10 / 11 x64</span><span>首次配置需连接模型服务并准备语音</span><span>模型 API 费用另计</span>
+            <span>软件免费，模型 API 费用另计</span>
+            <a href="https://github.com/RoversCode/NearMate/releases">所有 GitHub 版本 ↗</a>
           </div>
         </div>
       </section>
@@ -265,12 +247,12 @@
             <div class="faq-answer"><p>NearMate 自有代码采用 Apache-2.0，软件免费使用。DeepSeek、Qwen 及后台工作模型需要自备服务凭据，调用费用由对应厂商单独收取。语音模型和第三方素材分别适用原许可。</p></div>
           </details>
           <details>
-            <summary>应该下载 CUDA 还是 Universal？<span aria-hidden="true">+</span></summary>
-            <div class="faq-answer"><p>CUDA 版面向配备兼容 NVIDIA 显卡的电脑。Universal 版提供 DirectML、Vulkan 与 CPU 运行路径，适合查看其他设备的支持情况。两个版本的功能目标一致，但运行环境不同。安装后请通过向导检查设备与模型要求；实际速度取决于硬件和所选模型。</p></div>
+            <summary>Windows 里怎么选通用版和 CUDA？<span aria-hidden="true">+</span></summary>
+            <div class="faq-answer"><p>两种配置共用一个 Windows 安装器。不确定时用默认通用版，支持 DirectML、Vulkan 和 CPU。有兼容 NVIDIA 显卡可选 CUDA。切换后请点下载按钮继续。运行速度取决于硬件和所选模型。</p></div>
           </details>
           <details>
-            <summary>为什么下载后有多个 .bin 文件？<span aria-hidden="true">+</span></summary>
-            <div class="faq-answer"><p>安装包采用分卷发布。请下载同一个版本下的安装程序和全部 .bin 文件，把它们放进同一文件夹，保留原文件名，再双击 .exe。缺少任意一个分卷都无法完成安装。SHA256 校验文件可用于核对下载内容是否完整。</p></div>
+            <summary>安装器下载失败，怎么继续？<span aria-hidden="true">+</span></summary>
+            <div class="faq-answer"><p>重新打开安装器可续传。魔搭不可用时，可选 GitHub 完整包。两种方式都需要连接 GitHub。若这台电脑无法访问 GitHub，可用另一台电脑从<a class="inline-link" href="#download">下载区</a>拿到同一组全部分卷，再用「本地文件」安装。Mac 还需要小安装器。</p></div>
           </details>
           <details>
             <summary>所有数据都会留在本机吗？<span aria-hidden="true">+</span></summary>
@@ -278,7 +260,7 @@
           </details>
           <details>
             <summary>它会一直记得聊天内容吗？<span aria-hidden="true">+</span></summary>
-            <div class="faq-answer"><p>当前版本会在后台进程运行期间保留近期对话和任务上下文，用来衔接交流；退出后台进程后，这些运行期记忆不会继续保留。角色卡与设置单独保存。</p></div>
+            <div class="faq-answer"><p>近期对话和未确认的建议随后台退出清除。你说「记住……」或确认的偏好会按角色保存在本机。开启记忆使用时，相关条目会随对话发给已配置的模型。在「控制台 → 设置 → 长期记忆」可查看、删除或停用。</p></div>
           </details>
           <details>
             <summary>后台工作需要额外配置吗？<span aria-hidden="true">+</span></summary>

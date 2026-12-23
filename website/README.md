@@ -1,93 +1,45 @@
-<div align="center">
-  <img src="./assets/images/nearmate.png" width="180" alt="NearMate 品牌形象">
-  <h1>NearMate</h1>
-  <p><strong>工作在手边，搭子在身边。</strong></p>
-  <p>常驻 Windows 桌面的 AI 工作搭子，让你喜欢的角色陪你交流，也帮你推进手头的事。</p>
-  <p>
-    <a href="https://roverscode.github.io/NearMate/">官方网站</a> ·
-    <a href="https://roverscode.github.io/NearMate/guide/">使用手册</a> ·
-    <a href="https://github.com/RoversCode/NearMate/releases/latest">下载 Windows 版</a> ·
-    <a href="https://roverscode.github.io/NearMate/#community">加入体验交流</a> ·
-    <a href="https://github.com/RoversCode/NearMate/issues">问题反馈</a>
-  </p>
-  <p>Windows x64 · CUDA / Universal 双版本 · Apache-2.0 · 免费开源</p>
-</div>
+<p align="center">
+  <a href="https://roverscode.github.io/NearMate/"><img src="./assets/images/near-voice.svg" width="100%" alt="NearMate · 说错能改，打断能续。把明早六点的提醒改到七点。"></a>
+</p>
 
-## 让你的桌面，多一个帮手
+<p align="center">
+  <strong>叫声「你好火花」，桌面上多一个能接话、能看屏幕、也能处理文件的搭子。</strong>
+</p>
 
-- **聊你正在看的。** 当前屏幕、选中文字、截图和文件都能成为交流的上下文。问一句「这张图讲了什么」，或把材料交给搭子一起理思路。
-- **以你喜欢的方式相处。** 用角色卡设置当前角色的身份和语气，搭配 Live2D 虚拟形象与语音；可以打字，也可以直接说话。
-- **让事情继续往前走。** 配置后台工作后，当前角色可以调用工具整理材料、处理文件或完成多步骤操作。需要权限或补充信息时，会请你决定；进展和结果可以在界面查看。
+<p align="center">
+  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-Windows-x64.exe"><img src="./assets/images/download-windows.svg" width="164" alt="下载 Windows x64 安装器，238 KB"></a>
+  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip"><img src="./assets/images/download-mac.svg" width="164" alt="下载 Apple Silicon Mac 安装器，291 KB"></a>
+</p>
 
-NearMate 承载你选择的角色。上方人物是品牌形象，实际虚拟形象、声音与相处方式由你在应用内配置。
+<p align="center">
+  <a href="https://roverscode.github.io/NearMate/">官网</a> ·
+  <a href="https://roverscode.github.io/NearMate/#film">▶ 实机演示</a> ·
+  <a href="https://roverscode.github.io/NearMate/guide/">使用手册</a> ·
+  <a href="https://github.com/RoversCode/NearMate">项目源码</a>
+</p>
 
-## 它在桌面上是什么样
+## 从一句话开始
 
-<div align="center">
-  <a href="./assets/images/desktop-demo.jpg"><img src="./assets/images/desktop-demo.jpg" width="1000" alt="NearMate 实机画面：聊天窗口展示音频转换结果与交付文件，右侧是用户配置的桌面虚拟形象"></a>
-</div>
+- **「六点提醒我开会……不对，改成七点。」** 在执行前改口，只留七点的提醒。
+- **「停。」「接着刚才说。」** 同一角色和会话里，10 分钟内能从打断处续听。要停下后台工作，请说「取消刚才那个任务」。
+- **「我不吃香菜。」** 如果聊天窗口出现偏好建议，可以修改、确认或忽略。确认后才会写入长期记忆。
 
-实机演示：把音频转成 MP3，在聊天窗口查看结果卡与交付文件。右侧为用户配置的虚拟形象。点击图片可以查看大图。
+[![音频转为 MP3 后，从聊天窗口的结果卡取回文件。点击观看 NearMate 实机演示。](./assets/images/desktop-demo.jpg)](https://roverscode.github.io/NearMate/#film)
 
-## 2 分 37 秒，认识你的桌面搭子
+## 安装 v0.4.0
 
-影片保留真实演示中的角色声音，也带你认识默认角色「火花」：有网感、嘴硬护短，正事认真。再看看角色卡如何定义身份、语气、关系和声音，让你喜欢的角色陪你交流、推进手头的事。
+Windows 10 / 11 x64 打开 EXE。Mac 需 Apple Silicon 和 macOS 26.2 或更高版本，解压 ZIP 后打开 NearMate Installer。显示下载量后倒计时 5 秒，自动开始，可暂停或切换方式。
 
-[![观看 NearMate 免费开源版宣传片](./assets/images/desktop-demo.jpg)](https://roverscode.github.io/NearMate/#film)
+Windows 通用版首次约 2.95 GB，有兼容 NVIDIA 显卡可选 CUDA 版，约 4.10 GB。Mac 首次约 2.98 GB。程序从 GitHub 下载，输入模型从魔搭补齐。遇到网络问题可选 GitHub 完整包或[手动下载分卷](https://roverscode.github.io/NearMate/#download)。
 
-**播放后请开启声音。** [在官网观看完整宣传片](https://roverscode.github.io/NearMate/#film) · [下载 1080p MP4](https://github.com/RoversCode/NearMate/releases/download/v0.2.0/NearMate-Product-Film-1080p.mp4)
+Windows 安装器未做发行者签名。Mac 版使用本地签名，未使用 Developer ID 签名或完成 Apple 公证。系统可能提示或阻止运行。[发行说明](https://github.com/RoversCode/NearMate/releases/tag/v0.4.0) · [SHA-256 校验文件](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/SHA256SUMS.txt) · [安装排障](./guide/troubleshooting.html#installer)
 
-## 下载与安装
+## 第一次使用
 
-前往 [官网下载页](https://roverscode.github.io/NearMate/#download) 或 [GitHub Releases](https://github.com/RoversCode/NearMate/releases/latest)，选择适合这台电脑的版本：
+跟随[首次向导](./guide/first-run.html)连接 DeepSeek 和 Qwen，检查设备，再下载语音合成模型并试听。处理文件或操作电脑需另行[配置后台工作](./guide/optional-services.html#background-work)。
 
-| 版本 | 适合的电脑 |
-| --- | --- |
-| **CUDA · NVIDIA 版** | 配备兼容 NVIDIA 显卡的 Windows x64 电脑 |
-| **Universal · 通用版** | AMD / Intel 等设备；提供 DirectML、Vulkan 与 CPU 运行方式，通过首次向导确认支持情况 |
+软件和内置语音免费，模型服务需自备，可能按用量收费。对话、选用的屏幕和材料可能发给所配置的服务。已保存的长期记忆在本机按角色分开，启用时相关条目会随对话发送。[查看记忆设置](./guide/chat-and-voice.html#memory)
 
-两种版本提供相同的产品功能，实际运行速度取决于硬件与所选模型。
+NearMate 自有代码采用 Apache-2.0，模型和其他素材各有许可。请阅读[第三方声明](https://github.com/RoversCode/NearMate/blob/main/THIRD_PARTY_NOTICES.md)和[大肥鱼模型署名](https://github.com/RoversCode/NearMate/blob/main/desktop/src/renderer/public/live2d/resources/DeepSeekChibi/NOTICE.txt)。
 
-1. 下载所选版本的安装程序 **`.exe` 和全部 `.bin` 分卷**。
-2. 把所有文件放在同一文件夹，保留原文件名，再双击 `.exe` 安装。
-3. 打开 NearMate，跟随首次向导完成配置。
-
-**不要混用 CUDA / Universal，也不要混用不同发行的分卷。** Releases 附带 `SHA256SUMS.txt`，可用于核对下载文件是否完整。当前安装程序尚未使用 Windows 代码签名。
-
-## 第一次见面
-
-从安装到第一次聊天，请按 [使用手册](https://roverscode.github.io/NearMate/guide/) 操作。首次向导分为五步：连接 DeepSeek、连接 Qwen、检查电脑、准备语音、试听并开始。两家模型凭据在 Qwen 步骤统一验证并保存。
-
-1. **连接模型 API。** 准备支持的模型服务 API Key，并按向导配置。软件免费使用，模型服务需自行准备。
-2. **准备语音与角色。** 按向导检查设备、下载所需语音模型、完成试听，再选择角色卡与虚拟形象。
-3. **开始一件小事。** 试着说「帮我解释一下这张图」，或提交一份材料，请搭子整理思路。
-
-需要后台工作时，在控制台的「后台工作」设置中另行配置相应服务、模型与凭据，再选择合适的权限。
-
-### 免费与服务费用
-
-NearMate 自有代码采用 Apache-2.0，软件及内置语音免费使用。模型 API 需要自行准备，费用由对应厂商单独收取；后台工作所接入的服务也可能产生费用。第三方模型、运行库和素材适用各自许可。
-
-### 数据与记忆
-
-桌面界面和部分语音能力在本机运行；模型推理和后台工作可能访问外部服务。对话及选用的屏幕、材料内容会按功能需要发送给已配置的服务，请结合厂商的数据政策选择使用内容。
-
-近期对话和任务上下文在后台进程运行期间保留，退出后台进程后不继续保留。角色卡与设置单独保存。
-
-## 一起体验 NearMate
-
-分享角色搭配、交流使用方法，或反馈遇到的问题。
-
-**QQ 体验交流群：1029360240**。用手机 QQ 扫描下方二维码，也可以搜索群号加入。
-
-<div align="center">
-  <a href="./assets/images/community-qq.jpg"><img src="./assets/images/community-qq.jpg" width="300" alt="QQ 体验交流群二维码，群号 1029360240；图中群名为 StreamPet 体验交流群"></a>
-</div>
-
-二维码与群内名称仍显示历史名称「StreamPet 体验交流群」，即本产品的体验群。
-
-## 反馈问题
-
-请通过 [GitHub Issues](https://github.com/RoversCode/NearMate/issues) 提交问题，说明 NearMate 版本、CUDA / Universal、Windows 版本、硬件概况、复现步骤和错误提示；也欢迎在体验群里交流。
-
-公开提交截图或日志前，请移除 API Key、个人文件路径及私密聊天内容。
+[加入 QQ 体验群 1029360240](https://roverscode.github.io/NearMate/#community) · [提交问题](https://github.com/RoversCode/NearMate/issues)。公开截图和日志前，请移除密钥、私人路径和聊天内容。

@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { resolve, dirname, relative, sep, isAbsolute } from "node:path";
 import { checkSite } from "./check.mjs";
+import { renderRelease } from "./downloads.mjs";
 
 /**
  * 建立独立小网站，让路径与锚点检查覆盖真实文件结构。
@@ -21,9 +22,8 @@ async function createSite(context) {
     await rm(container, { recursive: true, force: true });
   });
   const manifest = {
-    schemaVersion: 1, version: "0.1.0", status: "pending", publishedAt: null,
-    releaseUrl: "https://github.com/RoversCode/NearMate/releases", checksumsUrl: null,
-    profiles: { universal: { assets: [] }, cuda: { assets: [] } },
+    schemaVersion: 2, version: "0.1.0", status: "pending",
+    releaseUrl: "https://github.com/RoversCode/NearMate/releases",
   };
   const files = {
     "index.html": page('<a href="./guide/#topic">手册</a><h1 id="main">首页</h1>'),
@@ -128,4 +128,90 @@ test("拒绝把指南根目录替换成站点外的目录联接", async (context
   await rm(guide, { recursive: true });
   await symlink(outside, guide, process.platform === "win32" ? "junction" : "dir");
   await assert.rejects(checkSite({ rootDirectory, log: () => {} }), /指南目录不能包含/);
+});
+
+const readSource = (path) => readFile(new URL("../" + path, import.meta.url), "utf8");
+const manifest = JSON.parse(await readSource("data/release.json"));
+const publishedTest = manifest.status === "published" ? test : test.skip;
+
+publishedTest("站点从两端正式版清单构建四个直达入口和三套分卷，无需浏览器请求清单", async () => {
+  const release = structuredClone(manifest);
+  const html = renderRelease(await readSource("index.html"), release);
+  assert.equal(release.schemaVersion, 2);
+  assert.equal(release.status, "published");
+  for (const [platform, installer] of Object.entries(release.installers)) {
+    assert.equal(html.split(`href="${installer.url}"`).length - 1, 2, platform);
+    assert.equal(html.split(`data-installer="${platform}"`).length - 1, 2, platform);
+    assert.ok(html.includes(Math.round(installer.size / 1000) + " KB"));
+  }
+  for (const profile of Object.values(release.profiles)) {
+    assert.ok(html.includes(((profile.runtime.size + profile.modelBytes) / 1e9).toFixed(2) + " GB"));
+    assert.ok(!html.includes(profile.runtime.url));
+    for (const asset of profile.assets) assert.equal(html.split(`href="${asset.url}"`).length - 1, 1);
+  }
+  assert.ok(html.includes(`href="${release.checksumsUrl}"`));
+  assert.ok(html.includes(`href="${release.releaseUrl}"`));
+  assert.ok(html.split('id="download"')[0].includes("macOS " + release.macosMinimum));
+  assert.ok(html.split('id="download"')[1].includes("macOS " + release.macosMinimum));
+  assert.match(html, /Developer ID/);
+  assert.match(html, /5 秒/);
+  assert.doesNotMatch(await readSource("assets/js/site.js"), /fetch\(/);
+});
+
+test("待发布页面只指向版本列表，不猜测附件", async () => {
+  const release = {
+    schemaVersion: 2, version: "0.5.0", status: "pending",
+    releaseUrl: "https://github.com/RoversCode/NearMate/releases",
+  };
+  const html = renderRelease(await readSource("index.html"), release);
+  assert.match(html, /发布准备中/);
+  assert.ok(html.includes(`href="${release.releaseUrl}"`));
+  assert.doesNotMatch(html, /data-installer=|\/releases\/download\/v0\.5\.0/);
+  assert.throws(() => renderRelease(html, { ...release, installers: { windows: {} } }), /待发布/);
+});
+
+for (const [label, change] of [
+  ["入口缺失", r => delete r.installers.macos],
+  ["入口平台错置", r => { r.installers.macos = r.installers.windows; }],
+  ["外仓入口", r => { r.installers.windows.url = "https://example.com/installer.exe"; }],
+  ["不同版本的 Mac 程序", r => { r.profiles.macos.runtime.name = "NearMate-v0.1.0-macos-runtime.zip"; }],
+  ["Mac 分卷断号", r => r.profiles.macos.assets.shift()],
+  ["Windows 分卷跨配置", r => { r.profiles.cuda.assets[1] = r.profiles.universal.assets[1]; }],
+  ["漏掉最后一卷", r => r.profiles.cuda.assets.pop()],
+  ["重复附件", r => r.profiles.universal.assets.push(r.profiles.universal.assets[0])],
+  ["错误的入口摘要", r => { r.installers.windows.sha256 = "0".repeat(64); }],
+  ["无效组件长度", r => { r.profiles.macos.runtime.size = -1; }],
+  ["缺少模型流量", r => delete r.profiles.cuda.modelBytes],
+  ["两种 Windows 配置的共享模型大小不一致", r => { r.profiles.cuda.modelBytes++; }],
+  ["程序和模型合计超出安全整数范围", r => { r.profiles.macos.modelBytes = Number.MAX_SAFE_INTEGER; }],
+  ["错误的校验文件", r => { r.checksumsUrl = r.installers.windows.url; }],
+  ["非法系统要求", r => { r.macosMinimum = "<script>"; }],
+  ["无效发布日期", r => { r.publishedAt = "2026-02-30"; }],
+]) {
+  publishedTest(`拒绝${label}`, async () => {
+    const release = structuredClone(manifest);
+    change(release);
+    const html = await readSource("index.html");
+    assert.throws(() => renderRelease(html, release), /清单|附件|版本|地址|校验|发布日期|分卷|模型|系统|入口|摘要/);
+  });
+}
+
+publishedTest("两个 README 与版本说明都给出同一对已经发布的安装器和校验文件", async () => {
+  const release = structuredClone(manifest);
+  for (const file of ["../README.md", "README.md", `releases/v${release.version}.md`]) {
+    const markdown = await readSource(file);
+    for (const url of [release.installers.macos.url, release.installers.windows.url, release.checksumsUrl]) {
+      assert.ok(markdown.includes(url), `${file} 缺少 ${url}`);
+    }
+    for (const [, url] of markdown.matchAll(/(https:\/\/github\.com\/RoversCode\/NearMate\/releases\/download\/[^"\s)]+)/g)) {
+      if (!url.endsWith(".mp4")) assert.ok(url.startsWith(release.releaseUrl.replace("/tag/", "/download/") + "/"), url);
+    }
+  }
+});
+
+publishedTest("清单被篡改或首页没有下载区时阻止构建", async () => {
+  const release = structuredClone(manifest);
+  assert.throws(() => renderRelease("<!-- release:actions -->", release), /首页/);
+  release.checksumsSha256 = "f".repeat(64);
+  assert.throws(() => renderRelease("", release), /摘要/);
 });
