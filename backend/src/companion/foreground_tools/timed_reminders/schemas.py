@@ -135,6 +135,11 @@ def _create_schema() -> dict[str, object]:
                         "format": "date-time",
                         "description": "带明确时区的绝对触发时刻。",
                     },
+                    "event_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "明确的事件开始时刻（带时区）。提前提醒时必填，trigger_at 是扣除提前量后的响铃时刻。倒计时勿填。",
+                    },
                     "delay_seconds": {
                         "type": "integer",
                         "minimum": 1,

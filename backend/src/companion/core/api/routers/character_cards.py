@@ -401,6 +401,13 @@ async def activate_character_card(
         raise HTTPException(status_code=500, detail=str(exception)) from exception
     if card is None:
         raise HTTPException(status_code=500, detail="角色卡激活没有返回结果")
+    memory = getattr(container, "personal_memory", None)
+    if memory is not None:
+        # This is after the role switch transaction. Storage problems must not undo the switch.
+        try:
+            memory.activate(card.meta.card_id)
+        except (RuntimeError, ValueError, OSError):
+            pass
     return character_card_payload(
         container=container,
         card=card,

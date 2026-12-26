@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Response, status
 from companion.core.api.dependencies import TimedRemindersDependency
 from companion.core.api.schemas.timed_reminders import (
     CreateTimedReminderRequest,
+    DecideAdjustmentRequest,
     DismissTimedRemindersRequest,
     UpdateTimedReminderRequest,
 )
@@ -37,6 +38,19 @@ async def list_timed_reminders(
     """
 
     return dependencies.timed_reminder_service.snapshot().to_payload()
+
+
+@router.post("/api/timed-reminders/adjustment")
+async def decide_adjustment(
+    request: DecideAdjustmentRequest,
+    dependencies: TimedRemindersDependency,
+) -> dict[str, object]:
+    """决定是否按展示的提前量调整一条仍在等待的提醒。"""
+    try:
+        item = dependencies.timed_reminder_service.decide_adjustment(request.id, accept=request.accept)
+    except (TimedReminderStateConflict, DuplicateTimedReminder, InvalidTimedReminder) as exc:
+        raise _http_error(exc) from exc
+    return {"reminder": item.to_payload() if item else None}
 
 
 @router.post("/api/timed-reminders/dismiss")
@@ -84,6 +98,7 @@ async def create_timed_reminder(
 
     try:
         result = await dependencies.timed_reminder_service.create(
+            event_at=request.event_at,
             content=request.content,
             trigger_at=request.trigger_at,
             delay_seconds=request.delay_seconds,

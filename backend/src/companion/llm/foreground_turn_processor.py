@@ -162,6 +162,7 @@ from companion.background_agent.activity_resources import (
 from companion.environment.models import FrozenEnvironmentSnapshot
 from companion.runtime_memory.models import RuntimeMemorySnapshot
 from companion.runtime_memory.compaction import RuntimeMemoryCompactionWorker
+from companion.timed_reminders.intent import creation_clarification
 
 
 foreground_logger = get_backend_logger(__name__)
@@ -1794,6 +1795,13 @@ class ForegroundTurnProcessor:
             execute_deferred_action_call=lambda tool_call: (
                 self._execute_timed_reminder_call(
                     tool_call=tool_call,
+                    user_text=current_user_text,
+                    revises_pending_voice=foreground_context.get("revises_pending_voice") is True,
+                    fills_request=(
+                        current_user_message is not None and creation_clarification(
+                            tool_followup_visible_dialogue, current_user_message.created_at
+                        )
+                    ),
                     timed_reminders=execution_context.timed_reminders,
                     timed_reminder_runtime_id=execution_context.timed_reminder_runtime_id,
                 )
@@ -2315,6 +2323,9 @@ class ForegroundTurnProcessor:
         self,
         *,
         tool_call: ForegroundToolCall,
+        user_text: str,
+        fills_request: bool,
+        revises_pending_voice: bool,
         timed_reminders: tuple[dict[str, object], ...],
         timed_reminder_runtime_id: str,
     ) -> dict[str, object]:
@@ -2338,6 +2349,9 @@ class ForegroundTurnProcessor:
             }
         return executor.prepare(
             tool_call=tool_call,
+            user_text=user_text,
+            fills_request=fills_request,
+            revises_pending_voice=revises_pending_voice,
             timed_reminders=timed_reminders,
             timed_reminder_runtime_id=timed_reminder_runtime_id,
         )

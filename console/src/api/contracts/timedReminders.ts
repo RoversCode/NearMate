@@ -1,3 +1,4 @@
+import { isReminderAdjustment, type ReminderAdjustment } from "../../../../shared/reminderAdjustment";
 import { isStandardUuid } from "../../lib/uuid";
 
 export type TimedReminderState = "scheduled" | "ringing" | "dismissed" | "cancelled";
@@ -25,6 +26,7 @@ export type TimedReminder = {
 export type TimedReminderSnapshot = {
   runtime_id: string;
   revision: number;
+  adjustment?: ReminderAdjustment;
   active: TimedReminder[];
   recent: TimedReminder[];
 };
@@ -68,7 +70,7 @@ const REMINDER_KEYS = [
  *   Error: 顶层或任一提醒的字段、容量、身份、状态或时间非法。
  */
 export function parseTimedReminderSnapshot(value: unknown): TimedReminderSnapshot {
-  if (!isRecord(value) || !hasExactKeys(value, SNAPSHOT_KEYS)) {
+  if (!isRecord(value) || !hasExactKeys(value, Object.hasOwn(value, "adjustment") ? [...SNAPSHOT_KEYS, "adjustment"] : SNAPSHOT_KEYS)) {
     throw new Error("定时提醒列表响应格式无效");
   }
   const snapshot = value as Partial<TimedReminderSnapshot>;
@@ -87,10 +89,15 @@ export function parseTimedReminderSnapshot(value: unknown): TimedReminderSnapsho
 
   const active = snapshot.active.map(item => parseTimedReminder(item, ACTIVE_STATES));
   const recent = snapshot.recent.map(item => parseTimedReminder(item, TERMINAL_STATES));
+  if (Object.hasOwn(value, "adjustment")
+    && !isReminderAdjustment(snapshot.adjustment, active, isStandardUuid, isIsoDate)) {
+    throw new Error("提醒调整建议格式无效");
+  }
   return {
     runtime_id: snapshot.runtime_id,
     revision: snapshot.revision as number,
     active,
+    ...(snapshot.adjustment ? { adjustment: snapshot.adjustment } : {}),
     recent
   };
 }

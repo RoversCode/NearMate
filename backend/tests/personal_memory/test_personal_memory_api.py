@@ -89,3 +89,30 @@ def test_explicit_clear_confirmation_and_switches(api):
     third = action(client, second, "suggestions", enabled=False).json()
     assert third["suggestions_enabled"] is False
     assert action(client, third, "clear", confirmed=True).json()["entries"] == []
+
+
+def test_semantic_settings_accept_only_explicit_local_toggle(api):
+    client, _, _ = api
+    state = client.get(URL).json()
+    assert state["semantic"]["phase"] == "off" and state["semantic"]["size_mb"] > 100
+    assert action(client, state, "semantic", enabled=1).status_code == 422
+    assert action(client, state, "semantic", enabled=True, text="url").status_code == 422
+    assert action(client, state, "semantic", enabled=False).status_code == 200
+    assert "semantic" not in client.get(URL + "?pending_only=true").json()
+
+
+def test_reminder_sync_is_separately_revocable_without_disabling_online_learning(api, tmp_path):
+    client, memory, _ = api
+    initial = client.get(URL).json()
+    assert initial["reminder_sync_enabled"]
+    on = action(client, initial, "online", enabled=True).json()
+    assert action(client, on, "reminder_sync", enabled="false").status_code == 422
+    updated = action(client, on, "reminder_sync", enabled=False).json()
+    assert not updated["reminder_sync_enabled"] and updated["online_enabled"]
+    reopened = PersonalMemory(tmp_path)
+    try:
+        assert not reopened.snapshot("cat")["reminder_sync_enabled"]
+        assert reopened.snapshot("dog")["reminder_sync_enabled"]
+    finally:
+        reopened.close()
+        memory.close()

@@ -42,6 +42,9 @@ class TimedReminder:
     ring_count: int = 0
     next_ring_at: datetime | None = None
     finish_reason: TimedReminderFinishReason | None = None
+    # 事件开始时间与实际响铃时间分开。没有明确的依据时不要捏造提前量。
+    event_at: datetime | None = None
+    countdown: bool = False
 
     def to_payload(self) -> dict[str, object]:
         """转换成 Desktop、Console 和 HTTP 共用的公开载荷。
@@ -76,6 +79,26 @@ class TimedReminder:
 
 
 @dataclass(frozen=True, slots=True)
+class ReminderAdjustment:
+    """一次只允许针对展示的原提醒和时间做出选择，原文不会进入调整协议。"""
+
+    id: str
+    original: TimedReminder
+    event_at: datetime
+    new_event_at: datetime
+    new_trigger_at: datetime
+
+    def to_payload(self) -> dict[str, str]:
+        return {
+            "id": self.id,
+            "reminder_id": self.original.reminder_id,
+            "event_at": self.event_at.isoformat(),
+            "new_event_at": self.new_event_at.isoformat(),
+            "new_trigger_at": self.new_trigger_at.isoformat(),
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class TimedReminderSnapshot:
     """保存一个版本下完整且自洽的定时提醒列表。
 
@@ -90,6 +113,7 @@ class TimedReminderSnapshot:
     revision: int
     active: tuple[TimedReminder, ...]
     recent: tuple[TimedReminder, ...]
+    adjustment: ReminderAdjustment | None = None
 
     def to_payload(self) -> dict[str, object]:
         """转换成 HTTP 与控制 WebSocket 共用的完整快照。
@@ -103,6 +127,7 @@ class TimedReminderSnapshot:
             "revision": self.revision,
             "active": [reminder.to_payload() for reminder in self.active],
             "recent": [reminder.to_payload() for reminder in self.recent],
+            **({"adjustment": self.adjustment.to_payload()} if self.adjustment else {}),
         }
 
 

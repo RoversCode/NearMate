@@ -167,3 +167,13 @@ function jsonResponse(payload: unknown, status = 200): Response {
     headers: { "Content-Type": "application/json" }
   });
 }
+
+it("keeps live reminders readable with a verified proposed reschedule",async()=>{
+  const adjustment={id:"cb2f282d-f818-42c6-bcac-415123456789",reminder_id:REMINDER_ID,
+    event_at:"2026-09-04T15:10:00+08:00",new_event_at:"2026-09-04T16:10:00+08:00",new_trigger_at:"2026-09-04T16:00:00+08:00"};
+  const snapshot={runtime_id:RUNTIME_ID,revision:2,active:[scheduledReminder],recent:[],adjustment};
+  const api=vi.fn().mockResolvedValueOnce(jsonResponse(snapshot)).mockResolvedValueOnce(jsonResponse({...snapshot,adjustment:{...adjustment,id:"invalid"}}));
+  vi.stubGlobal("fetch",api);
+  await expect(fetchTimedReminders("http://localhost/")).resolves.toEqual(snapshot);
+  await expect(fetchTimedReminders("http://localhost/")).rejects.toThrow();
+});

@@ -855,6 +855,16 @@ html[data-window="chat"] body[data-window="chat"] #root {
 .chat-memory .chat-memory-save { background: #206b55; color: #fff; }
 .chat-memory .chat-memory-save:hover { background: #175341; }
 .chat-memory button:disabled { opacity: 0.56; cursor: default; }
+.chat-memory-detail, .chat-memory-evidence { color: #486b5e; font-size: 12px; }
+.chat-memory-evidence summary { cursor: pointer; width: fit-content; margin-top: 4px; }
+.chat-memory-evidence blockquote {
+  margin: 4px 0;
+  border-left: 2px solid #abcabf;
+  padding-left: 8px;
+  user-select: text;
+}
+.chat-memory-care { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 7px 12px; }
+.chat-memory-care .chat-memory-actions { margin: 0 0 0 auto; }
 .chat-memory :focus-visible { outline: 2px solid #15785a; outline-offset: 2px; }
 
 .chat-message-list-wrap {

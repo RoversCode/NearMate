@@ -18,6 +18,8 @@ from companion.foreground_tools.timed_reminders.schemas import (
     MANAGE_TIMED_REMINDER_TOOL,
 )
 from companion.llm.foreground_models import ForegroundToolCall
+from companion.personal_memory.event_time import time_reply
+from companion.timed_reminders.intent import can_create, event_only
 from companion.timed_reminders.repository import MAX_TIMED_REMINDER_CONTENT_LENGTH
 
 
@@ -67,6 +69,9 @@ class TimedReminderToolExecutor:
         tool_call: ForegroundToolCall,
         timed_reminders: tuple[dict[str, object], ...],
         timed_reminder_runtime_id: str = "",
+        user_text: str = "",
+        fills_request: bool = False,
+        revises_pending_voice: bool = False,
     ) -> dict[str, object]:
         """根据本轮冻结清单准备一笔提醒写命令。
 
@@ -78,6 +83,19 @@ class TimedReminderToolExecutor:
             可交给 deferred 通道的准备结果，或不会改变提醒的安全拒绝。
         """
 
+        # An ordinary time correction can fill a pending voice command. A new event
+        # announcement is not permission to write, even if the chat model emits a tool call.
+        correcting_time = revises_pending_voice and time_reply(user_text)
+        if (
+            user_text
+            and tool_call.name == CREATE_TIMED_REMINDER_TOOL
+            and not correcting_time
+            and not fills_request
+            and not can_create(user_text)
+        ):
+            return _rejected("reminder_not_requested", "用户没有明确要求创建提醒，未创建。")
+        if not correcting_time and event_only(user_text, tool_call.arguments.get("action")):
+            return _rejected("reminder_change_unconfirmed", "用户尚未确认调整提醒，原提醒未改变。")
         validated = _validated_command(
             tool_call,
             timed_reminders,
@@ -195,11 +213,19 @@ def _validated_command(
 
     arguments = dict(tool_call.arguments)
     if tool_call.name == CREATE_TIMED_REMINDER_TOOL:
-        if set(arguments) - {"content", "trigger_at", "delay_seconds"}:
+        if set(arguments) - {"content", "trigger_at", "delay_seconds", "event_at"}:
             return _rejected("invalid_timed_reminder_arguments", "提醒参数不合法，没有创建提醒。")
         normalized = _validated_mutation_arguments(arguments, require_content=True)
         if isinstance(normalized, dict) and normalized.get("state") == "rejected":
             return normalized
+        if "event_at" in arguments:
+            event = _aware_datetime_text(arguments["event_at"])
+            trigger = normalized.get("trigger_at")
+            if not event or not trigger or datetime.fromisoformat(event) < datetime.fromisoformat(trigger):
+                return _rejected(
+                    "invalid_timed_reminder_time", "事件时间需要明确时区，且不能早于绝对提醒时间。"
+                )
+            normalized["event_at"] = event
         return "create", normalized, ""
 
     if tool_call.name != MANAGE_TIMED_REMINDER_TOOL:

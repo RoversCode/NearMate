@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { snapshot } from "../components/adjustmentFixture";
 import { describe, expect, it, vi } from "vitest";
 import {
   AvatarApp,
@@ -13,6 +14,21 @@ import {
   useAvatarRuntimeMock
 } from "./AvatarApp.testHarness";
 describe("AvatarApp bubbles and lip sync", () => {
+  it("聊天折叠时显示可点击的同步问题，聊天展开后不在桌宠重复显示", () => {
+    (window as Window & { companionAvatar?: unknown }).companionAvatar = createAvatarBridge();
+    const runtime = { timedReminderSnapshot: snapshot, chatMode: "collapsed", ringingReminders: [] };
+    useAvatarRuntimeMock.mockReturnValue(runtime);
+    act(() => { root.render(<AvatarApp />); });
+    const stage = avatarStageRenderSpy.mock.calls.at(-1)?.[0] as {
+      onPetBoundsChange(bounds: { x: number; y: number; width: number; height: number }): void;
+    };
+    act(() => { stage.onPetBoundsChange({ x: 120, y: 140, width: 160, height: 300 }); });
+    expect(container.querySelector("[aria-label='同步提醒']")?.textContent).toContain("保留原提醒");
+    useAvatarRuntimeMock.mockReturnValue({ ...runtime, chatMode: "expanded" });
+    act(() => { root.render(<AvatarApp />); });
+    expect(container.querySelector("[aria-label='同步提醒']")).toBeNull();
+  });
+
   it("可以同时渲染底部用户气泡和头部助手气泡，并把人物边界交给助手气泡布局", () => {
     useAvatarRuntimeMock.mockReturnValue({
       bottomBubble: {

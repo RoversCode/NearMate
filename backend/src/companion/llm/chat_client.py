@@ -62,6 +62,7 @@ class ChatCompletionsClient:
         prompt_audit_recorder: PromptAuditRecorder | None = None,
         openai_client: Any | None = None,
         now: Callable[[], float] | None = None,
+        max_retries: int = LLM_SDK_MAX_RETRIES,
     ) -> None:
         """创建绑定到一个已解析职责的 Chat 客户端。
 
@@ -74,6 +75,7 @@ class ChatCompletionsClient:
             prompt_audit_recorder: 可选本地 Prompt 审查记录器。
             openai_client: 测试可注入的 OpenAI 兼容客户端。
             now: 测试可注入的单调时间函数。
+            max_retries: SDK 内部额外重试次数。
         Raises:
             ValueError: 运行时配置与模型接入规格不一致。
         """
@@ -92,7 +94,7 @@ class ChatCompletionsClient:
         client_kwargs: dict[str, Any] = {
             "base_url": runtime_config.base_url,
             "api_key": runtime_config.api_key,
-            "max_retries": LLM_SDK_MAX_RETRIES,
+            "max_retries": max_retries,
         }
         if runtime_config.timeout_s is not None:
             client_kwargs["timeout"] = runtime_config.timeout_s

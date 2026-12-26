@@ -16,6 +16,7 @@ import {
 import { ChatComposer, type ChatComposerAttachment } from "./ChatComposer";
 import { classifyComposerPaste } from "./chatPasteClient";
 import { ChatMessageList, type ChatScrollState } from "./ChatMessageList";
+import { ReminderAdjustmentCard } from "../components/ReminderAdjustment";
 import { MemorySuggestion } from "./MemorySuggestion";
 import { ChatStatusRail, type PendingActivityInteraction } from "./ChatStatusRail";
 import { readMaterialFeedbackEvent } from "./chatMaterialFeedback";
@@ -151,6 +152,9 @@ function ChatReadyApp() {
   const [highlightedInteractionId, setHighlightedInteractionId] = useState<string | null>(null);
   // 草稿与资料卡填答状态提升到外壳之外，确保收起再展开聊天窗不丢失用户正在输入的内容。
   const [composerDraft, setComposerDraft] = useState("");
+  const draftCheckIn = useCallback((suggestion:string)=>{
+    setComposerDraft(current=>current || suggestion);
+  },[]);
   const [interactionDrafts, setInteractionDrafts] = useState<Record<string, InteractionQuestionDraft>>({});
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const [dismissedFailureReport, setDismissedFailureReport] = useState<MaterialFailureReport | null>(null);
@@ -491,6 +495,8 @@ function ChatReadyApp() {
     ? materialFailureReport
     : null;
   const hasStagedMaterials = (runtime.materialContext?.turn_material_context.staged_materials.length ?? 0) > 0;
+  const holdSuggestions = runtime.voiceState !== "ready" || !!runtime.liveTranscript || pendingInteractionsByActivityId.size > 0;
+  const showAdjustment = chatMode === "expanded" && !holdSuggestions && !!runtime.workspace.reminderSnapshot.adjustment;
 
   return (
     <ChatDockShell
@@ -561,10 +567,25 @@ function ChatReadyApp() {
                 onRetryTurnSubmission={runtime.retryTurnSubmission}
                 onOpenOutputPath={openPathInFolder}
               />
+              {showAdjustment && chatBridge?.runtime?.controlGateway?.httpBaseUrl ? (
+                <ReminderAdjustmentCard
+                  baseUrl={chatBridge.runtime.controlGateway.httpBaseUrl}
+                  snapshot={runtime.workspace.reminderSnapshot}
+                />
+              ) : null}
               {chatBridge?.runtime?.controlGateway?.httpBaseUrl ? (
                 <MemorySuggestion
                   baseUrl={chatBridge.runtime.controlGateway.httpBaseUrl}
                   refreshKey={runtime.state.companionName + "/" + (runtime.state.messages.at(-1)?.id ?? "")}
+                  quiet={holdSuggestions || showAdjustment}
+                  allowCare={
+                    chatModeHydrated && chatMode==="expanded" && !composerDraft && !assistantOutputError &&
+                    !hasStagedMaterials && !isDragActive && !visibleFailureReport && !runtime.textSubmitError &&
+                    runtime.workspace.activitySnapshot.active.length===0 &&
+                    !runtime.workspace.reminderSnapshot.active.some(item=>item.state==="ringing") &&
+                    runtime.state.messages.some(message=>message.role==="user" && (!message.kind || message.kind==="text"))
+                  }
+                  onChat={draftCheckIn}
                 />
               ) : null}
               <MaterialShelf

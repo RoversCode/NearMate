@@ -28,7 +28,7 @@ def test_pending_only_in_ram_not_recalled_or_saved_with_unrelated_entry(tmp_path
     assert not list(tmp_path.rglob("*"))
     assert not mem.recall(ROLE, "我喜欢喝什么茶")
     change(mem, "add", text="我喜欢番茄鸡蛋")
-    assert all("龙井" not in p.read_text() for p in tmp_path.glob("*.json"))
+    assert all("龙井" not in p.read_text(encoding="utf-8") for p in tmp_path.glob("*.json"))
     other = PersonalMemory(tmp_path)
     assert not other.snapshot(ROLE)["suggestions"]
     assert len(other.snapshot(ROLE)["entries"]) == 1

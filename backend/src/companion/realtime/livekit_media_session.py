@@ -1310,6 +1310,17 @@ class LiveKitMediaSession:
             settlement: 已完成归档并释放 Turn 屏障的可见输出结算。
         """
 
+        memory = getattr(getattr(self, "assistant_request_context_preparer", None), "personal_memory", None)
+        if memory is not None and getattr(settlement, "history_policy", "") == "stable_dialogue":
+            # Public, settled text only. Never feed tool results or generated-but-unseen continuations.
+            try:
+                memory.settle(
+                    settlement.request_id,
+                    "" if settlement.derived_from_activity_ids or settlement.memory_commit else settlement.visible_text,
+                    settlement.outcome,
+                )
+            except Exception:  # noqa: BLE001 - memory must never prevent settling the audio turn.
+                logger.warning("个人记忆暂未接收本轮结算")
         ready_interaction_ids: list[str] = []
         for interaction_request_id, pending in list(
             self._pending_permission_acknowledgements.items()
@@ -2218,6 +2229,10 @@ class LiveKitMediaSession:
             await self.prepare_assistant_shutdown()
             if self.runtime_event_service is not None:
                 await self.runtime_event_service.drain_once()
+
+        memory = getattr(getattr(self, "assistant_request_context_preparer", None), "personal_memory", None)
+        if memory is not None:
+            memory.flush()
 
         # 受监督后台任务包括助手运行时事件拉取、事件 Router 和切轨任务；应用退出时必须统一取消。
         for task in list(self._background_tasks):

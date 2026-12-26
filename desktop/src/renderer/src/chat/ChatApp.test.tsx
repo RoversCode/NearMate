@@ -2,6 +2,7 @@
 
 import { act } from "react";
 import { createRoot } from "react-dom/client";
+import { snapshot } from "../components/adjustmentFixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialContextSnapshot } from "../materials/materialTypes";
 import type { ChatMaterialFeedback } from "./chatMaterialFeedback";
@@ -974,6 +975,16 @@ describe("ChatApp", () => {
       chatModeRequestListener?.("expanded");
     });
     expect(container.textContent).toContain("回到底部（2 条新消息）");
+  });
+
+  it("只在空闲时显示来自提醒快照的改期问题，聊天输入仍然可用", () => {
+    const { workspace } = renderReadyChat();
+    const updated = { ...workspace, reminderSnapshot: snapshot };
+    renderReadyChat({ workspace: updated });
+    expect(container.textContent).toContain("要同步调整提醒吗");
+    expect(container.querySelector("textarea")).not.toBeNull();
+    renderReadyChat({ workspace: updated, voiceState: "listening" });
+    expect(container.textContent).not.toContain("要同步调整提醒吗");
   });
 
   function renderReadyChat(

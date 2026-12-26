@@ -95,6 +95,7 @@ from companion.realtime.assistant_output_health import AssistantOutputHealthLedg
 from companion.realtime.assistant_request_ownership import AssistantRequestOwnershipLedger
 from companion.realtime.notify_queue import NotifyQueue
 from companion.runtime_memory.store import RuntimeMemoryStore
+from companion.personal_memory.extraction import OnlineExtractor
 from companion.personal_memory.service import PersonalMemory
 from companion.foreground_self_reflection.registry import ForegroundAttentionCoordinator
 from companion.foreground_self_reflection.service import ForegroundSelfReflectionService
@@ -668,7 +669,14 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     )
     # Progress、任务记忆和 Activity 中断共用同一主进程终态结算边界。
     runtime_memory_store = RuntimeMemoryStore()
-    personal_memory = PersonalMemory(hub.bootstrap_secret_store.db_path.parent / "personal-memory")
+    memory_extractor = OnlineExtractor(lambda: hub.settings.llm)
+    personal_memory = PersonalMemory(
+        hub.bootstrap_secret_store.db_path.parent / "personal-memory",
+        extractor=memory_extractor,
+        reminders=timed_reminder_service,
+        match_reminder=memory_extractor.match_reminder,
+        active_card=hub.character_cards.load_active_card_id,
+    )
     foreground_attention = ForegroundAttentionCoordinator(
         runtime_epoch=max(assistant_process_supervisor.client.current_epoch, 1),
     )
@@ -1168,6 +1176,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     # 应用生命周期：统一收口启动与停止流程，按需挂载 LiveKit 会话。
     lifecycle = ApplicationLifecycle(
         hub=hub,
+        personal_memory=personal_memory,
         application_status=application_status,
         realtime_input_runtime_owner=realtime_input_runtime_owner,
         assistant_process_supervisor=assistant_process_supervisor,
