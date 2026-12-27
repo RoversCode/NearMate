@@ -7,11 +7,25 @@ import importlib
 import importlib.metadata
 import json
 from pathlib import Path
+import re
 import subprocess
 import stat
 import sys
 import os
 from tempfile import TemporaryDirectory
+
+
+def verify_relocatable_launchers(root: Path) -> None:
+    """拒绝写死构建机解释器路径的控制台入口，包括 uv 生成的 Windows 启动器。"""
+    absolute_python = re.compile(
+        rb'#![ \t]*"?(?:[a-z]:[\\/]|\\\\)[^\x00\r\n]*[\\/]pythonw?\.exe"?(?:[\r\n]|$)',
+        re.IGNORECASE,
+    )
+    for script in (root / "Scripts").iterdir():
+        if not script.is_file() or script.suffix.lower() not in {"", ".exe"}:
+            continue
+        if absolute_python.search(script.read_bytes()):
+            raise RuntimeError(f"Python 启动器引用了构建机的绝对路径：{script.name}")
 
 
 def verify_msvc_runtime(root: Path) -> dict[str, object]:
@@ -162,6 +176,7 @@ def verify_runtime() -> None:
     assert Path(sys.base_prefix).resolve() == root, (sys.base_prefix, root)
     assert Path(sys.prefix).resolve() == root, (sys.prefix, root)
     assert not (root / "pyvenv.cfg").exists()
+    verify_relocatable_launchers(root)
     voice_preprocessing = verify_voice_preprocessing()
     for origin in voice_preprocessing["model_origins"].values():
         assert Path(origin).is_relative_to(root), origin

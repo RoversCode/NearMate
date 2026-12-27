@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.metadata
 import json
@@ -141,6 +142,33 @@ def prepare_audio_libraries(modules: Path) -> None:
                 sign(lib)
 
 
+def relocate_python(lib: Path) -> None:
+    """Make the copied interpreter and its sysconfig data follow the installed app."""
+    library = lib / "libpython3.12.dylib"
+    subprocess.run(
+        ["/usr/bin/install_name_tool", "-id", f"@rpath/{library.name}", library],
+        check=True,
+    )
+    sign(library)
+
+    # uv 写入的 prefix 是构建机上的解释器目录。安装位置由用户决定，
+    # 只替换配置值中的这个前缀，保留编译选项、数字和相对路径。
+    (config,) = (lib / "python3.12").glob("_sysconfigdata_*.py")
+    assignment = config.read_text(encoding="utf-8").partition("build_time_vars =")[2]
+    values = ast.literal_eval(assignment.strip())
+    prefix = values["prefix"]
+    if not Path(prefix).is_absolute() or prefix == "/":
+        raise ValueError("Expected an absolute standalone Python prefix")
+    with config.open("w", encoding="utf-8") as out:
+        out.write("import sys\n\nbuild_time_vars = {\n")
+        for name, value in values.items():
+            expression = repr(value)
+            if isinstance(value, str) and prefix in value:
+                expression = " + sys.base_prefix + ".join(map(repr, value.split(prefix)))
+            out.write(f"    {name!r}: {expression},\n")
+        out.write("}\n")
+
+
 def install_python() -> None:
     if platform.python_version() != "3.12.13" or sys.prefix == sys.base_prefix:
         raise RuntimeError("Build with the project's uv-managed CPython 3.12.13 environment")
@@ -162,6 +190,7 @@ def install_python() -> None:
             "site-packages", "__pycache__", "*.pyc", "test", "tests", "idlelib", "ensurepip"
         ),
     )
+    relocate_python(lib)
     modules = RUNTIME / SITE
     copy_dependencies(modules)
     prepare_audio_libraries(modules)

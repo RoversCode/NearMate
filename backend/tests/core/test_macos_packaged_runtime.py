@@ -44,6 +44,21 @@ def test_signed_runtime_is_self_contained_and_has_no_local_profile():
             assert path.resolve(strict=True).is_relative_to(RUNTIME)
 
 
+def test_python_metadata_follows_the_installed_bundle():
+    root = RUNTIME / "python"
+    config = subprocess.check_output(
+        [
+            root / "bin/python3.12", "-I", "-B", "-c",
+            "import json, sysconfig; print(json.dumps(sysconfig.get_config_vars('BINDIR', 'LIBDIR')))",
+        ],
+        text=True,
+    )
+    assert list(map(Path, json.loads(config))) == [root / "bin", root / "lib"]
+    library = root / "lib/libpython3.12.dylib"
+    install_id = subprocess.check_output(["/usr/bin/otool", "-D", library], text=True)
+    assert install_id.splitlines()[-1] == f"@rpath/{library.name}"
+
+
 def test_core_audio_libraries_only_ship_the_target_architecture():
     libs = [*(SITE / "onnxruntime/capi").glob("*.so"), *(SITE / "sherpa_onnx/lib").glob("*.dylib")]
     assert len(libs) >= 3
