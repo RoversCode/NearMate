@@ -12,6 +12,21 @@ import pytest
 from installer import verify_python_runtime
 
 
+@pytest.mark.parametrize(
+    ("name", "prefix"),
+    [("uvicorn.exe", b"MZ\x00binary\x00"), ("srt", b"")],
+)
+def test_rejects_launchers_pointing_to_a_build_machine(tmp_path, name, prefix):
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    launcher = scripts / name
+    launcher.write_bytes(prefix + b'#!\"C:\\Build Area\\Scripts\\python.exe\"\r\n')
+    with pytest.raises(RuntimeError, match=name):
+        verify_python_runtime.verify_relocatable_launchers(tmp_path)
+    launcher.write_bytes(prefix + b"#!python.exe\n")
+    verify_python_runtime.verify_relocatable_launchers(tmp_path)
+
+
 @pytest.fixture
 def msvc_runtime(tmp_path: Path) -> Path:
     """创建带完整清单的小型 DLL 目录，便于独立制造缺失和篡改场景。

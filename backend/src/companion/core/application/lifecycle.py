@@ -12,6 +12,7 @@ from companion.core.broadcast import BroadcastHub
 from companion.core.realtime_input_runtime_owner import RealtimeInputRuntimeOwner
 from companion.observability.logging_config import get_backend_logger
 from companion.realtime.runtime_event_service import RuntimeEventService
+from companion.personal_memory.service import PersonalMemory
 from companion.timed_reminders.delivery_coordinator import (
     TimedReminderDeliveryCoordinator,
 )
@@ -35,6 +36,7 @@ class ApplicationLifecycle:
         runtime_event_service: Backend 进程唯一的运行时事件消费者。
         tts_setup: 应用容器拥有的语音配置任务服务，退出时关闭工作进程。
         application_status: 可选的初始化与 Bootstrap 状态广播器。
+        personal_memory: 长期记忆服务，只在设备已开启语义检索时预热。
     """
 
     def __init__(
@@ -50,6 +52,7 @@ class ApplicationLifecycle:
         timed_reminder_scheduler: TimedReminderScheduler,
         tts_setup: TtsSetupService | None = None,
         application_status: ApplicationStatusBroadcaster | None = None,
+        personal_memory: PersonalMemory | None = None,
     ) -> None:
         self.hub = hub
         self.realtime_input_runtime_owner = realtime_input_runtime_owner
@@ -61,6 +64,7 @@ class ApplicationLifecycle:
         self.timed_reminder_scheduler = timed_reminder_scheduler
         self.tts_setup = tts_setup
         self.application_status = application_status
+        self.personal_memory = personal_memory
         self._restore_asyncio_exception_policy: Callable[[], None] | None = None
 
     @asynccontextmanager
@@ -68,16 +72,26 @@ class ApplicationLifecycle:
         """作为 FastAPI lifespan 执行启动和关闭流程。"""
 
         _ = app
+        detector = getattr(self.realtime_input_runtime_owner, "turn_detection", None)
         try:
             self._restore_asyncio_exception_policy = install_backend_asyncio_exception_policy()
             # startup 可能在用量 worker 启动后失败；清理保护必须覆盖启动本身，
             # 否则 FastAPI 尚未进入 lifespan 时就会遗留线程和执行器。
+            if detector is not None:
+                detector.start()
             await self.startup()
+            if self.personal_memory is not None:
+                with suppress(Exception):
+                    self.personal_memory.prewarm(self.hub.character_cards.load_active_card().meta.card_id)
             yield
         finally:
             try:
                 await self.shutdown()
             finally:
+                if detector is not None:
+                    detector.close()
+                if self.personal_memory is not None:
+                    self.personal_memory.close()
                 # 即使关闭阶段某个资源收口失败，也不能把本次生命周期安装的
                 # 异常处理器遗留在事件循环里，避免污染后续测试或重启。
                 if self._restore_asyncio_exception_policy is not None:

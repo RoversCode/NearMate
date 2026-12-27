@@ -458,6 +458,12 @@ function ensureDesktopServices(): DesktopServices {
     environment: app.isPackaged
       ? createPackagedRuntimeEnvironment(runtimeLayout, app.getPath("userData"))
       : undefined,
+    onMicrophoneAvailability(available) {
+      const chat = runtime?.chatWindow;
+      if (chat && !chat.isDestroyed() && !chat.webContents.isDestroyed()) {
+        chat.webContents.send("chat:microphone-availability", available);
+      }
+    },
     parentPid: process.pid
   });
 

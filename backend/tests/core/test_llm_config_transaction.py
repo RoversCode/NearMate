@@ -407,3 +407,23 @@ def _candidate_update() -> dict[str, Any]:
             "character_authoring": None,
         },
     }
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+async def test_changing_only_online_model_reuses_existing_audio_runtime(tmp_path: Path, loaded: bool):
+    """更换对话配置时复用已经加载的输入模型，首次配置仍准备完整输入。"""
+    coordinator, settings, store, previous_json = _coordinator(tmp_path)
+    original = object() if loaded else None
+    owner = SimpleNamespace(runtime=original, prepare_source_assets=Mock())
+    coordinator.realtime_input_runtime_owner = owner
+    coordinator.hub.bootstrap.status_payload = Mock(return_value={"voice": {"is_ready": True}, "is_initialized": True})
+    coordinator.resume_runtime_consumers = Mock()
+    replacement = RecordingReplacement()
+    coordinator._build_runtime_replacement = Mock(return_value=replacement)
+    await coordinator.update_llm_config(**_candidate_update())
+    assert replacement.commit_calls == 1 and replacement.rollback_calls == 0
+    assert store.get_bootstrap_secret("llm_config_json") != previous_json
+    assert settings.llm.credentials["qwen"].api_key == "new-qwen-key"
+    assert owner.runtime is original
+    assert owner.prepare_source_assets.call_count == (0 if loaded else 1)
+    coordinator._build_runtime_replacement.assert_called_once_with(include_realtime_input=not loaded)

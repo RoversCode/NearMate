@@ -585,6 +585,7 @@ class AssistantOutputLanes:
             context.cancellation_event,
             context.model_cancellation_event,
         )
+        hint_stop = None
         try:
             direct_output_text = (
                 context.request.direct_output_text.strip()
@@ -620,6 +621,14 @@ class AssistantOutputLanes:
                         text=direct_output_text,
                     )
                 return
+
+            # 语音转写完成后才允许本地合成器准备首句，避免与同一轮收音和端点判断争用 GPU。
+            anticipate = getattr(self.tts_provider, "anticipate_reply", None)
+            if context.request.source == "final_asr" and callable(anticipate):
+                try:
+                    hint_stop = anticipate(model_cancellation_event.is_set)
+                except Exception as exc:  # noqa: BLE001 -- 可选预读故障不能导致对话失败
+                    logger.debug("合成预读不可用 kind=%s", type(exc).__name__)
 
             # 请求追踪同时绑定请求与生成身份，并为同一轮里的多次模型调用分配独立编号。
             for foreground_event in self.agent.stream_user_text(
@@ -660,6 +669,9 @@ class AssistantOutputLanes:
                     else None
                 ),
             ):
+                if hint_stop is not None:
+                    hint_stop.set()
+                    hint_stop = None
                 if not self._supervisor.is_context_active(context):
                     return
                 if not self._supervisor.is_model_stream_active(context):
@@ -867,6 +879,8 @@ class AssistantOutputLanes:
                 if reflection_context is None:
                     context.cancellation_event.set("llm_error")
         finally:
+            if hint_stop is not None:
+                hint_stop.set()
             if self._supervisor.recovery_fallback_requested(context):
                 self._publish_recovery_fallback(
                     context,

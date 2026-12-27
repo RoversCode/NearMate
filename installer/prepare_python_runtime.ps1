@@ -43,7 +43,8 @@ New-Item -ItemType Directory -Path (Split-Path -Parent $runtimePath) -Force | Ou
 
 Push-Location $repoRoot
 try {
-    uv venv --python $PythonVersion $runtimePath
+    # 让 uv 生成相对于 Scripts 的入口，安装后仍能找到同目录的 python.exe。
+    uv venv --relocatable --python $PythonVersion $runtimePath
     if ($LASTEXITCODE -ne 0) { throw "Python 虚拟环境创建失败" }
     $env:UV_PROJECT_ENVIRONMENT = $runtimePath
     $syncArgs = @('--locked', '--no-dev', '--no-install-project', '--extra', $extra)

@@ -2591,6 +2591,12 @@
       "repository": "ChengHee/StreamVox-VoxCPM2-Apple",
       "revision": "220084c30192f741c32652412f991b3a8f283a68",
       "manifest_sha256": "7236c542a98a4e99456fc2d7848638373441dc33fa017802d8d89f12f5c73e7f"
+    },
+    {
+      "model_id": "breeze-tts-2-realtime-apple",
+      "repository": "ChengHee/StreamVox-24k-Realtime-Apple",
+      "revision": "d0ca3a36f040b68c265a58658bce252655b30b3f",
+      "manifest_sha256": "44f03fa38b74432855b59e3e3564560aeb942faa86f9b3de5d1034dfe3a27477"
     }
   ]
 }

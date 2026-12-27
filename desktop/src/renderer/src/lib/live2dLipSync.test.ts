@@ -14,6 +14,28 @@ import {
 } from "./live2dLipSync.testUtils";
 
 describe("Live2dLipSyncController", () => {
+  it.each([true, false])("每帧只分析一次音量，超出诊断额度不读回写入的嘴型（诊断 %s）", enabled => {
+    const { audioContext } = createAudioContextFixture([0.02, -0.02, 0.02, -0.02]);
+    const { emit, model, getParameterValueById, setParameterValueById } = createModel();
+    const controller = new Live2dLipSyncController({
+      createAudioContext: () => audioContext,
+      fftSize: 4,
+      reportDiagnostic: enabled ? vi.fn() : undefined
+    });
+    controller.setAudioElement(document.createElement("audio"));
+    controller.setModelBinding({ model, ticker: createTicker() });
+    const log = vi.spyOn(Math, "log10");
+    try {
+      for (let tick = 0; tick < 20; tick++) emit("beforeModelUpdate");
+      expect(log).toHaveBeenCalledTimes(20);
+      expect(setParameterValueById).toHaveBeenCalledTimes(20);
+      expect(getParameterValueById).toHaveBeenCalledTimes(enabled ? 25 : 20);
+    } finally {
+      log.mockRestore();
+      controller.destroy();
+    }
+  });
+
   it("LiveKit audio 元素带 MediaStream 时优先从 srcObject 创建音频分析源", () => {
     const {
       analyserConnect,

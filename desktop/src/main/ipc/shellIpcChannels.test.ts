@@ -46,6 +46,7 @@ describe("shell IPC channel registry", () => {
       "avatar:get-panel-open",
       "panel:get-avatar-layout-state",
       "chat:get-mode",
+      "chat:microphone-available",
       "turn-submission:reserve",
       "turn-submission:edit",
       "turn-submission:delete",

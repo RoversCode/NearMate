@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { X } from "lucide-react";
+import { Bell, CircleAlert, ListChecks, Minus, PanelRight, X } from "lucide-react";
+import chatMark from "../../../../../assets/chat.png";
 import companionAvatarUrl from "../../../../../assets/icon.png";
 import userAvatarUrl from "../../../../../assets/user_icon.png";
 import { BootstrapBlockedView } from "../components/BootstrapBlockedView";
@@ -16,8 +17,12 @@ import {
 import { ChatComposer, type ChatComposerAttachment } from "./ChatComposer";
 import { classifyComposerPaste } from "./chatPasteClient";
 import { ChatMessageList, type ChatScrollState } from "./ChatMessageList";
+import { ReminderAdjustmentCard } from "../components/ReminderAdjustment";
 import { MemorySuggestion } from "./MemorySuggestion";
-import { ChatStatusRail, type PendingActivityInteraction } from "./ChatStatusRail";
+import { ChatVoiceOrb } from "./ChatVoiceOrb";
+import { useChatSearch } from "./ChatSearch";
+import { ChatWelcome } from "./ChatWelcome";
+import { ChatNotices, ChatStatusRail, type PendingActivityInteraction } from "./ChatStatusRail";
 import { readMaterialFeedbackEvent } from "./chatMaterialFeedback";
 import { ChatResizeHandles } from "./ChatResizeHandles";
 import { useChatRuntime } from "./useChatRuntime";
@@ -146,11 +151,45 @@ function ChatReadyApp() {
   // 主进程创建窗口时已经保持隐藏；首帧使用展开布局可以避免 renderer 水合期间丢失输入区。
   // 真正可见前由 getChatMode/onChatModeRequested 写入主进程权威模式。
   const [chatMode, setChatMode] = useState<ChatDockMode>("expanded");
+  const search = useChatSearch(runtime.state.messages, chatMode === "expanded");
   const [chatModeHydrated, setChatModeHydrated] = useState(false);
+  // 启动快照可能在用户点击或主进程切换命令之后返回，不能再覆盖更新的意图。
+  const receivedModeCommand = useRef(false);
+  const applyModeCommand = useCallback((mode: ChatDockMode) => {
+    receivedModeCommand.current = true;
+    setChatMode(mode);
+    setChatModeHydrated(true);
+  }, []);
   const [interactionFocusRequestId, setInteractionFocusRequestId] = useState<string | null>(null);
   const [highlightedInteractionId, setHighlightedInteractionId] = useState<string | null>(null);
   // 草稿与资料卡填答状态提升到外壳之外，确保收起再展开聊天窗不丢失用户正在输入的内容。
   const [composerDraft, setComposerDraft] = useState("");
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [detailsOpen, setDetailsOpen] = useState(true);
+  const [micUnavailable, setMicUnavailable] = useState(false);
+  useEffect(() => {
+    let current = true;
+    let receivedUpdate = false;
+    const dispose = chatBridge?.onMicrophoneAvailability?.(available => {
+      receivedUpdate = true;
+      if (current) setMicUnavailable(!available);
+    });
+    void chatBridge?.getMicrophoneAvailable?.().then(available => {
+      if (current && !receivedUpdate) setMicUnavailable(available === false);
+    }).catch(() => {
+      // 窗口关闭或旧版桥接没有快照时，不据此断言麦克风已断开。
+    });
+    return () => {
+      current = false;
+      dispose?.();
+    };
+  }, [chatBridge]);
+  const draftCheckIn = useCallback((suggestion: string) => {
+    const input = composerRef.current;
+    if (!input || input.readOnly || input.value) return;
+    setComposerDraft(current => current || suggestion);
+    input.focus({ preventScroll: true });
+  }, []);
   const [interactionDrafts, setInteractionDrafts] = useState<Record<string, InteractionQuestionDraft>>({});
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const [dismissedFailureReport, setDismissedFailureReport] = useState<MaterialFailureReport | null>(null);
@@ -230,14 +269,11 @@ function ChatReadyApp() {
 
   useEffect(() => {
     let cancelled = false;
-    const dispose = chatBridge?.onChatModeRequested?.((mode) => {
-      setChatMode(mode);
-      setChatModeHydrated(true);
-    });
+    const dispose = chatBridge?.onChatModeRequested?.(applyModeCommand);
     const getChatMode = chatBridge?.getChatMode;
     if (getChatMode) {
       void getChatMode().then(mode => {
-        if (!cancelled && mode) {
+        if (!cancelled && !receivedModeCommand.current && mode) {
           setChatMode(mode);
           setChatModeHydrated(true);
         }
@@ -247,11 +283,10 @@ function ChatReadyApp() {
       cancelled = true;
       dispose?.();
     };
-  }, [chatBridge]);
+  }, [chatBridge, applyModeCommand]);
 
   function collapseChat(): void {
-    setChatModeHydrated(true);
-    setChatMode("collapsed");
+    applyModeCommand("collapsed");
     // 关闭是明确的用户动作，首帧水合尚未完成时也必须立即交给主进程隐藏窗口。
     chatBridge?.setChatMode?.("collapsed");
   }
@@ -259,9 +294,9 @@ function ChatReadyApp() {
   useEffect(() => {
     return chatBridge?.onFocusBackgroundAgentInteraction?.((requestId) => {
       setInteractionFocusRequestId(requestId);
-      setChatMode("expanded");
+      applyModeCommand("expanded");
     });
-  }, [chatBridge]);
+  }, [chatBridge, applyModeCommand]);
 
   useEffect(() => {
     if (highlightedInteractionId === null) {
@@ -292,7 +327,10 @@ function ChatReadyApp() {
         + (cardRect.top - listRect.top)
         - Math.max(0, (listRect.height - cardRect.height) / 2);
       if (typeof messageList.scrollTo === "function") {
-        messageList.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+        messageList.scrollTo({
+          top: Math.max(0, targetTop),
+          behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+        });
       } else {
         messageList.scrollTop = Math.max(0, targetTop);
       }
@@ -491,6 +529,12 @@ function ChatReadyApp() {
     ? materialFailureReport
     : null;
   const hasStagedMaterials = (runtime.materialContext?.turn_material_context.staged_materials.length ?? 0) > 0;
+  const holdSuggestions = runtime.voiceState !== "ready" || !!runtime.liveTranscript || pendingInteractionsByActivityId.size > 0;
+  const showAdjustment = chatMode === "expanded" && !holdSuggestions && !!runtime.workspace.reminderSnapshot.adjustment;
+
+  const { activitySnapshot, reminderSnapshot, errors } = runtime.workspace;
+  const canStart = !composerDraft && !holdSuggestions && !hasStagedMaterials && !showAdjustment
+    && !assistantOutputError && !reminderSnapshot.active.some(item => item.state === "ringing");
 
   return (
     <ChatDockShell
@@ -506,45 +550,68 @@ function ChatReadyApp() {
         {isDragActive ? <div className="chat-drop-overlay">松开以添加到本轮材料</div> : null}
         <header className="chat-titlebar">
           <div className="chat-title-drag-region" {...collapseGesture}>
-            <span className="chat-brand">NearMate</span>
-            <span className="chat-title-divider" aria-hidden="true" />
-            <img className="chat-title-avatar" src={companionAvatarUrl} alt="" />
-            <div className="chat-title-identity">
-              <strong>{runtime.state.companionName}</strong>
-              <span>你的桌面陪伴</span>
-            </div>
-            <span
-              className={`chat-title-status chat-title-status--${companionStatus.state}`}
-              data-voice-state={companionStatus.state}
-              role="status"
-            >
-              <span className="chat-title-status-dot" aria-hidden="true" />
-              {companionStatus.label}
-            </span>
-            {companionStatus.wakeMode !== "unknown" && companionStatus.state !== "waiting_wake" && companionStatus.state !== "available" ? (
-              <span className="chat-title-wake-mode">{companionStatus.wakeLabel}</span>
-            ) : null}
-          </div>
-          <div className="chat-title-tagline" aria-label="陪伴寄语">
-            <span>有我在，一切都会更好</span>
-            <span aria-hidden="true">♡</span>
+            {detailsOpen ? (
+              <div className="chat-brand">
+                <img src={chatMark} alt="" draggable={false} />
+                <span>NearMate</span>
+              </div>
+            ) : (
+              <ChatVoiceOrb
+                compact
+                micUnavailable={micUnavailable}
+                state={runtime.voiceState}
+                companionName={runtime.state.companionName}
+                companionStatus={companionStatus}
+              />
+            )}
           </div>
           <div className="chat-window-actions">
+            {search.controls}
+            <button
+              type="button"
+              aria-label="陪伴状态栏"
+              aria-expanded={detailsOpen}
+              aria-controls="chat-details"
+              title={detailsOpen ? "收起右侧状态栏" : "显示右侧状态栏"}
+              onClick={() => setDetailsOpen(current => !current)}
+            >
+              {errors.activity || errors.reminder ? (
+                <CircleAlert className="chat-alert-icon" size={16} aria-label="有待处理的错误" />
+              ) : null}
+              {!detailsOpen && activitySnapshot.active.length > 0 ? (
+                <span className="chat-count"><ListChecks size={16} aria-hidden="true" />{activitySnapshot.active.length}</span>
+              ) : null}
+              {!detailsOpen && reminderSnapshot.active.length > 0 ? (
+                <span className="chat-count"><Bell size={15} aria-hidden="true" />{reminderSnapshot.active.length}</span>
+              ) : null}
+              <PanelRight size={18} aria-hidden="true" />
+            </button>
+            <span className="chat-title-divider" aria-hidden="true" />
             <button
               type="button"
               aria-label="收起聊天窗口"
               title="收起聊天窗口（对话与草稿会保留）"
               onClick={collapseChat}
             >
-              <span className="chat-minimize-icon" aria-hidden="true" />
+              <Minus size={19} aria-hidden="true" />
             </button>
           </div>
         </header>
-        <div className="chat-layout">
+        <div className="chat-layout" data-details={detailsOpen}>
           <section className="chat-main-column">
-            <section className="chat-history-surface" aria-label="聊天记录">
+            {!detailsOpen ? <ChatNotices workspace={runtime.workspace} /> : null}
+            <div className="chat-history-surface">
               <ChatMessageList
                 state={runtime.state}
+                searchQuery={search.query}
+                currentMatchId={search.currentId}
+                welcome={
+                  <ChatWelcome
+                    status={companionStatus}
+                    micUnavailable={micUnavailable}
+                    onStart={canStart ? draftCheckIn : undefined}
+                  />
+                }
                 companionAvatarUrl={companionAvatarUrl}
                 userAvatarUrl={userAvatarUrl}
                 isThinking={runtime.voiceState === "thinking"}
@@ -561,67 +628,84 @@ function ChatReadyApp() {
                 onRetryTurnSubmission={runtime.retryTurnSubmission}
                 onOpenOutputPath={openPathInFolder}
               />
-              {chatBridge?.runtime?.controlGateway?.httpBaseUrl ? (
-                <MemorySuggestion
-                  baseUrl={chatBridge.runtime.controlGateway.httpBaseUrl}
-                  refreshKey={runtime.state.companionName + "/" + (runtime.state.messages.at(-1)?.id ?? "")}
+              <div className="chat-context">
+                {showAdjustment && chatBridge?.runtime?.controlGateway?.httpBaseUrl ? (
+                  <ReminderAdjustmentCard
+                    baseUrl={chatBridge.runtime.controlGateway.httpBaseUrl}
+                    snapshot={runtime.workspace.reminderSnapshot}
+                  />
+                ) : null}
+                {chatBridge?.runtime?.controlGateway?.httpBaseUrl ? (
+                  <MemorySuggestion
+                    baseUrl={chatBridge.runtime.controlGateway.httpBaseUrl}
+                    refreshKey={runtime.state.companionName + "/" + (runtime.state.messages.at(-1)?.id ?? "")}
+                    quiet={holdSuggestions || showAdjustment}
+                    allowCare={
+                      chatModeHydrated && chatMode === "expanded" && !composerDraft && !assistantOutputError &&
+                      !hasStagedMaterials && !isDragActive && !visibleFailureReport && !runtime.textSubmitError &&
+                      runtime.workspace.activitySnapshot.active.length === 0 &&
+                      !runtime.workspace.reminderSnapshot.active.some(item => item.state === "ringing") &&
+                      runtime.state.messages.some(message => message.role === "user" && (!message.kind || message.kind === "text"))
+                    }
+                    onChat={draftCheckIn}
+                  />
+                ) : null}
+                <MaterialShelf
+                  pool={runtime.materialContext}
+                  removeMaterialItem={runtime.removeMaterialItem}
+                  getMaterialThumbnail={chatBridge?.getMaterialThumbnail}
+                  onMaterialRemoved={materialFeedback.clear}
                 />
-              ) : null}
-              <MaterialShelf
-                pool={runtime.materialContext}
-                removeMaterialItem={runtime.removeMaterialItem}
-                getMaterialThumbnail={chatBridge?.getMaterialThumbnail}
-                onMaterialRemoved={materialFeedback.clear}
-              />
-              <RecentMaterialShelf
-                materials={runtime.materialContext?.recent_materials ?? []}
-                refresh={runtime.refreshMaterialContext}
-                forget={runtime.forgetRecentMaterial}
-                onOpenPath={chatBridge?.showItemInFolder ? openPathInFolder : undefined}
-              />
-              {visibleFailureReport ? (
-                <MaterialFailureReportCard
-                  report={visibleFailureReport}
-                  onDismiss={dismissFailureReport}
+                <RecentMaterialShelf
+                  materials={runtime.materialContext?.recent_materials ?? []}
+                  refresh={runtime.refreshMaterialContext}
+                  forget={runtime.forgetRecentMaterial}
+                  onOpenPath={chatBridge?.showItemInFolder ? openPathInFolder : undefined}
                 />
-              ) : null}
-              {runtime.materialMutationError ? (
-                <div className="chat-material-feedback" data-kind="warning" role="status">
-                  <span>{runtime.materialMutationError}</span>
-                  {runtime.clearMaterialMutationError ? (
-                    <button
-                      type="button"
-                      className="chat-material-feedback-dismiss"
-                      aria-label="关闭材料错误提示"
-                      title="关闭"
-                      onClick={runtime.clearMaterialMutationError}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-              {materialFeedback.feedback ? (
-                <div
-                  className="chat-material-feedback"
-                  data-kind={materialFeedback.feedback.kind}
-                  role="status"
-                >
-                  <span>{materialFeedback.feedback.text}</span>
-                  {materialFeedback.feedback.kind !== "progress" ? (
-                    <button
-                      type="button"
-                      className="chat-material-feedback-dismiss"
-                      aria-label="关闭材料提示"
-                      title="关闭"
-                      onClick={materialFeedback.clear}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-            </section>
+                {visibleFailureReport ? (
+                  <MaterialFailureReportCard
+                    report={visibleFailureReport}
+                    onDismiss={dismissFailureReport}
+                  />
+                ) : null}
+                {runtime.materialMutationError ? (
+                  <div className="chat-material-feedback" data-kind="warning" role="status">
+                    <span>{runtime.materialMutationError}</span>
+                    {runtime.clearMaterialMutationError ? (
+                      <button
+                        type="button"
+                        className="chat-material-feedback-dismiss"
+                        aria-label="关闭材料错误提示"
+                        title="关闭"
+                        onClick={runtime.clearMaterialMutationError}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {materialFeedback.feedback ? (
+                  <div
+                    className="chat-material-feedback"
+                    data-kind={materialFeedback.feedback.kind}
+                    role="status"
+                  >
+                    <span>{materialFeedback.feedback.text}</span>
+                    {materialFeedback.feedback.kind !== "progress" ? (
+                      <button
+                        type="button"
+                        className="chat-material-feedback-dismiss"
+                        aria-label="关闭材料提示"
+                        title="关闭"
+                        onClick={materialFeedback.clear}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            </div>
             {runtime.liveTranscript ? (
               <div className="chat-live-transcript" role="status" aria-live="polite">
                 <span>实时转写</span>
@@ -630,6 +714,7 @@ function ChatReadyApp() {
             ) : null}
             <section className="chat-composer-surface" aria-label="聊天输入区">
               <ChatComposer
+                inputRef={composerRef}
                 errorMessage={assistantOutputError ?? runtime.textSubmitError}
                 isSubmissionDisabled={assistantOutputError !== null}
                 hasStagedMaterials={hasStagedMaterials}
@@ -653,6 +738,9 @@ function ChatReadyApp() {
             </section>
           </section>
           <ChatStatusRail
+            hidden={!detailsOpen}
+            micUnavailable={micUnavailable}
+            onOpenSettings={chatBridge?.openConsole ? () => chatBridge.openConsole?.({ section: "settings" }) : undefined}
             companionName={runtime.state.companionName}
             voiceState={runtime.voiceState}
             companionStatus={companionStatus}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AudioLines, File, FileText, Film, Folder, Globe, Image, LoaderCircle, X, type LucideIcon } from "lucide-react";
 import { buildMaterialShelfView } from "./materialSummary";
 import type { MaterialKind, MaterialContextSnapshot, MaterialShelfItemView } from "./materialTypes";
 
@@ -127,7 +128,9 @@ export function MaterialShelf({ pool, removeMaterialItem, getMaterialThumbnail, 
                 }
               }}
             >
-              {deletingMaterialIds.has(item.materialId) ? "…" : "×"}
+              {deletingMaterialIds.has(item.materialId)
+                ? <LoaderCircle className="chat-spin" size={14} aria-hidden="true" />
+                : <X size={14} aria-hidden="true" />}
             </button>
           </li>
         ))}
@@ -141,37 +144,25 @@ function MaterialThumbnail({ item }: { item: MaterialShelfItemView }) {
     return <img src={item.thumbnailDataUrl} alt="" draggable={false} />;
   }
 
-  return <div className="material-shelf-fallback" aria-hidden="true">{fallbackLabel(item)}</div>;
+  const [Icon, label] = item.mediaClass === "audio" ? [AudioLines, "音频"] as const
+    : item.mediaClass === "video" ? [Film, "视频"] as const
+      : materialIcons[item.kind];
+  return (
+    <div className="material-shelf-fallback" role="img" aria-label={label}>
+      <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+    </div>
+  );
 }
 
-function fallbackLabel(item: MaterialShelfItemView): string {
-  if (item.mediaClass === "audio") {
-    return "音";
-  }
-
-  if (item.mediaClass === "video") {
-    return "视";
-  }
-
-  const kind: MaterialKind = item.kind;
-  if (kind === "dragged_folder") {
-    return "夹";
-  }
-
-  if (kind === "clipboard_text" || kind === "selected_text") {
-    return "文";
-  }
-
-  if (kind === "selected_web") {
-    return "网";
-  }
-
-  if (kind === "clipboard_image" || kind === "selected_image") {
-    return "图";
-  }
-
-  return "件";
-}
+const materialIcons: Record<MaterialKind, [LucideIcon, string]> = {
+  dragged_file: [File, "文件"],
+  dragged_folder: [Folder, "文件夹"],
+  clipboard_text: [FileText, "文本"],
+  selected_text: [FileText, "文本"],
+  selected_web: [Globe, "网页"],
+  clipboard_image: [Image, "图片"],
+  selected_image: [Image, "图片"]
+};
 
 function buildThumbnailCacheKey(materialId: string, path: string | null): string {
   return `${materialId}:${path ?? ""}`;

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from companion.llm.chat_client import ChatCompletionsClient
 from companion.llm.client_protocol import LlmClientProtocol
 from companion.llm.config import (
+    LLM_SDK_MAX_RETRIES,
     LlmRuntimeConfig,
     LlmSettings,
     LlmSettingsValidationError,
@@ -58,7 +59,7 @@ class LlmClientFactory:
     """
 
     settings: LlmSettings
-    prompt_audit_recorder: PromptAuditRecorder
+    prompt_audit_recorder: PromptAuditRecorder | None
 
     def client(self, role_id: str) -> LlmClientProtocol:
         """创建一个已完成 Adapter 和 Output Policy 注入的客户端。
@@ -88,11 +89,15 @@ class LlmClientFactory:
         integration_id: str,
         *,
         purpose: str,
+        timeout_s: float | None = None,
+        max_retries: int = LLM_SDK_MAX_RETRIES,
     ) -> LlmClientProtocol:
         """为不参与职责候选的已验证内部依赖创建客户端。
 
         Args:
             integration_id: 已在静态注册表登记的接入规格编号。
+            timeout_s: 本次独立调用的超时秒数。
+            max_retries: SDK 内部重试次数。
             purpose: 日志中区分内部调用用途的稳定名称。
 
         Returns:
@@ -123,11 +128,13 @@ class LlmClientFactory:
             model=integration.model,
             base_url=credential.base_url,
             api_key=credential.api_key,
+            timeout_s=timeout_s,
         )
         return self._build_client(
             integration=integration,
             runtime_config=runtime_config,
             role_name=normalized_purpose,
+            max_retries=max_retries,
         )
 
     def _build_client(
@@ -136,6 +143,7 @@ class LlmClientFactory:
         integration: ModelIntegrationSpec,
         runtime_config: LlmRuntimeConfig,
         role_name: str,
+        max_retries: int = LLM_SDK_MAX_RETRIES,
     ) -> LlmClientProtocol:
         """把已解析接入规格装配成统一 Chat 客户端。
 
@@ -167,6 +175,7 @@ class LlmClientFactory:
             output_policy=output_policy,
             role_name=role_name,
             prompt_audit_recorder=self.prompt_audit_recorder,
+            max_retries=max_retries,
         )
 
 

@@ -52,7 +52,7 @@ def build_speaker_verification_runtime_config(
     provider: str | None = None,
     num_threads: int | None = None,
 ) -> SpeakerVerificationRuntimeConfig:
-    """构建仓库内说话人确认运行时配置。"""
+    """从后端模型和用户录音构建说话人确认运行时配置。"""
 
     asset_paths = resolve_local_audio_asset_paths()
     speaker_verification_config = (
@@ -62,9 +62,14 @@ def build_speaker_verification_runtime_config(
     )
     if settings is not None:
         raw_model_path = Path(settings.speaker_verification_model_path)
-        raw_whitelist = tuple(
-            Path(p) for p in settings.speaker_whitelist_audio_paths
+        # 与 BroadcastHub 的录音仓储保持一致。只解析上级目录，避免跟随被重定向的样本目录。
+        sample_dir = Path(settings.bootstrap_db_path).parent.resolve() / "speaker_verification_samples"
+        whitelist_paths = tuple(
+            Path(p).expanduser().resolve() for p in settings.speaker_whitelist_audio_paths
         )
+        for path in whitelist_paths:
+            if path.parent != sample_dir or path.suffix.lower() != ".wav":
+                raise ValueError(f"说话人白名单仅接受录音目录中的 WAV 文件：{path}")
         resolved_provider = provider or (
             speaker_verification_config.provider if speaker_verification_config is not None else "cpu"
         )
@@ -79,7 +84,7 @@ def build_speaker_verification_runtime_config(
         )
     else:
         raw_model_path = asset_paths.ckpt_dir / SPEAKER_VERIFICATION_MODEL_NAME
-        raw_whitelist = ()
+        whitelist_paths = ()
         resolved_provider = provider or (
             speaker_verification_config.provider if speaker_verification_config is not None else "cpu"
         )
@@ -94,10 +99,6 @@ def build_speaker_verification_runtime_config(
         )
 
     model_path = _resolve_repo_local_path(raw_model_path, repo_root=asset_paths.repo_root)
-    whitelist_paths = tuple(
-        _resolve_repo_local_path(p, repo_root=asset_paths.repo_root)
-        for p in raw_whitelist
-    )
     return SpeakerVerificationRuntimeConfig(
         model_path=model_path,
         whitelist_audio_paths=whitelist_paths,

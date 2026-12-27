@@ -2,10 +2,10 @@
   display: grid;
   gap: 8px;
   flex: 0 0 auto;
-  margin: 0 18px 10px;
-  border-top: 1px solid rgba(44, 69, 80, 0.1);
+  margin: 0 0 10px;
+  border-top: 1px solid var(--chat-stroke);
   padding-top: 8px;
-  color: #27343b;
+  color: var(--chat-ink);
 }
 
 .recent-material-shelf-header {
@@ -35,7 +35,7 @@
 
 .recent-material-shelf-chevron {
   flex: 0 0 auto;
-  color: #6c787f;
+  color: var(--chat-muted);
   transition: transform 140ms ease;
 }
 
@@ -50,7 +50,7 @@
 }
 
 .recent-material-shelf-count {
-  color: #6c787f;
+  color: var(--chat-muted);
   font-size: 11px;
 }
 
@@ -58,8 +58,8 @@
   border-radius: 999px;
   padding: 1px 6px;
   background: rgba(195, 76, 61, 0.12);
-  color: #a14f41;
-  font-size: 10px;
+  color: var(--chat-error);
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -69,14 +69,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid rgba(49, 83, 97, 0.16);
+  border: 1px solid var(--chat-edge);
   border-radius: 5px;
   padding: 3px 8px;
-  background: rgba(255, 255, 255, 0.68);
-  color: #52616a;
+  background: var(--chat-paper);
+  color: var(--chat-mid);
   cursor: pointer;
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .recent-material-forget.is-confirm {
@@ -107,10 +107,10 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 10px;
-  border: 1px solid rgba(45, 71, 82, 0.1);
+  border: 1px solid var(--chat-stroke);
   border-radius: 6px;
   padding: 7px 8px;
-  background: rgba(255, 255, 255, 0.48);
+  background: var(--chat-paper);
 }
 
 .recent-material-main {
@@ -130,13 +130,13 @@
 
 .recent-material-meta {
   flex: 0 0 auto;
-  color: #54705f;
-  font-size: 10px;
+  color: var(--chat-success);
+  font-size: 11px;
   white-space: nowrap;
 }
 
 .recent-material-item:not([data-status="available"]) .recent-material-meta {
-  color: #a14f41;
+  color: var(--chat-error);
 }
 
 .recent-material-forget {
@@ -146,8 +146,8 @@
 .recent-material-path {
   grid-column: 1 / -1;
   min-width: 0;
-  color: #6c787f;
-  font-size: 10px;
+  color: var(--chat-muted);
+  font-size: 11px;
 }
 
 .recent-material-path summary {
@@ -160,7 +160,7 @@
   display: block;
   margin-top: 4px;
   overflow: hidden;
-  color: #52616a;
+  color: var(--chat-mid);
   font-family: "Cascadia Mono", "Microsoft YaHei", monospace;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -175,10 +175,10 @@
 }
 
 .recent-material-path-feedback {
-  color: #276176;
-  font-size: 10px;
+  color: var(--chat-accent);
+  font-size: 11px;
 }
 
 .recent-material-path-feedback[data-kind="failed"] {
-  color: #a54535;
+  color: var(--chat-error);
 }

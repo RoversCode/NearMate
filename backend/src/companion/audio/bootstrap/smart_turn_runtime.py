@@ -127,6 +127,10 @@ def create_onnx_session(config: SmartTurnRuntimeConfig):
     if sys.platform == "darwin":
         session_options.intra_op_num_threads = 4
         session_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        # Mac 常规路径走 Metal，原图只在阈值复核、接话回退或 Metal 不可用时执行。
+        # 让一次计算的工作缓冲随调用释放，不长期保留第二套内存池。
+        session_options.enable_cpu_mem_arena = False
+        session_options.enable_mem_pattern = False
     session_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     return ort.InferenceSession(
         str(config.model_path),

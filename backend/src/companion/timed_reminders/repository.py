@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from threading import RLock
 from uuid import uuid4
 
-from companion.timed_reminders.models import TimedReminder, TimedReminderSnapshot
+from companion.timed_reminders.models import ReminderAdjustment, TimedReminder, TimedReminderSnapshot
 
 
 MAX_ACTIVE_TIMED_REMINDERS = 5
@@ -74,6 +74,7 @@ class TimedReminderRepository:
         self._records: dict[str, TimedReminder] = {}
         self._terminal_order: list[str] = []
         self._revision = 0
+        self._adjustment: ReminderAdjustment | None = None
         self._lock = RLock()
 
     def create(
@@ -82,6 +83,8 @@ class TimedReminderRepository:
         content: str,
         trigger_at: datetime,
         now: datetime,
+        event_at: datetime | None = None,
+        countdown: bool = False,
     ) -> TimedReminder:
         """创建一条尚未到点的一次性提醒。
 
@@ -102,6 +105,10 @@ class TimedReminderRepository:
         normalized_content = _validate_content(content)
         normalized_now = _require_aware_datetime(now, field_name="now")
         normalized_trigger_at = _validate_future_trigger(trigger_at, normalized_now)
+        if event_at is not None:
+            event_at = _require_aware_datetime(event_at, field_name="event_at")
+            if countdown or event_at < normalized_trigger_at:
+                raise InvalidTimedReminder("事件时间不能早于提醒时间，也不能用于倒计时")
         with self._lock:
             if len(self._active_records_locked()) >= self._max_active:
                 raise TimedReminderCapacityReached("当前最多同时保留五条定时提醒")
@@ -115,6 +122,8 @@ class TimedReminderRepository:
                 state="scheduled",
                 trigger_at=normalized_trigger_at,
                 created_at=normalized_now,
+                event_at=event_at,
+                countdown=countdown,
                 updated_at=normalized_now,
             )
             self._records[reminder_id] = reminder
@@ -173,6 +182,13 @@ class TimedReminderRepository:
                 content=next_content,
                 trigger_at=next_trigger_at,
                 updated_at=normalized_now,
+                event_at=(
+                    current.event_at
+                    if next_content == current.content
+                    and current.event_at
+                    and next_trigger_at <= current.event_at
+                    else None
+                ),
             )
             self._records[normalized_id] = updated
             self._revision += 1
@@ -410,6 +426,103 @@ class TimedReminderRepository:
                 self._revision += 1
             return tuple(dismissed)
 
+    def offer_adjustment(
+        self,
+        snapshot: TimedReminderSnapshot,
+        original: TimedReminder,
+        *,
+        event_at: datetime,
+        new_event_at: datetime,
+        now: datetime,
+    ) -> ReminderAdjustment | None:
+        """模型只能建议新事件时间。提前量、有效期和重复检查全部在本机计算。"""
+        current = _require_aware_datetime(now, field_name="now")
+        event_at = _require_aware_datetime(event_at, field_name="event_at")
+        new_event_at = _require_aware_datetime(new_event_at, field_name="new_event_at")
+        if (
+            original.state != "scheduled"
+            or original.countdown
+            or original.trigger_at <= current
+            or (original.event_at and original.event_at != event_at)
+            or event_at < original.trigger_at
+            or new_event_at == event_at
+            or new_event_at <= current
+            or new_event_at - current <= event_at - original.trigger_at
+        ):
+            return None
+        trigger = new_event_at - (event_at - original.trigger_at)
+        with self._lock:
+            if (
+                snapshot.runtime_id != self._runtime_id
+                or snapshot.revision != self._revision
+                or self._records.get(original.reminder_id) is not original
+            ):
+                return None
+            try:
+                self._reject_duplicate_locked(
+                    original.content, trigger, excluded_reminder_id=original.reminder_id
+                )
+            except DuplicateTimedReminder:
+                return None
+            self._adjustment = ReminderAdjustment(str(uuid4()), original, event_at, new_event_at, trigger)
+            self._revision += 1
+            return self._adjustment
+
+    def _current_adjustment(self) -> ReminderAdjustment | None:
+        # Records are immutable. Even a manual edit back to the same value invalidates an old choice.
+        item = self._adjustment
+        if item and self._records.get(item.original.reminder_id) is not item.original:
+            self._adjustment = None
+        elif item:
+            try:
+                self._reject_duplicate_locked(
+                    item.original.content,
+                    item.new_trigger_at,
+                    excluded_reminder_id=item.original.reminder_id,
+                )
+            except DuplicateTimedReminder:
+                self._adjustment = None
+        return self._adjustment
+
+    def expire_adjustment(self, now: datetime) -> bool:
+        """If the proposed earlier alarm would be late, drop only the question."""
+        with self._lock:
+            item = self._current_adjustment()
+            return bool(item and item.new_trigger_at <= now and self.withdraw_adjustment())
+
+    def withdraw_adjustment(self) -> bool:
+        with self._lock:
+            if not self._current_adjustment():
+                return False
+            self._adjustment = None
+            self._revision += 1
+            return True
+
+    def decide_adjustment(self, id: str, *, accept: bool, now: datetime) -> TimedReminder | None:
+        """在同一事务内校验具体建议、原记录、两处时间和冲突。拒绝时不改提醒。"""
+        current = _require_aware_datetime(now, field_name="now")
+        with self._lock:
+            item = self._current_adjustment()
+            if item is None or item.id != id or type(accept) is not bool:
+                raise TimedReminderStateConflict("建议已失效，未修改提醒。")
+            if not accept:
+                self.withdraw_adjustment()
+                return None
+            original = item.original
+            if min(original.trigger_at, item.new_trigger_at) <= current:
+                self.withdraw_adjustment()
+                raise TimedReminderStateConflict("提醒时间已过，未修改提醒。")
+            self._reject_duplicate_locked(
+                original.content, item.new_trigger_at, excluded_reminder_id=original.reminder_id
+            )
+            updated = replace(
+                original, trigger_at=item.new_trigger_at, event_at=item.new_event_at, updated_at=current
+            )
+            self._records[original.reminder_id] = updated
+            self._adjustment = None
+            self._revision += 1
+            return updated
+
     def snapshot(self) -> TimedReminderSnapshot:
         """读取当前完整权威快照。
 
@@ -430,6 +543,7 @@ class TimedReminderRepository:
                 revision=self._revision,
                 active=tuple(active),
                 recent=tuple(recent),
+                adjustment=self._current_adjustment(),
             )
 
     def next_wake_at(self, checked_at: datetime) -> datetime | None:
@@ -445,6 +559,8 @@ class TimedReminderRepository:
         normalized_checked_at = _require_aware_datetime(checked_at, field_name="checked_at")
         with self._lock:
             candidates = []
+            if item := self._current_adjustment():
+                candidates.append(item.new_trigger_at)
             for reminder in self._records.values():
                 if reminder.state == "scheduled":
                     candidates.append(reminder.trigger_at)

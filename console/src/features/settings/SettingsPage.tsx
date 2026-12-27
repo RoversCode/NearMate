@@ -5,8 +5,10 @@ import { ShortcutSettingsPanel } from "./ShortcutSettingsPanel";
 import { UserProfileSettingsForm } from "./UserProfileSettingsForm";
 import { PersonalMemoryPanel } from "./PersonalMemoryPanel";
 
+import { TtsSetupPanel } from "../bootstrap/TtsSetupPanel";
 import { ServiceKeysPanel } from "../bootstrap/ServiceKeysPanel";
 import { LlmConfigPanel } from "../llm/LlmConfigPanel";
+import { TurnDetectionPanel } from "./TurnDetectionPanel";
 import { AudioDeviceSettingsPanel } from "./AudioDeviceSettingsPanel";
 import { BackgroundAgentSettingsPanel } from "./BackgroundAgentSettingsPanel";
 import { SpeakerVerificationSettingsForm } from "./SpeakerVerificationSettingsForm";
@@ -33,6 +35,8 @@ type SettingsPageProps = {
   saveErrorMessage: string | null;
   audioDeviceApplyResult: AudioDeviceApplyResult | null;
   bootstrapStatus: BootstrapStatus;
+  onBootstrapStatusChange?: (status: BootstrapStatus) => void;
+  onVoiceSwitchChange?: (active: boolean) => void;
   connectionState?: ControlConnectionState;
   llmConfig: LlmConfig | null;
   supportedLlmModels: SupportedLlmModelsResponse | null;
@@ -100,6 +104,8 @@ export function SettingsPage({
   saveErrorMessage,
   audioDeviceApplyResult,
   bootstrapStatus,
+  onBootstrapStatusChange,
+  onVoiceSwitchChange,
   connectionState = "connected",
   llmConfig,
   supportedLlmModels,
@@ -123,7 +129,9 @@ export function SettingsPage({
   onQWeatherSubmit,
   onQWeatherDelete
 }: SettingsPageProps): JSX.Element {
-  const [activeCategory, setActiveCategory] = useState("general");
+  const [selectedCategory, setActiveCategory] = useState("general");
+  const voiceOnly = Boolean(onVoiceSwitchChange && !bootstrapStatus.is_initialized);
+  const activeCategory = voiceOnly ? "voice" : selectedCategory;
   const [dirtyMap, setDirtyMap] = useState<Record<DirtySource, boolean>>({
     audio: false,
     toolWaiting: false,
@@ -202,7 +210,7 @@ export function SettingsPage({
   return (
     <section className="space-y-6">
       <PageHeader title="设置" description="让 NearMate 适合你的工作习惯。" />
-      <div aria-label="设置分类" className="settings-tabs" role="tablist">
+      <div aria-label="设置分类" className="settings-tabs" role="tablist" hidden={voiceOnly}>
         {settingsCategories.map(({ id, label, icon: Icon }, index) => {
           const isCategoryDirty = Boolean(dirtyByCategory[id]);
           return (
@@ -273,24 +281,37 @@ export function SettingsPage({
       </div>
 
       <div aria-labelledby="settings-tab-voice" className="settings-panel" hidden={activeCategory !== "voice"} id="settings-panel-voice" role="tabpanel" tabIndex={0}>
-        <AudioDeviceSettingsPanel
-          applyResult={audioDeviceApplyResult}
-          baseUrl={baseUrl}
-          connectionState={connectionState}
-          onDirtyChange={handleAudioDirtyChange}
-          onSaved={(nextSettings) => {
-            onLocalSettingsChange?.(nextSettings);
-          }}
-          settings={settings}
-        />
+        {activeCategory === "voice" && onBootstrapStatusChange ? (
+          <TtsSetupPanel
+            baseUrl={baseUrl}
+            status={bootstrapStatus}
+            onStatusChange={onBootstrapStatusChange}
+            onVoiceSwitchChange={onVoiceSwitchChange}
+            versionsOnly
+          />
+        ) : null}
+        {/* 暂停语音时隐藏其他设置，保留未保存的设备草稿。 */}
+        <div className="space-y-5" hidden={voiceOnly}>
+          {!voiceOnly && activeCategory === "voice" && <TurnDetectionPanel baseUrl={baseUrl} />}
+          <AudioDeviceSettingsPanel
+            applyResult={audioDeviceApplyResult}
+            baseUrl={baseUrl}
+            connectionState={connectionState}
+            onDirtyChange={handleAudioDirtyChange}
+            onSaved={(nextSettings) => {
+              onLocalSettingsChange?.(nextSettings);
+            }}
+            settings={settings}
+          />
 
-        <SpeakerVerificationSettingsForm
-          baseUrl={baseUrl}
-          isSavingSettings={isSaving}
-          onSettingsSnapshotRefresh={onSettingsSnapshotRefresh}
-        />
+          <SpeakerVerificationSettingsForm
+            baseUrl={baseUrl}
+            isSavingSettings={isSaving}
+            onSettingsSnapshotRefresh={onSettingsSnapshotRefresh}
+          />
 
-        <ToolWaitingPolicyPanel baseUrl={baseUrl} onDirtyChange={handleToolWaitingDirtyChange} />
+          <ToolWaitingPolicyPanel baseUrl={baseUrl} onDirtyChange={handleToolWaitingDirtyChange} />
+        </div>
       </div>
 
       <div aria-labelledby="settings-tab-services" className="settings-panel" hidden={activeCategory !== "services"} id="settings-panel-services" role="tabpanel" tabIndex={0}>

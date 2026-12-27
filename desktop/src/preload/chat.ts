@@ -41,6 +41,17 @@ contextBridge.exposeInMainWorld("companionChat", {
   getChatMode(): Promise<"collapsed" | "expanded" | null> {
     return ipcRenderer.invoke("chat:get-mode");
   },
+  async getMicrophoneAvailable(): Promise<boolean | null> {
+    const value: unknown = await ipcRenderer.invoke("chat:microphone-available");
+    return typeof value === "boolean" ? value : null;
+  },
+  onMicrophoneAvailability(listener: (available: boolean) => void): () => void {
+    const onChange = (_event: unknown, value: unknown) => {
+      if (typeof value === "boolean") listener(value);
+    };
+    ipcRenderer.on("chat:microphone-availability", onChange);
+    return () => ipcRenderer.removeListener("chat:microphone-availability", onChange);
+  },
   /**
    * 主进程可以请求聊天 renderer 回到隐藏态或展开态。
    * 这条链路只读订阅主进程事件，不允许 renderer 借此获得 ipcRenderer。

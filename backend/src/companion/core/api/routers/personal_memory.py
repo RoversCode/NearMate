@@ -29,6 +29,15 @@ def _snapshot(
         if change:
             if change.card_id != card.card_id:
                 raise MemoryConflict
+            if change.action == "check_in":
+                if not pending_only:
+                    raise MemoryInputError("请在聊天窗口查看。")
+                offer = memory.claim_care(card.card_id, change.revision)
+                return {
+                    **memory.snapshot(card.card_id, pending_only=True),
+                    "card_name": card.name,
+                    "care": offer,
+                }
             memory.change(
                 card.card_id,
                 change.revision,
@@ -36,6 +45,7 @@ def _snapshot(
                 id=change.id,
                 text=change.text,
                 enabled=change.enabled,
+                details=change.details,
             )
         return {**memory.snapshot(card.card_id, pending_only=pending_only), "card_name": card.name}
     except MemoryInputError as exc:
@@ -47,12 +57,17 @@ def _snapshot(
 
 
 @router.get("")
-def list_memory(dependencies: PersonalMemoryDependency, response: Response, pending_only: bool = False) -> dict:
+def list_memory(
+    dependencies: PersonalMemoryDependency, response: Response, pending_only: bool = False
+) -> dict:
     return _snapshot(dependencies, response, pending_only)
 
 
 @router.post("")
 def change_memory(
-    change: MemoryChange, dependencies: PersonalMemoryDependency, response: Response, pending_only: bool = False
+    change: MemoryChange,
+    dependencies: PersonalMemoryDependency,
+    response: Response,
+    pending_only: bool = False,
 ) -> dict:
     return _snapshot(dependencies, response, pending_only, change)

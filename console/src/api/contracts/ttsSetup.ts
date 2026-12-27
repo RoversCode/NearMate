@@ -81,6 +81,7 @@ export function parseTtsModelCatalog(value: unknown): TtsModelCatalog {
       typeof model.verification_status === "string" && typeof model.download_available === "boolean")) throw new Error("语音模型目录响应无效");
   const models = (item.models as TtsModelDescriptor[]).map(model => {
     if ((model.local_state !== undefined && !["unknown", "not_downloaded", "incomplete", "downloaded", "unavailable"].includes(model.local_state)) ||
+        (model.is_default !== undefined && typeof model.is_default !== "boolean") ||
         (model.apple_upgrade !== undefined && typeof model.apple_upgrade !== "boolean") ||
         (model.is_current !== undefined && typeof model.is_current !== "boolean") ||
         (model.integrity_status !== undefined && !["verified", "not_verified"].includes(model.integrity_status)) ||

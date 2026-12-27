@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 
 import { act } from "react";
+import { fireEvent, within } from "@testing-library/react";
 import { createRoot } from "react-dom/client";
+import { snapshot } from "../components/adjustmentFixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaterialContextSnapshot } from "../materials/materialTypes";
 import type { ChatMaterialFeedback } from "./chatMaterialFeedback";
@@ -37,6 +39,8 @@ describe("ChatApp", () => {
     root = createRoot(container);
     useBootstrapStatusMock.mockReset();
     useChatRuntimeMock.mockReset();
+    // 未准备记忆快照的壳层测试不能向正在运行的本机服务发请求。
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
     chatModeRequestListener = null;
     backgroundInteractionFocusListener = null;
     removeChatModeRequestListener = vi.fn();
@@ -53,7 +57,7 @@ describe("ChatApp", () => {
       startChatDrag: vi.fn(),
       moveChatDrag: vi.fn(),
       endChatDrag: vi.fn(),
-      getChatMode: vi.fn(async () => "expanded" as const),
+      getChatMode: vi.fn(async () => null),
       onChatModeRequested: vi.fn((listener: (mode: "collapsed" | "expanded") => void) => {
         chatModeRequestListener = listener;
         return removeChatModeRequestListener;
@@ -73,26 +77,215 @@ describe("ChatApp", () => {
       root.unmount();
     });
     container.remove();
+    vi.unstubAllGlobals();
     delete (window as Window & { companionChat?: unknown }).companionChat;
   });
 
-  it("聊天记录为空时展示克制空态，不读取历史记录", () => {
+  it("默认同时显示对话和右侧的语音、任务、提醒、余额、技能，只有手动切换才隐藏状态栏", () => {
     renderReadyChat();
+    const view = within(container);
+    const rail = view.getByRole("complementary", { name: "当前状态" });
+    const toggle = view.getByRole("button", { name: "陪伴状态栏" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(view.getAllByText("等待唤醒")).toHaveLength(1);
+    for (const label of ["等待唤醒", "陪伴状态", "进行中的任务", "提醒", "模型账户余额", "已启用技能"]) {
+      expect(within(rail).getByText(label)).toBeTruthy();
+    }
+    const editor = view.getByRole<HTMLTextAreaElement>("textbox", { name: "输入消息" });
+    fireEvent.input(editor, { target: { value: "记一下" } });
+    fireEvent.keyDown(editor, { key: "Escape" });
+    expect(rail.hidden).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(view.queryByRole("complementary")).toBeNull();
+    expect(view.getByText("等待唤醒")).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(rail.hidden).toBe(false);
+    expect(editor.value).toBe("记一下");
+  });
 
-    expect(container.textContent).toContain("还没有聊天记录");
-    expect(container.textContent).toContain("NearMate");
-    expect(container.textContent).toContain("火花");
-    expect(container.textContent).toContain("你的桌面陪伴");
-    expect(container.textContent).toContain("等待唤醒");
+  it("切换语音状态时即时更新右栏，收起聊天再展开后状态仍与消息并排", () => {
+    renderReadyChat();
+    const view = within(container);
+    renderReadyChat({
+      voiceState: "listening", liveTranscript: "我在试一下语音",
+      companionStatus: { state: "listening", label: "正在听", description: "继续就好。",
+        wakeMode: "followup", wakeLabel: "无需再唤醒", manualToggleRevision: null }
+    });
+    const rail = within(view.getByRole("complementary", { name: "当前状态" }));
+    expect(rail.getByText("正在听")).toBeTruthy();
+    expect(rail.getByText("无需再唤醒")).toBeTruthy();
+    expect(view.getByText("我在试一下语音")).toBeTruthy();
+    act(() => chatModeRequestListener?.("collapsed"));
+    act(() => chatModeRequestListener?.("expanded"));
+    expect(view.getByRole("complementary").textContent).toContain("正在听");
+  });
+
+  it("麦克风断开后不再提示语音唤醒，保留文字输入，重连后自动恢复正确状态", async () => {
+    const openConsole = vi.fn();
+    const unsubscribe = vi.fn();
+    let notify!: (ready: boolean) => void;
+    let snapshot!: (ready: boolean) => void;
+    const initial = new Promise<boolean>(resolve => { snapshot = resolve; });
+    Object.assign(window.companionChat!, {
+      openConsole,
+      getMicrophoneAvailable: () => initial,
+      onMicrophoneAvailability: (listener: typeof notify) => { notify = listener; return unsubscribe; }
+    });
+    const { submitText } = renderReadyChat();
+    const view = within(container);
+    act(() => notify(false));
+    await act(async () => snapshot(true));
+    expect(view.queryByText("等待唤醒")).toBeNull();
+    expect(container.textContent).not.toContain("叫我一声");
+    expect(view.getByText("麦克风未连接")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "检查语音设置" }));
+    expect(openConsole).toHaveBeenCalledWith({ section: "settings" });
+    fireEvent.click(view.getByRole("button", { name: "陪伴状态栏" }));
+    expect(view.getByText("麦克风未连接")).toBeTruthy();
+    const editor = view.getByRole("textbox", { name: "输入消息" });
+    fireEvent.input(editor, { target: { value: "还能发文字" } });
+    await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
+    expect(submitText).toHaveBeenCalledWith("还能发文字");
+    act(() => notify(true));
+    expect(view.queryByText("麦克风未连接")).toBeNull();
+    expect(view.getByText("等待唤醒")).toBeTruthy();
+    act(() => root.render(null));
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
+  it("开场选项只写入可修改的草稿，已有输入时收起，不自动发送", () => {
+    const { submitText } = renderReadyChat();
+    const view = within(container);
+    const editor = view.getByRole<HTMLTextAreaElement>("textbox", { name: "输入消息" });
+    fireEvent.click(view.getByRole("button", { name: "设个提醒" }));
+    expect(editor.value).toContain("提醒我");
+    expect(document.activeElement).toBe(editor);
+    expect(editor.selectionStart).toBe(editor.value.length);
+    expect(submitText).not.toHaveBeenCalled();
+    fireEvent.input(editor, { target: { value: "我在打字" } });
+    expect(view.queryByRole("button", { name: "设个提醒" })).toBeNull();
+    fireEvent.input(editor, { target: { value: "" } });
+    expect(view.getByRole("button", { name: "设个提醒" })).toBeTruthy();
+    renderReadyChat({ voiceState: "listening", liveTranscript: "先听我说" });
+    expect(view.queryByRole("button", { name: "设个提醒" })).toBeNull();
+    expect(view.getByText("先听我说")).toBeTruthy();
+  });
+
+  it("详情收起时也能查收整批响铃和后台重启提示", () => {
+    const { workspace } = renderReadyChat();
+    const ringing = ["喝水", "项目会"].map((content, index) => ({
+      ...snapshot.active[0], reminder_id: String(index), content, state: "ringing" as const,
+      can_dismiss: true, can_modify: false, can_cancel: false
+    }));
+    const updated = {
+      ...workspace, runtimeRestartMessage: "后台已重启",
+      reminderSnapshot: { ...snapshot, active: ringing, adjustment: undefined }
+    };
+    renderReadyChat({ workspace: updated });
+    const view = within(container);
+    fireEvent.click(view.getByRole("button", { name: "陪伴状态栏" }));
+    expect(view.queryByRole("complementary")).toBeNull();
+    expect(view.getByRole("region", { name: "提醒响铃" }).textContent).toContain("喝水");
+    expect(view.getByRole("region", { name: "提醒响铃" }).textContent).toContain("项目会");
+    expect(view.getByText("后台已重启")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "知道了" }));
+    expect(workspace.requestDismissReminders).toHaveBeenCalledWith(snapshot.runtime_id, ["0", "1"]);
+    fireEvent.click(view.getByRole("button", { name: "陪伴状态栏" }));
+    expect(view.getAllByRole("button", { name: "知道了" })).toHaveLength(1);
+  });
+
+  it("⌘F 从最新消息查找，输入法选词不跳转，Escape 优先退出查找并恢复原草稿焦点", () => {
+    const messages = ["会在湖边开吗？", "晚上去湖边。", "另一个地方"].map((text, index) => ({
+      id: String(index), role: "assistant" as const, senderName: "火花", createdAt: Date.now(), text
+    }));
+    const { submitText } = renderReadyChat({
+      state: { ...emptyTurnSubmissionState, companionName: "火花", messages, draftAssistantText: "还在生成的湖边" }
+    });
+    const view = within(container);
+    const editor = view.getByRole<HTMLTextAreaElement>("textbox", { name: "输入消息" });
+    act(() => editor.focus());
+    fireEvent.input(editor, { target: { value: "明天呢" } });
+    fireEvent.keyDown(editor, { key: "f", metaKey: true });
+    const find = view.getByRole("searchbox", { name: "查找本次对话" });
+    expect(document.activeElement).toBe(find);
+    fireEvent.change(find, { target: { value: "湖边" } });
+    const active = () => container.querySelector('article[aria-current="true"]');
+    expect(active()?.textContent).toContain("晚上去");
+    expect(active()?.querySelector("mark")?.textContent).toBe("湖边");
+    expect(container.querySelectorAll("mark")).toHaveLength(2);
+    fireEvent.keyDown(find, { key: "Enter", isComposing: true });
+    expect(active()?.textContent).toContain("晚上去");
+    fireEvent.keyDown(find, { key: "Enter" });
+    expect(active()?.textContent).toContain("会在");
+    fireEvent.keyDown(find, { key: "Enter", shiftKey: true });
+    expect(active()?.textContent).toContain("晚上去");
+    fireEvent.change(find, { target: { value: "找不到的词" } });
+    expect(view.getByText("无结果")).toBeTruthy();
+    expect(active()).toBeNull();
+    fireEvent.keyDown(find, { key: "Escape" });
+    expect(view.queryByRole("searchbox")).toBeNull();
+    expect(document.activeElement).toBe(editor);
+    expect(editor.value).toBe("明天呢");
+    expect(submitText).not.toHaveBeenCalled();
+    expect(view.getByRole("complementary")).toBeTruthy();
+  });
+
+  it("查找按字面匹配，能在新消息到达时留在选中的消息，长链接仍使用完整原地址", () => {
+    const url = "https://example.org/" + "a".repeat(80) + "?q=Cat+";
+    const openExternalUrl = vi.fn(async () => undefined);
+    window.companionChat!.openExternalUrl = openExternalUrl;
+    const state = {
+      ...emptyTurnSubmissionState, companionName: "火花", draftAssistantText: "",
+      messages: [url, "Cat+狗"].map((text, i) => ({
+        id: String(i), role: "assistant" as const, senderName: "火花", createdAt: Date.now(), text
+      }))
+    };
+    renderReadyChat({ state });
+    const view = within(container);
+    fireEvent.click(view.getByRole("button", { name: "查找消息" }));
+    const find = view.getByRole("searchbox");
+    fireEvent.change(find, { target: { value: "CAT+" } });
+    fireEvent.click(view.getByRole("button", { name: "上一条匹配" }));
+    expect(view.getByRole("link").closest("article")?.getAttribute("aria-current")).toBe("true");
+    renderReadyChat({ state: { ...state, messages: [...state.messages, { ...state.messages[1], id: "new" }] } });
+    expect(view.getByRole("link").closest("article")?.getAttribute("aria-current")).toBe("true");
+    fireEvent.click(view.getByRole("link"));
+    expect(openExternalUrl).toHaveBeenCalledWith(url);
+    fireEvent.change(find, { target: { value: "[.*" } });
+    expect(view.getByText("无结果")).toBeTruthy();
+    fireEvent.click(view.getByRole("button", { name: "关闭查找" }));
+    expect(container.querySelector("mark")).toBeNull();
   });
 
   it("collapsed 是隐藏态，不渲染独立聊天球", async () => {
     const getChatMode = vi.fn(async () => "collapsed" as const);
     (window as Window & { companionChat?: { getChatMode?: typeof getChatMode } }).companionChat!.getChatMode = getChatMode;
-    renderReadyChat();
+    renderReadyChat({}, { expand: false });
     await act(async () => { await Promise.resolve(); });
     expect(container.querySelector(".chat-dock-orb")).toBeNull();
     expect(container.querySelector(".chat-shell")).toBeNull();
+  });
+
+  it("初始窗口状态迟到时，不覆盖用户已经发出的收起命令", async () => {
+    let hydrate!: (value: "expanded") => void;
+    const initial = new Promise<"expanded">(resolve => { hydrate = resolve; });
+    window.companionChat!.getChatMode = () => initial;
+    renderReadyChat({}, { expand: false });
+    fireEvent.click(within(container).getByRole("button", { name: "收起聊天窗口" }));
+    await act(async () => hydrate("expanded"));
+    expect(container.querySelector(".chat-shell")).toBeNull();
+  });
+
+  it("初始窗口状态迟到时，不覆盖主进程刚发出的展开命令", async () => {
+    let hydrate!: (value: "collapsed") => void;
+    const initial = new Promise<"collapsed">(resolve => { hydrate = resolve; });
+    window.companionChat!.getChatMode = () => initial;
+    renderReadyChat({}, { expand: false });
+    act(() => chatModeRequestListener?.("expanded"));
+    await act(async () => hydrate("collapsed"));
+    expect(within(container).getByRole("complementary", { name: "当前状态" })).toBeTruthy();
   });
 
   it("展开态点击收起按钮会隐藏 Chat", () => {
@@ -186,7 +379,7 @@ describe("ChatApp", () => {
     expect(focusSpy).not.toHaveBeenCalled();
   });
 
-  it("桌宠气泡点击事件会展开聊天并在消息容器内定位对应待答卡片", () => {
+  it("桌宠气泡点击事件会展开聊天并在消息容器内定位对应待答卡片", async () => {
     const requestId = "123e4567-e89b-42d3-a456-426614174000";
     renderReadyChat({
       state: {
@@ -215,7 +408,7 @@ describe("ChatApp", () => {
       }
     }, { expand: false });
 
-    act(() => {
+    await act(async () => {
       backgroundInteractionFocusListener?.(requestId);
     });
 
@@ -976,6 +1169,16 @@ describe("ChatApp", () => {
     expect(container.textContent).toContain("回到底部（2 条新消息）");
   });
 
+  it("只在空闲时显示来自提醒快照的改期问题，聊天输入仍然可用", () => {
+    const { workspace } = renderReadyChat();
+    const updated = { ...workspace, reminderSnapshot: snapshot };
+    renderReadyChat({ workspace: updated });
+    expect(container.textContent).toContain("要同步调整提醒吗");
+    expect(container.querySelector("textarea")).not.toBeNull();
+    renderReadyChat({ workspace: updated, voiceState: "listening" });
+    expect(container.textContent).not.toContain("要同步调整提醒吗");
+  });
+
   function renderReadyChat(
     runtimeOverrides: Partial<TestChatRuntime> = {},
     options: { expand?: boolean } = {}
@@ -1036,9 +1239,7 @@ describe("ChatApp", () => {
     });
 
     if (options.expand ?? true) {
-      act(() => {
-        (container.querySelector(".chat-dock-orb") as HTMLButtonElement | null)?.click();
-      });
+      act(() => chatModeRequestListener?.("expanded"));
     }
 
     return runtime;

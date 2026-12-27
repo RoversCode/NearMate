@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from companion.audio.streamvox_models import BREEZE_ORIGINAL, BREEZE_REALTIME
 from companion.character_cards.models import CharacterCardDefinition, StreamVoxExampleScenario
 from companion.prompt.capabilities import ForegroundCapabilityProfile
 from companion.prompt.xml_markup import render_xml_block, render_xml_cdata_leaf, render_xml_text_leaf
@@ -43,6 +44,8 @@ def _select_example_scenarios(
     normalized_model = streamvox_model.strip().lower()
     streamvox_examples = character_card.voiceprint.streamvox_examples
     model_examples = streamvox_examples.models.get(normalized_model)
+    if normalized_model == BREEZE_REALTIME and not (model_examples and model_examples.items):
+        model_examples = streamvox_examples.models.get(BREEZE_ORIGINAL)
     if model_examples is not None and model_examples.items:
         candidates = list(model_examples.items)
     elif streamvox_examples.generic.items:

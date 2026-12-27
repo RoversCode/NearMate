@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 import sys
+from time import perf_counter
 
 import numpy as np
 
@@ -95,6 +97,8 @@ class RealSmartTurnProvider:
         self._feature_extractor = None
         self._apple = None
         self._fast_features = None
+        # 线程首次提交时才启动。主判断、VoxTurn 的回退和可选复查复用同一个推理线程。
+        self._jobs = ThreadPoolExecutor(max_workers=1, thread_name_prefix="smart-turn")
         if self._predict_turn_finished_probability is None:
             if sys.platform == "darwin" and self.config.max_seconds == SMART_TURN_WINDOW_SECONDS:
                 from companion.audio.apple.whisper_features import SmartTurnFeatures
@@ -121,7 +125,32 @@ class RealSmartTurnProvider:
                 config = replace(config, provider="CPUExecutionProvider")
             self._onnx_session = create_onnx_session(config)
 
-    def decide_turn_end(self, pcm16: bytes) -> SmartTurnDecision:
+    def submit_after_vox(self, pcm16: bytes | bytearray) -> Future[tuple[SmartTurnDecision, float]]:
+        """VoxTurn 可能仍在占用 Metal。复用阈值复核时的 CPU 原图和同一个工作线程。"""
+        return self.submit_turn_end(pcm16, prefer_cpu=True)
+
+    def submit_turn_end(
+        self, pcm16: bytes | bytearray, *, prefer_cpu: bool = False,
+    ) -> Future[tuple[SmartTurnDecision, float]]:
+        """只冻结原本要使用的结尾窗口，避免 Metal 忙时阻塞实时收音。"""
+        start = perf_counter()
+        keep = int(self.config.max_seconds * self.config.sample_rate) * 2
+        snapshot = bytes(memoryview(pcm16)[-keep:])
+
+        def classify():
+            decision = self.decide_turn_end(snapshot, prefer_cpu=prefer_cpu)
+            return decision, (perf_counter() - start) * 1000
+
+        return self._jobs.submit(classify)
+
+    def shutdown(self) -> None:
+        self._jobs.shutdown(wait=True, cancel_futures=True)
+        if self._apple is not None:
+            self._apple.close()
+            self._apple = None
+        self._onnx_session = None
+
+    def decide_turn_end(self, pcm16: bytes, *, prefer_cpu: bool = False) -> SmartTurnDecision:
         """判断当前用户 turn 是否已经说完。"""
 
         # 先把当前 turn 的 PCM16 转成模型固定窗口，严格遵守“只包含当前 turn，最长取最后 8 秒”的语义。
@@ -132,7 +161,7 @@ class RealSmartTurnProvider:
         )
 
         # 概率预测函数是唯一可替换边界：测试使用 fake，生产默认走本地 ONNX runtime。
-        probability = float(self._predict_probability(prepared_audio))
+        probability = float(self._predict_probability(prepared_audio, prefer_cpu=prefer_cpu))
 
         # 只把“是否结束”和概率向上暴露，运行时不需要知道 ONNX logits 或特征张量细节。
         return SmartTurnDecision(
@@ -140,7 +169,7 @@ class RealSmartTurnProvider:
             probability=probability,
         )
 
-    def _predict_probability(self, prepared_audio: np.ndarray) -> float:
+    def _predict_probability(self, prepared_audio: np.ndarray, *, prefer_cpu: bool = False) -> float:
         """计算当前 turn 已结束的概率。 """
 
         # 测试或替代实现优先，避免单元测试加载真实模型与重型推理依赖。
@@ -149,6 +178,11 @@ class RealSmartTurnProvider:
 
         input_features = self._build_input_features(prepared_audio)
         if self._apple is not None:
+            if prefer_cpu:
+                try:
+                    return self._original_graph(input_features)
+                except Exception as exc:  # noqa: BLE001 -- 原生库异常不能阻断仍可用的 Metal 路径
+                    logger.warning("备用 CPU 推理不可用，继续使用 Metal kind=%s", type(exc).__name__)
             try:
                 score = self._apple.predict(input_features)
                 # 靠近任意判定边界时回到原图复核，避免浮点归约差异触发打断或提前结束。
@@ -159,6 +193,9 @@ class RealSmartTurnProvider:
                 self._apple = None
                 logger.exception("Smart Turn 的 Metal 推理失败，改用原始 CPU 模型")
 
+        return self._original_graph(input_features)
+
+    def _original_graph(self, input_features: np.ndarray) -> float:
         self._ensure_onnx_session()
         outputs = self._onnx_session.run(None, {"input_features": input_features})
         return extract_smart_turn_probability(outputs)

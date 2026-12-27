@@ -24,6 +24,10 @@
       "entry": [
         "electron.vite.config.ts",
         "scripts/*.mjs",
+        "scripts/playback/main.cjs",
+        "scripts/playback/preload.cjs",
+        "scripts/playback/receiver.mjs",
+        "scripts/playback/public/meter.js",
         "src/main/index.ts",
         "src/preload/*.ts",
         "src/renderer/src/*-main.tsx",

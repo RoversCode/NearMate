@@ -3,14 +3,13 @@
 import asyncio
 from types import SimpleNamespace
 
-from livekit import rtc
 import numpy as np
 import pytest
-
 from audio_aec_poc import macos_capture
 from audio_aec_poc.session_transport import CaptureProfile
 from audio_aec_sidecar import main, pipeline
 from audio_aec_sidecar.config import SidecarConfig
+from livekit import rtc
 
 
 def config(**kwargs):
@@ -53,7 +52,7 @@ async def test_ready_only_after_hardware_has_supplied_a_frame_and_apm_is_enabled
 
 
 @pytest.mark.asyncio
-async def test_silent_system_tap_uses_only_assistant_audio_and_stops_when_tap_is_active(monkeypatch):
+async def test_assistant_reference_consumes_only_fresh_assistant_audio_and_closes(monkeypatch):
     from audio_aec_sidecar.assistant_reference import AssistantReference
 
     room = rtc.Room()
@@ -78,26 +77,62 @@ async def test_silent_system_tap_uses_only_assistant_audio_and_stops_when_tap_is
     monkeypatch.setattr(rtc, "AudioStream", SyntheticStream)
     fallback = AssistantReference(room, sample_rate=48000)
     try:
-        assert fallback.select(silence) == silence
+        assert fallback.read_frame() == silence
         room.emit("track_subscribed", assistant, SimpleNamespace(name="clean-mic"), None)
         await asyncio.sleep(0)
-        assert fallback.select(silence) == silence
+        assert fallback.read_frame() == silence
         room.emit("track_subscribed", assistant, SimpleNamespace(name="assistant-audio"), None)
         await asyncio.sleep(0)
-        assert fallback.select(silence) in samples[-3:]
-        physical = b"\x10\x12" * 480
-        assert fallback.select(physical) == physical
-        assert fallback.select(silence) == silence
-        await asyncio.sleep(0)
-        assert closed
-        # A newly selected headset may have no usable system tap.
+        assert fallback.read_frame() == samples[-3]
+        # A new output route must not replay queued audio from the old route.
         fallback.reset()
-        assert fallback.select(silence) == silence
+        assert fallback.read_frame() == silence
+        room.emit("track_unsubscribed", assistant, None, None)
+        await asyncio.sleep(0)
+        assert closed == [True]
         room.emit("track_subscribed", assistant, SimpleNamespace(name="assistant-audio"), None)
         await asyncio.sleep(0)
-        assert fallback.select(silence) in samples[-3:]
+        assert fallback.read_frame() == samples[-3]
     finally:
         await fallback.aclose()
+    assert closed == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_downlink_recovers_after_a_stream_error_without_republishing(monkeypatch):
+    from audio_aec_sidecar.assistant_reference import AssistantReference
+
+    room = rtc.Room()
+    resumed = asyncio.Event()
+    packet = b"\x01\x02" * 480
+    opens = 0
+
+    class Stream:
+        def __init__(self, track, **kwargs):
+            nonlocal opens
+            opens += 1
+            if opens == 1:
+                raise RuntimeError("temporary decoder failure")
+
+        async def __aiter__(self):
+            yield SimpleNamespace(frame=SimpleNamespace(data=packet))
+            resumed.set()
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(rtc, "AudioStream", Stream)
+    reference = AssistantReference(room, sample_rate=48000)
+    try:
+        assert reference.read_frame() == bytes(960)
+        track = SimpleNamespace(kind=rtc.TrackKind.KIND_AUDIO)
+        room.emit("track_subscribed", track, SimpleNamespace(name="assistant-audio"), None)
+        await asyncio.wait_for(resumed.wait(), timeout=2)
+        assert reference.read_frame() == packet
+        assert opens == 2
+    finally:
+        await reference.aclose()
 
 
 @pytest.mark.asyncio
@@ -141,12 +176,12 @@ async def test_mac_pipeline_preserves_input_choice_and_continuous_output(monkeyp
         config(warmup_seconds=0.01, audio_device_mode="manual", microphone_id="usb", speaker_loopback_id="hdmi"),
         Publisher(), frame_count=100, aec_factory=IdentityApm,
         capture_profile_detector=lambda: CaptureProfile.MACOS_CORE_AUDIO,
-        assistant_reference=SimpleNamespace(select=lambda pcm: reference, reset=lambda: None),
+        assistant_reference=SimpleNamespace(read_frame=lambda: reference, reset=lambda: None),
     )
     assert capture_args[0]["microphone_id"] == "usb"
     assert capture_args[0]["speaker_loopback_id"] == "hdmi"
     assert capture_args[0]["sample_rate"] == 48000
-    assert apm_inputs == [reference] * 101
+    assert apm_inputs == [bytes(960), reference] * 101
     assert len(chunks) == 100 and all(len(data) == 320 for data in chunks)
     output = np.frombuffer(b"".join(chunks), dtype="<i2") / 32767
     # The continuous 193-tap decimator introduces exactly 2 ms of linear-phase delay.
@@ -188,24 +223,109 @@ def test_poc_uses_core_audio_without_opening_wasapi(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_native_tap_suspends_unneeded_assistant_subscription_and_restores_it_on_route_change():
+async def test_native_tap_keeps_downlink_available_across_route_changes(monkeypatch):
     from audio_aec_sidecar.assistant_reference import AssistantReference
+    from audio_aec_sidecar.macos_aec import MacEchoCanceller
 
-    subscriptions = []
     room = rtc.Room()
-    assistant = SimpleNamespace(name="assistant-audio", track=None, set_subscribed=subscriptions.append)
-    other = SimpleNamespace(name="clean-mic", track=None, set_subscribed=lambda *_: pytest.fail("unrelated track"))
+    track = SimpleNamespace(kind=rtc.TrackKind.KIND_AUDIO)
+
+    def reject_subscription_change(_):
+        pytest.fail("sidecar must not unsubscribe on a transient tap signal")
+
+    assistant = SimpleNamespace(name="assistant-audio", track=track, set_subscribed=reject_subscription_change)
+    other = SimpleNamespace(name="clean-mic", track=None, set_subscribed=reject_subscription_change)
     room._remote_participants["backend"] = SimpleNamespace(track_publications={"a": assistant, "b": other})
+    signals = asyncio.Queue()
+
+    class Stream:
+        def __init__(self, source, **kwargs):
+            assert source is track
+
+        async def __aiter__(self):
+            while True:
+                yield SimpleNamespace(frame=SimpleNamespace(data=await signals.get()))
+
+        async def aclose(self):
+            pass
+
+    class ExactEcho:
+        def process_frame(self, reference, mic):
+            return bytes(len(mic)) if mic == reference else mic
+
+    monkeypatch.setattr(rtc, "AudioStream", Stream)
     fallback = AssistantReference(room, sample_rate=48000)
+    aec = MacEchoCanceller(fallback, ExactEcho)
     physical = b"\x00\x01" * 480
+    downlink = np.random.default_rng(8).integers(-1600, 1600, size=480, dtype="<i2").tobytes()
+    silence = bytes(960)
     try:
-        assert fallback.select(physical) == physical
-        assert fallback.select(physical) == physical
-        assert subscriptions == [False]
-        fallback.reset()
-        assert subscriptions == [False, True]
+        for _ in range(2):
+            assert aec.process_frame(physical, physical) == silence
+            for _ in range(5):
+                assert aec.process_frame(silence, silence) == silence
+            signals.put_nowait(downlink)
+            await asyncio.sleep(0)
+            assert aec.process_frame(silence, downlink) == silence
+            assert aec.selected_reference == downlink
+            for _ in range(15):
+                clean = aec.process_frame(physical, physical)
+            assert clean == silence
+            assert aec.selected_reference == physical
+            aec.reset()
     finally:
         await fallback.aclose()
+
+
+def test_overlapping_speech_does_not_switch_paths_on_small_level_differences():
+    from audio_aec_sidecar.macos_aec import MacEchoCanceller
+
+    def frame(amplitude):
+        return np.full(480, amplitude, dtype="<i2").tobytes()
+
+    tap = frame(2000)
+    downlink = np.random.default_rng(5).integers(-4000, 4000, size=480, dtype="<i2").tobytes()
+    source = SimpleNamespace(read_frame=lambda: downlink, reset=lambda: None)
+
+    class Residual:
+        def process_frame(self, ref, mic):
+            return system_clean if ref == tap else assistant_clean
+
+    aec = MacEchoCanceller(source, Residual)
+    for system_clean, assistant_clean, expected in [
+        (frame(500), frame(10), downlink),   # System reference fails.
+        (frame(900), frame(1000), downlink),  # Similar near speech on both paths.
+        (frame(1000), frame(900), downlink),
+        (frame(10), frame(500), tap),         # System clearly wins again.
+        (frame(1000), frame(900), tap),
+    ]:
+        for _ in range(20):
+            aec.process_frame(tap, downlink)
+        assert aec.selected_reference == expected
+
+
+def test_a_past_echo_match_cannot_keep_suppressing_unrelated_speech():
+    from audio_aec_sidecar.macos_aec import MacEchoCanceller
+
+    rng = np.random.default_rng(22)
+    silence = bytes(960)
+    source = SimpleNamespace(read_frame=lambda: downlink, reset=lambda: None)
+
+    class Suppressor:
+        def process_frame(self, ref, mic):
+            return silence if ref != silence else mic
+
+    aec = MacEchoCanceller(source, Suppressor)
+    for _ in range(10):
+        downlink = rng.integers(-4000, 4000, size=480, dtype="<i2").tobytes()
+        clean = aec.process_frame(silence, downlink)
+    assert clean == silence
+    # Playout continues but the microphone now picks up only near-end sound.
+    for _ in range(50):
+        downlink = rng.integers(-4000, 4000, size=480, dtype="<i2").tobytes()
+        near = rng.integers(-1500, 1500, size=480, dtype="<i2").tobytes()
+        clean = aec.process_frame(silence, near)
+    assert clean == near
 
 
 @pytest.mark.asyncio

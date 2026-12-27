@@ -2,6 +2,7 @@ import { Fragment } from "react";
 
 type LinkifiedTextProps = {
   text: string;
+  highlight?: string;
 };
 
 type TextPart =
@@ -13,6 +14,18 @@ const TRAILING_PUNCTUATION = /[.,!?;:*~，。！？；：、`”’》〉」』]
 const URL_BRACKET_PAIRS = [["(", ")"], ["[", "]"], ["{", "}"]] as const;
 const MARKDOWN_INLINE_CLOSERS = ["**", "~~"] as const;
 
+/** 查找按字面量匹配，保留原始文字与链接边界，不解释用户输入的正则或 HTML。 */
+function markText(value: string, query: string) {
+  const lower = value.toLowerCase();
+  let offset = 0;
+  const parts = [];
+  for (let i = lower.indexOf(query); i !== -1; i = lower.indexOf(query, offset)) {
+    parts.push(value.slice(offset, i), <mark key={i}>{value.slice(i, i + query.length)}</mark>);
+    offset = i + query.length;
+  }
+  return offset ? [...parts, value.slice(offset)] : value;
+}
+
 /**
  * 在 Desktop 文本中保留完整 URL 目标，同时用紧凑文案展示并经受控 IPC 打开。
  *
@@ -22,12 +35,12 @@ const MARKDOWN_INLINE_CLOSERS = ["**", "~~"] as const;
  * Returns:
  *   普通文本与可点击链接交错组成的行内内容。
  */
-export function LinkifiedText({ text }: LinkifiedTextProps): JSX.Element {
+export function LinkifiedText({ text, highlight }: LinkifiedTextProps): JSX.Element {
   return (
     <>
       {splitLinkifiedText(text).map((part, index) => {
         if (part.kind === "text") {
-          return <Fragment key={`text-${index}`}>{part.value}</Fragment>;
+          return <Fragment key={`text-${index}`}>{highlight ? markText(part.value, highlight) : part.value}</Fragment>;
         }
         return (
           <button
@@ -46,7 +59,9 @@ export function LinkifiedText({ text }: LinkifiedTextProps): JSX.Element {
               });
             }}
           >
-            {shortenUrl(part.value)}
+            {highlight && part.value.toLowerCase().includes(highlight)
+              ? <mark>{shortenUrl(part.value)}</mark>
+              : shortenUrl(part.value)}
           </button>
         );
       })}

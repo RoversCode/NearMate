@@ -4,6 +4,46 @@ from dataclasses import dataclass
 from typing import Literal
 
 
+BREEZE_ORIGINAL = "breeze-tts-2-gguf"
+BREEZE_REALTIME = "breeze-tts-2-realtime-apple"
+BREEZE_MODELS = frozenset((BREEZE_ORIGINAL, BREEZE_REALTIME))
+STANDARD_DEFAULT = "qwen3-tts-clone-0.6b-gguf"
+
+
+def default_streamvox_model() -> str:
+    """Use the Mac realtime profile for new configurations only on eligible hardware."""
+    from companion.core.runtime_profile import runtime_profile_defaults
+    from companion.runtime_assets.apple import is_arm64_mac
+
+    if is_arm64_mac() and runtime_profile_defaults().llama_backend == "metal":
+        import streamvox
+
+        # A legacy SDK can read the base family but cannot select the specialized kernels.
+        variants = getattr(streamvox, "list_model_variants", None)
+        if not callable(variants) or variants(BREEZE_ORIGINAL).get("realtime") != BREEZE_REALTIME:
+            return STANDARD_DEFAULT
+        from streamvox.assets.apple import recommended
+
+        if recommended(BREEZE_REALTIME) is not None:
+            return BREEZE_REALTIME
+    return STANDARD_DEFAULT
+
+
+def matches_model_manifest(model: str, manifest: dict) -> bool:
+    """The two installations share a voice profile type, never a variant identity."""
+    apple = manifest.get("apple")
+    if model == BREEZE_REALTIME:
+        return (
+            manifest.get("model") == BREEZE_ORIGINAL
+            and isinstance(apple, dict)
+            and apple.get("variant") == BREEZE_REALTIME
+            and apple.get("mode") == "realtime-v1"
+        )
+    if isinstance(apple, dict) and (apple.get("variant") == BREEZE_REALTIME or apple.get("mode") == "realtime-v1"):
+        return False
+    return manifest.get("model") == model
+
+
 StreamVoxModelFamily = Literal["qwen3", "moss", "s2", "voxcpm2", "breeze", "unknown"]
 
 
@@ -45,7 +85,7 @@ def resolve_streamvox_model_profile(model: str) -> StreamVoxModelProfile:
             family="moss",
             force_remaining_digits=True,
         )
-    if normalized_model == "breeze-tts-2-gguf":
+    if normalized_model in BREEZE_MODELS:
         return StreamVoxModelProfile(
             model=normalized_model,
             family="breeze",

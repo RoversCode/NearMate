@@ -29,16 +29,19 @@ def prepare_native_runtime(
         无；SDK 缺失、版本错误或源文件损坏时清晰报错，不修改 SDK。
     """
     check_cancelled(is_cancelled)
+    # 与 uv.lock 中的平台标记保持一致。只接受对应平台的完整版本号。
+    apple_silicon = sys.platform == "darwin" and platform.machine() == "arm64"
+    expected_version = "3.1.2+realtime.1" if apple_silicon else "3.1.2"
     try:
         sdk_version = version("streamvox")
     except PackageNotFoundError:
-        raise RuntimeError("缺少公开固定 StreamVox 3.1.2，请先安装项目依赖") from None
-    if sdk_version != "3.1.2":
-        raise ValueError("ASR 原生库必须来自公开固定 StreamVox 3.1.2 wheel")
+        raise RuntimeError(f"缺少 StreamVox {expected_version}，请先安装项目依赖") from None
+    if sdk_version != expected_version:
+        raise ValueError(f"ASR 原生库必须来自当前平台锁定的 StreamVox {expected_version} wheel")
     try:
         from streamvox import native_assets
     except ImportError:
-        raise RuntimeError("StreamVox 3.1.2 原生资源模块不可用，请修复项目依赖") from None
+        raise RuntimeError(f"StreamVox {expected_version} 原生资源模块不可用，请修复项目依赖") from None
 
     source_root = Path(native_assets.__file__).resolve().parent / "bin"
     assert_no_reparse_points(source_root)
@@ -63,7 +66,7 @@ def prepare_native_runtime(
             source = safe_asset_path(source_root, name)
             verify_asset(source, source.stat().st_size, digest, is_cancelled=is_cancelled)
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        raise RuntimeError("StreamVox 3.1.2 原生资源不完整或摘要错误，请修复项目依赖") from None
+        raise RuntimeError(f"StreamVox {expected_version} 原生资源不完整或摘要错误，请修复项目依赖") from None
 
     manifest_bytes = manifest.read_bytes()
     expected[manifest.name] = hashlib.sha256(manifest_bytes).hexdigest()

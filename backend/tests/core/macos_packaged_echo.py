@@ -81,7 +81,6 @@ class SyntheticHAL:
         self.playback_index = None
         self.delay = deque([None] * 4)
         self.start = None
-        self.closed = 0
 
     def read_into(self, pair):
         if self.start is None:
@@ -106,6 +105,37 @@ class SyntheticHAL:
         if i >= 415:
             pair[:, 1] += 0.22 * np.sin((np.arange(480) + i * 480) * (440 * 2 * np.pi / 48000))
         self.frame += 1
+
+
+class SyntheticStream:
+    """同一设备的两个采集句柄共享播放时钟，只有第一个句柄会故障。"""
+
+    sample_rate = 48000
+
+    def __init__(self, device, fault, replacement):
+        self.device = device
+        self.fault = fault
+        self.priming = replacement
+        self.closed = 0
+        self.active_frames = 0
+
+    def read_into(self, pair):
+        assert not self.closed
+        if self.priming:
+            # 新句柄在后台试读，原句柄继续负责模拟设备的时钟。
+            pair.fill(0)
+            self.priming = False
+            return
+        self.device.read_into(pair)
+        if self.device.frame > 175:
+            if self.fault == "periodic_gaps":
+                # 复现实机超过播放截止时间后，每个 HAL 周期固定缺掉一段的现象。
+                pos = self.device.frame * len(pair) + np.arange(len(pair))
+                pair[pos % 512 < 334, 0] = 0
+            elif self.fault:
+                pair[:, 0] = 0
+        if np.any(pair[:, 0]):
+            self.active_frames += 1
 
     def route_changed(self, **kwargs):
         return False
@@ -152,8 +182,8 @@ async def receive(track, rate, frames):
         await stream.aclose()
 
 
-async def check_echo(url, tokens, system):
-    room = "local-audio-test-" + str(int(system))
+async def check_echo(url, tokens, system, *, fault=None):
+    room = "local-audio-test-" + (fault or str(int(system)))
     debug = Path.cwd() / room
     playback, returned, tasks = [], [], []
     publisher, ui = rtc.Room(), rtc.Room()
@@ -179,8 +209,18 @@ async def check_echo(url, tokens, system):
             rtc.LocalAudioTrack.create_audio_track("assistant-audio", source)
         )
         tasks.append(asyncio.create_task(send_reference(source)))
-        stream = SyntheticHAL(playback, system)
-        watchdog = SimpleNamespace(is_parent_alive=lambda: stream.frame < 535)
+        hal = SyntheticHAL(playback, system)
+        streams = []
+
+        def open_stream(mic, speaker):
+            assert mic == "synth" and speaker == ("synth" if system else None)
+            if streams and fault == "reopen_failed":
+                raise OSError("test: tap unavailable")
+            stream = SyntheticStream(hal, None if streams else fault, replacement=bool(streams))
+            streams.append(stream)
+            return stream
+
+        watchdog = SimpleNamespace(is_parent_alive=lambda: hal.frame < 535)
         device = {
             "id": "synth",
             "name": "simulated",
@@ -204,7 +244,7 @@ async def check_echo(url, tokens, system):
                 macos_capture, "device_snapshot", return_value=macos_capture.CoreAudioBackend([device])
             ),
             patch.object(macos_capture, "host_supports_taps", return_value=system),
-            patch.object(macos_capture, "_open_stream", return_value=stream),
+            patch.object(macos_capture, "_open_stream", side_effect=open_stream),
             patch.object(macos_capture, "load_library", side_effect=AssertionError("测试禁止接触真实硬件")),
             patch.object(main, "ParentWatchdog", return_value=watchdog),
         ):
@@ -230,8 +270,19 @@ async def check_echo(url, tokens, system):
     mic, clean = recorded("mic_raw", 48000), recorded("mic_clean", 16000)
     before, after = rms(mic[96000:144000]), rms(clean[32000:48000])
     suppression = 20 * np.log10((before + 1e-10) / (after + 1e-10))
-    print(f"system={system} frames={result.frames_published} suppression={suppression:.1f}dB")
-    assert stream.closed == 1 and len(returned) > 350 and result.frames_published >= 500
+    print(f"system={system} fault={fault} streams={len(streams)} suppression={suppression:.1f}dB")
+    assert all(stream.closed == 1 for stream in streams)
+    assert len(returned) > 350 and result.frames_published >= 500
+    (report,) = debug.rglob("diagnostics.json")
+    diagnostics = json.loads(report.read_text())["capture_diagnostics"]
+    if fault in ("periodic_gaps", "missing_playback"):
+        assert len(streams) == 2 and streams[1].active_frames > 100
+        assert diagnostics["tap_recovery_reason"] == fault
+        assert diagnostics["tap_recoveries"] == 1
+    else:
+        assert len(streams) == 1
+        if fault == "reopen_failed":
+            assert diagnostics["tap_recovery_reason"] == "missing_playback"
     assert rms(recorded("speaker_ref", 48000)) > 0.02, "测试未收到扬声器参考信号"
     assert before > 0.01, "模拟麦克风未收到延迟回声"
     assert suppression > 6
@@ -247,6 +298,8 @@ async def verify():
     with local_room() as (url, tokens):
         for system in (True, False):
             await asyncio.wait_for(check_echo(url, tokens, system), timeout=30)
+        for fault in ("missing_playback", "periodic_gaps", "reopen_failed"):
+            await asyncio.wait_for(check_echo(url, tokens, True, fault=fault), timeout=30)
 
 
 if __name__ == "__main__":

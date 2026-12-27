@@ -116,6 +116,7 @@ class TimedReminderRuntimeEventHandler:
             if operation == "create":
                 mutation = await service.create(
                     content=_required_text(arguments, "content"),
+                    event_at=_optional_datetime(arguments, "event_at"),
                     trigger_at=_optional_datetime(arguments, "trigger_at"),
                     delay_seconds=_optional_positive_int(arguments, "delay_seconds"),
                 )

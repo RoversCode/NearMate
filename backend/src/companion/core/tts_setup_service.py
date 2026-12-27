@@ -16,6 +16,7 @@ from typing import Callable
 from uuid import uuid4
 
 from companion.audio.streamvox_engine import streamvox_device
+from companion.audio.streamvox_models import BREEZE_ORIGINAL, BREEZE_REALTIME
 from companion.background_agent.config_commit_lock import BackgroundAgentConfigCommitLock
 from companion.core.application.errors import StateConflict, is_safe_chinese_error_message
 from companion.core.execution_config import (
@@ -29,7 +30,14 @@ from companion.core.runtime_profile import has_fixed_runtime_profile, normalize_
 from companion.core.settings import Settings
 from companion.core.tts_setup_worker import run_tts_setup_job, run_tts_model_download_job
 from companion.core.voice_caption_calibration import invalidate_changed_voice_caption_timing
-from companion.core.voice_setup_assets import MODEL_NAMES, inspect_model_installation, read_model_catalog, sha256_file, validate_model_directory, voice_context
+from companion.core.voice_setup_assets import (
+    inspect_model_installation,
+    read_model_catalog,
+    selectable_model_names,
+    sha256_file,
+    validate_model_directory,
+    voice_context,
+)
 from companion.observability.logging_config import get_backend_logger
 
 
@@ -45,7 +53,9 @@ def _model_backend_note(model_id: str) -> str | None:
             return "Apple Silicon 默认用 Metal 运行 MOSS 的全局和局部模型，兼容原有 GGUF 音色。"
         if model_id == "s2-pro-4b-gguf":
             return "Apple Silicon 默认使用 Metal。在 16 GB M5 上，持续生成慢于播放，长句需等待缓冲。Built with Fish Audio。"
-        if model_id == "breeze-tts-2-gguf":
+        if model_id == BREEZE_REALTIME:
+            return "适合实时对话。使用 Metal 混合量化，保留 24 kHz 和 16 个声码本。跨语种朗读可能出现错读。"
+        if model_id == BREEZE_ORIGINAL:
             return "支持中英文和语气指令。Apple Silicon 使用 Metal 和完整的 16 个声码本，长句可能需要缓冲。"
         return None
     return "DirectML 模式下音频解码固定使用 CPU" if model_id == "moss-tts-nano-onnx" else None
@@ -117,6 +127,7 @@ class TtsSetupService:
         self._download_state_path = self._state_path.with_name(f'{self._state_path.stem}-model-download.json')
         self._configuration_path = Path(settings.execution_config_path)
         self._catalog = read_model_catalog(Path(settings.model_catalog_path))
+        self._model_names = selectable_model_names(self._catalog)
         self._universal = read_model_catalog(Path(settings.model_catalog_path), universal=True)
         try:
             self._state = json.loads(self._state_path.read_text(encoding='utf-8'))
@@ -125,7 +136,7 @@ class TtsSetupService:
         except (OSError, ValueError):
             self._state = {'phase': 'unconfigured', 'is_ready': False}
         model_id = self._state.get('model_id')
-        if model_id is not None and (not isinstance(model_id, str) or model_id not in MODEL_NAMES):
+        if model_id is not None and (not isinstance(model_id, str) or model_id not in self._model_names):
             self._state = {'phase': 'unconfigured', 'is_ready': False}
         elif self._state.get('phase') in RUNNING_PHASES:
             self._state.update(phase='interrupted', is_ready=False, error='上次语音配置被中断，可以重试并续传')
@@ -135,7 +146,7 @@ class TtsSetupService:
             self._persist()
         try:
             self._download_state = json.loads(self._download_state_path.read_text(encoding='utf-8'))
-            if not isinstance(self._download_state, dict) or self._download_state.get('model_id') not in MODEL_NAMES:
+            if not isinstance(self._download_state, dict) or self._download_state.get('model_id') not in self._model_names:
                 raise ValueError('模型下载状态无效')
         except (OSError, ValueError):
             self._download_state = {'phase': 'idle'}
@@ -245,7 +256,7 @@ class TtsSetupService:
                 from streamvox.assets.apple import detect
 
                 device = detect()
-            for model_id, name in MODEL_NAMES.items():
+            for model_id, name in self._model_names.items():
                 pin = self._catalog.get(model_id)
                 verification = self._state if self._state.get('model_id') == model_id else self._download_state
                 installation = inspect_model_installation(root, pin, verification) if pin else {
@@ -263,7 +274,7 @@ class TtsSetupService:
                     realtime = assessment(pin, device=device, active=model_id == current_model)
                 display_name = (
                     "StreamVox 24k Dual Apple（源自 Breeze TTS 2）"
-                    if is_native and model_id == "breeze-tts-2-gguf"
+                    if is_native and model_id == BREEZE_ORIGINAL and BREEZE_REALTIME not in self._catalog
                     else name
                 )
                 if not pin:
@@ -289,6 +300,7 @@ class TtsSetupService:
                         **({"apple_upgrade": True} if upgrade else {}),
                         **({"realtime": realtime} if realtime else {}),
                         "is_current": model_id == current_model,
+                        **({"is_default": True} if model_id == BREEZE_REALTIME else {}),
                         **installation,
                     }
                 )
@@ -327,7 +339,7 @@ class TtsSetupService:
                 result['progress'] = {'phase': phase, 'completed_bytes': 0, 'total_bytes': None, **result['progress']}
             result.update(provider='local_streamvox', is_ready=phase == 'ready' and self._state.get('is_ready') is True, phase=phase,
                           can_cancel=running or phase == 'awaiting_confirmation',
-                          can_retry=not worker_running and phase in RETRYABLE_PHASES and self._state.get('model_id') in MODEL_NAMES,
+                          can_retry=not worker_running and phase in RETRYABLE_PHASES and self._state.get('model_id') in self._model_names,
                           can_confirm=not worker_running and phase == 'awaiting_confirmation')
             # 切换模型会暂时撤销当前语音的运行资格，但保留这个事实让控制台区分首次配置和既有用户的语音重配置。
             result['has_confirmed_voice'] = isinstance(self._state.get('confirmed_context_fingerprint'), str) and bool(
@@ -368,6 +380,8 @@ class TtsSetupService:
             configuration = configuration.model_copy(
                 update={'selection': self._effective_selection(configuration.selection)}
             )
+            if model_id == BREEZE_REALTIME and configuration.selection.llama_backend != "metal":
+                raise StateConflict("实时版需要 Apple Silicon 和 Metal，请在语音设置中选择 Metal。")
             context = voice_context(card, Path(self.settings.character_cards_dir), model, configuration)
             directory = self._state_path.parent / 'voices' / context['fingerprint']
             directory.mkdir(parents=True, exist_ok=True)
@@ -428,7 +442,7 @@ class TtsSetupService:
                     'task_id': state.get('task_id'), 'model_id': state.get('model_id'), 'role_name': None,
                     'progress': progress, 'error': state.get('error'), 'can_confirm': False,
                     'can_cancel': running,
-                    'can_retry': not worker_running and phase in RETRYABLE_PHASES and state.get('model_id') in MODEL_NAMES}
+                    'can_retry': not worker_running and phase in RETRYABLE_PHASES and state.get('model_id') in self._model_names}
 
     def start_model_download(self, model_id: str) -> dict:
         """只下载未使用的模型，保留当前已确认语音和正式助手。

@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from companion.audio.asr_priority import SupersededRecognition, cancel_recognition
 from companion.observability.logging_config import get_backend_logger
 from companion.realtime.interjection_acoustics import AcousticCue, short_speech_cue
 
@@ -141,6 +143,11 @@ class AsrScheduler:
 
         self.asr_provider = asr_provider
         self.text_eou_provider = text_eou_provider
+        self._runner: asyncio.Runner | None = None
+        self._cancel_active = threading.Event()
+        # 与输入线程共享唤醒信号。成功和错误都必须能在麦克风断流时送达。
+        self.input_wakeup = threading.Event()
+        self.partial_window_bytes = getattr(asr_provider, "partial_window_bytes", None)
         self._lock = threading.Lock()  # _lock 保护 pending、completed 和 active 状态，保证 audio worker 线程与 ASR 线程安全通信。
         self._work_available = threading.Condition(self._lock)  # _work_available 用于唤醒 ASR 线程处理新请求或停止信号，避免忙等。
         self._stop_requested = False  # _stop_requested 标记 lane 生命周期结束，ASR 线程会在当前 provider 调用完成后退出。
@@ -217,6 +224,7 @@ class AsrScheduler:
             # 没有线程时也清理队列，保证 stop 幂等且不会留下旧状态。
             thread = self._thread
             self._stop_requested = True
+            self._cancel_active.set()
             self._pending_snapshot = None
             self._pending_final_snapshot = None
             self._pending_endpoint_eou_snapshot = None
@@ -246,7 +254,7 @@ class AsrScheduler:
     def submit_partial(
         self,
         *,
-        pcm16: bytes,
+        pcm16: bytes | bytearray,
         turn_id: str | None,
         input_track_generation: int,
         byte_count: int,
@@ -275,13 +283,15 @@ class AsrScheduler:
             if (
                 self._pending_final_snapshot is not None
                 or self._pending_endpoint_eou_snapshot is not None
-                or self._active_kind in {"final", "endpoint_eou"}
+                or (self._active_kind in {"final", "endpoint_eou"} and not self._cancel_active.is_set())
             ):
                 return False
 
-            # bytes() 确保 snapshot 与 worker 后续缓冲拼接解耦，避免后台线程观察到可变状态。
+            # 在复制、PCM 转浮点之前按实际识别窗口截尾。版本号仍然是整句长度。
+            limit = self.partial_window_bytes
+            frozen = bytes(memoryview(pcm16)[-limit:]) if limit and len(pcm16) > limit else bytes(pcm16)
             self._pending_snapshot = PartialAsrSnapshot(
-                pcm16=bytes(pcm16),
+                pcm16=frozen,
                 turn_id=turn_id,
                 input_track_generation=input_track_generation,
                 byte_count=byte_count,
@@ -308,9 +318,13 @@ class AsrScheduler:
                 return False
 
             # 同一 lane 同一时刻只允许一个 final 等待或执行，避免重复 finalize 同一 turn。
-            if self._pending_final_snapshot is not None or self._active_kind == "final":
+            if self._pending_final_snapshot is not None or (
+                self._active_kind == "final" and not self._cancel_active.is_set()
+            ):
                 return False
 
+            if self._active_kind in {"partial", "endpoint_eou"}:
+                self._cancel_active.set()
             # final 确认当前 turn 已收束，尚未启动的 partial snapshot 不应再占用推理资源。
             self._pending_snapshot = None
             self._pending_endpoint_eou_snapshot = None
@@ -343,9 +357,13 @@ class AsrScheduler:
                 return False
 
             # final 是真正提交 LLM 的关键路径；final 等待或运行时不再接受 endpoint 判断。
-            if self._pending_final_snapshot is not None or self._active_kind == "final":
+            if self._pending_final_snapshot is not None or (
+                self._active_kind == "final" and not self._cancel_active.is_set()
+            ):
                 return False
 
+            if self._active_kind in {"partial", "endpoint_eou"}:
+                self._cancel_active.set()
             # endpoint 判断会执行 final ASR，尚未启动的 partial 不应继续占用识别资源。
             self._pending_snapshot = None
             self._pending_endpoint_eou_snapshot = EndpointEouSnapshot(
@@ -357,6 +375,14 @@ class AsrScheduler:
             )
             self._work_available.notify()
             return True
+
+    def cancel_endpoint_eou(self) -> None:
+        """每个输入线程独占一个调度器。用户续说时只撤回这次停顿，不影响字幕或最终识别。"""
+        with self._lock:
+            self._pending_endpoint_eou_snapshot = None
+            if self._active_kind == "endpoint_eou":
+                self._cancel_active.set()
+            self._completed_endpoint_eou_results.clear()
 
     def drain_completed(self) -> list[PartialAsrResult]:
         """取出所有已经完成的 partial ASR 结果。"""
@@ -397,6 +423,7 @@ class AsrScheduler:
         """清理尚未应用的 ASR 请求和结果。"""
 
         with self._lock:
+            self._cancel_active.set()
             # pending 属于尚未启动的旧输入上下文，重置后必须直接丢弃。
             self._pending_snapshot = None
             # 待执行 final 也属于旧输入上下文，重置后不能再触发最终文本。
@@ -413,90 +440,79 @@ class AsrScheduler:
             self._error_results.clear()
 
     def _run_loop(self) -> None:
-        """ASR 专属线程主循环。"""
+        """每次线程生命周期复用一个事件循环和执行器，避免每版字幕都新建、销毁线程。"""
+        with asyncio.Runner() as runner:
+            self._runner = runner
+            try:
+                self._consume_requests()
+            finally:
+                self._runner = None
 
+    def _transcribe(self, coroutine):
+        if self._runner is None:
+            return asyncio.run(coroutine)
+        # 请求上下文不随循环复用，防止把前一个话轮的信息传给下一次识别。
+        context = contextvars.copy_context()
+        context.run(cancel_recognition.set, self._cancel_active)
+        return self._runner.run(coroutine, context=context)
+
+    def _consume_requests(self) -> None:
         while True:
             # _take_next_snapshot 会阻塞等待新请求或停止信号，避免空转消耗 CPU。
             item = self._take_next_snapshot()
             if item is None:
                 return
 
-            # kind 和 snapshot 在锁内被取走并标记为 active，锁外执行慢 provider。
             kind, snapshot = item
+            error = None
+            result = None
+            started = self.now()
             try:
-                if kind == "partial":
-                    logger.info(
-                        "跑一次partial ASR任务 turn_id=%s byte_count=%s queue_wait_ms=%.1f",
-                        snapshot.turn_id,
-                        snapshot.byte_count,
-                        (self.now() - snapshot.submitted_at) * 1000,
-                    )
-                    result = self._run_partial_sync(snapshot)
-                    logger.info("partial ASR 完成 turn_id=%s text_length=%s", snapshot.turn_id, len(result.text))
-                    with self._lock:
-                        # stop 已请求时丢弃迟到结果，避免 stop 清理后又出现旧完成项。
-                        if not self._stop_requested:
-                            self._completed_results.append(result)
-                        self._active_kind = None
-                        self._work_available.notify()
-                    continue
-
-                if kind == "endpoint_eou":
-                    logger.info(
-                        "跑一次endpoint EOU任务 turn_id=%s byte_count=%s queue_wait_ms=%.1f",
-                        snapshot.turn_id,
-                        snapshot.byte_count,
-                        (self.now() - snapshot.submitted_at) * 1000,
-                    )
-                    start_at = self.now()
-                    result = self._run_endpoint_eou_sync(snapshot)
-                    logger.info(
-                        "turn_id %s，endpoint EOU耗时 %.3f，概率 %.4f",
-                        snapshot.turn_id,
-                        self.now() - start_at,
-                        result.eou_probability,
-                    )
-                    with self._lock:
-                        # stop 已请求时丢弃迟到结果，避免 room 结束后旧 endpoint 回流。
-                        if not self._stop_requested:
-                            self._completed_endpoint_eou_results.append(result)
-                        self._active_kind = None
-                        self._work_available.notify()
-                    continue
-
                 logger.info(
-                    "跑一次final ASR任务 turn_id=%s byte_count=%s queue_wait_ms=%.1f",
-                    snapshot.turn_id,
-                    snapshot.byte_count,
-                    (self.now() - snapshot.submitted_at) * 1000,
+                    "ASR 开始 kind=%s turn_id=%s byte_count=%s queue_wait_ms=%.1f",
+                    kind, snapshot.turn_id, snapshot.byte_count, (started - snapshot.submitted_at) * 1000,
                 )
-                start_at = self.now()
-                result = self._run_final_sync(snapshot)
-                logger.info("final ASR 完成 turn_id=%s duration=%.3f text_length=%s",
-                            snapshot.turn_id, self.now() - start_at, len(result.text))
-                with self._lock:
-                    # stop 已请求时丢弃迟到结果，避免 room 结束后旧 final 回流。
-                    if not self._stop_requested:
-                        self._completed_final_results.append(result)
-                    self._active_kind = None
-                    self._work_available.notify()
+                if kind == "partial":
+                    result = self._run_partial_sync(snapshot)
+                elif kind == "endpoint_eou":
+                    result = self._run_endpoint_eou_sync(snapshot)
+                else:
+                    result = self._run_final_sync(snapshot)
+                logger.info(
+                    "ASR 完成 kind=%s turn_id=%s duration_ms=%.1f text_length=%s",
+                    kind, snapshot.turn_id, (self.now() - started) * 1000, len(result.text),
+                )
+            except SupersededRecognition:
+                logger.debug("过期 ASR 任务让出推理线程 kind=%s", kind)
             except Exception as exception:
-                # ASR provider 失败必须显式记录，避免后台线程静默死亡。
                 logger.exception("ASR recognition lane request failed")
-                error_result = AsrErrorResult(
-                    kind=kind,
-                    turn_id=snapshot.turn_id,
-                    input_track_generation=snapshot.input_track_generation,
-                    byte_count=snapshot.byte_count,
-                    submitted_at=snapshot.submitted_at,
-                    message=str(exception),
-                )
-                with self._lock:
-                    self.last_error = exception
-                    if not self._stop_requested:
-                        self._error_results.append(error_result)
-                    self._active_kind = None
-                    self._work_available.notify()
+                # 保留异常类型供诊断，不通过 traceback 长期持有语音和推理张量。
+                error = exception.with_traceback(None)
+
+            # 状态释放和结果发布原子完成，避免 reset 后旧结果越过新轨道边界。
+            with self._lock:
+                self._active_kind = None
+                if not self._stop_requested and not self._cancel_active.is_set():
+                    if error is not None:
+                        self.last_error = error
+                        self._error_results.append(AsrErrorResult(
+                            kind=kind,
+                            turn_id=snapshot.turn_id,
+                            input_track_generation=snapshot.input_track_generation,
+                            byte_count=snapshot.byte_count,
+                            submitted_at=snapshot.submitted_at,
+                            message=str(error),
+                        ))
+                    elif result is not None:
+                        if kind == "partial":
+                            self._completed_results.append(result)
+                        elif kind == "endpoint_eou":
+                            self._completed_endpoint_eou_results.append(result)
+                        else:
+                            self._completed_final_results.append(result)
+                    self.input_wakeup.set()
+            # 空闲时不保留上一条完整的语音快照。
+            del item, snapshot, result, error
 
     def _take_next_snapshot(
         self,
@@ -510,6 +526,7 @@ class AsrScheduler:
 
         with self._lock:
             while not self._stop_requested:
+                self._cancel_active = threading.Event()
                 # final 是助手回复关键路径，必须优先于所有 pending 输入推理。
                 if self._pending_final_snapshot is not None:
                     snapshot = self._pending_final_snapshot
@@ -545,10 +562,12 @@ class AsrScheduler:
         """同步执行一次 partial provider 调用。"""
 
         # provider 协议是 async；在 ASR 专属线程中用独立事件循环运行，不共享 audio worker 事件循环。
-        transcript = asyncio.run(self.asr_provider.transcribe_partial(snapshot.pcm16))
+        transcript = self._transcribe(self.asr_provider.transcribe_partial(snapshot.pcm16))
         return PartialAsrResult(
             text=transcript.text,
-            acoustic_cue=short_speech_cue(transcript.text, snapshot.pcm16, partial=True),
+            # 截尾后的长句不能按一条独立的短答做声调修正。
+            acoustic_cue=short_speech_cue(transcript.text, snapshot.pcm16, partial=True)
+            if len(snapshot.pcm16) == snapshot.byte_count else None,
             turn_id=snapshot.turn_id,
             input_track_generation=snapshot.input_track_generation,
             byte_count=snapshot.byte_count,
@@ -559,7 +578,7 @@ class AsrScheduler:
         """同步执行一次 final provider 调用。"""
 
         # final 同样通过 ASR 专属线程的独立事件循环运行，保证同一时间只有一个 provider 调用。
-        text = asyncio.run(self.asr_provider.transcribe_final(snapshot.pcm16))
+        text = self._transcribe(self.asr_provider.transcribe_final(snapshot.pcm16))
         return FinalAsrResult(
             text=text,
             acoustic_cue=short_speech_cue(text, snapshot.pcm16),
@@ -576,7 +595,9 @@ class AsrScheduler:
             raise RuntimeError("text_eou_provider 未配置，无法执行 endpoint EOU")
 
         # endpoint EOU 必须使用 final ASR 文本，因为 partial 可能只覆盖用户最后一小段表达。
-        text = asyncio.run(self.asr_provider.transcribe_final(snapshot.pcm16))
+        text = self._transcribe(self.asr_provider.transcribe_final(snapshot.pcm16))
+        if self._cancel_active.is_set():
+            raise SupersededRecognition
         probability = float(self.text_eou_provider.predict_end_probability(text))
         return EndpointEouResult(
             text=text,

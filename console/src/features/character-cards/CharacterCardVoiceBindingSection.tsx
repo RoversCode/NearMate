@@ -1,4 +1,4 @@
-import { type ChangeEvent, useState } from "react";
+import { type ChangeEvent, useEffect, useState } from "react";
 
 import { isMac } from "../../../../shared/platformDefaults";
 import type { CharacterCard, CharacterVoiceMatchStatus } from "../../api/contracts/characterCards";
@@ -9,7 +9,8 @@ import { Select } from "@/components/ui/select";
 
 import { CharacterField, FieldGroup, FileField, TextAreaField, TextField } from "./CharacterCardFields";
 import { formatVoiceCaptionTiming } from "./characterCardFormat";
-import { streamVoxModelOptions } from "../streamvox/streamVoxModelOptions";
+import { fetchTtsModels } from "../../api/services/bootstrap";
+import { BREEZE_ORIGINAL, BREEZE_REALTIME, isBreezeModel, realtimeOption, streamVoxModelOptions } from "../streamvox/streamVoxModelOptions";
 import { parseVoiceInferenceOptionsText, type TextFieldPath } from "./characterCardDraft";
 
 /**
@@ -36,6 +37,7 @@ import { parseVoiceInferenceOptionsText, type TextFieldPath } from "./characterC
  *   语音模型绑定、参考音频与折叠的高级推理参数编辑器。
  */
 export function VoiceBindingSectionEditor({
+  baseUrl,
   card,
   isBusy,
   seedText,
@@ -52,6 +54,7 @@ export function VoiceBindingSectionEditor({
   voiceReferenceDisplayName,
   voiceMatchStatus
 }: {
+  baseUrl?: string;
   card: CharacterCard;
   isBusy: boolean;
   seedText: string;
@@ -69,6 +72,17 @@ export function VoiceBindingSectionEditor({
   voiceMatchStatus: CharacterVoiceMatchStatus | null;
 }): JSX.Element {
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [hasRealtime, setHasRealtime] = useState(false);
+  useEffect(() => {
+    // navigator.platform cannot distinguish Apple Silicon from Intel or check the Metal feature set.
+    setHasRealtime(false);
+    if (baseUrl === undefined) return;
+    let current = true;
+    void fetchTtsModels(baseUrl).then(catalog => {
+      if (current) setHasRealtime(catalog.models.some(m => m.model_id === BREEZE_REALTIME && m.download_available));
+    }).catch(() => { if (current) setHasRealtime(false); });
+    return () => { current = false; };
+  }, [baseUrl]);
   const hasAdvancedError = seedError !== null || inferenceOptionsError !== null;
 
   const isMoss = card.meta.voice_binding.streamvox_model === "moss-tts-nano-onnx";
@@ -122,9 +136,12 @@ export function VoiceBindingSectionEditor({
           onChange={(event) => onTextChange("meta.voice_binding.streamvox_model", event.target.value)}
           value={card.meta.voice_binding.streamvox_model}
         >
+          {hasRealtime || card.meta.voice_binding.streamvox_model === BREEZE_REALTIME ? (
+            <option value={realtimeOption.value} disabled={!hasRealtime}>{realtimeOption.label}</option>
+          ) : null}
           {streamVoxModelOptions.map((option) => (
             <option key={option.value} value={option.value}>
-              {option.label}
+              {hasRealtime && option.value === BREEZE_ORIGINAL ? "StreamVox 24k 原版（源自 Breeze TTS 2）" : option.label}
             </option>
           ))}
         </Select>
@@ -208,7 +225,7 @@ export function VoiceBindingSectionEditor({
             <TextAreaField
               description={isMoss
                 ? 'MOSS 会根据标点和词元数分段。mode 为 0 时克隆音色，1 时续说参考录音。留空使用默认值。'
-                : card.meta.voice_binding.streamvox_model === "breeze-tts-2-gguf"
+                : isBreezeModel(card.meta.voice_binding.streamvox_model)
                 ? 'Breeze TTS 2 可使用 instruction 控制语气，例如 {"instruction":"放慢语速，温和地说话"}。'
                 : '模型专属推理参数，使用 JSON 对象，例如 {"language":"chinese","icl":false}。'}
               label="模型专属推理参数（JSON）"

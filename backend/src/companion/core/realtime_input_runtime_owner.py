@@ -6,6 +6,7 @@ import os
 import sys
 from threading import RLock
 
+from companion.audio.voxturn.service import TurnDetection
 from companion.core.application.errors import StateConflict
 from companion.core.broadcast import BroadcastHub
 from companion.core.settings import Settings
@@ -52,6 +53,7 @@ class RealtimeInputRuntimeOwner:
         runtime: RealtimeInputRuntime | None,
         runtime_identity_factory: RuntimeIdentityFactory | None = None,
         voice_status_provider: Callable[[], dict[str, object]] | None = None,
+        turn_detection: TurnDetection | None = None,
     ) -> None:
         """登记输入资源所有权，控制面构造期间不加载模型。
 
@@ -60,11 +62,13 @@ class RealtimeInputRuntimeOwner:
             hub: 控制面广播与持久化中心。
             runtime: 已由外部准备好的输入运行时；为空时等待受管初始化。
             runtime_identity_factory: 为输入资源生成进程内唯一身份的端口。
+            turn_detection: 应用持有的本机接话模型选择，输入设备重配时保持不变。
             voice_status_provider: 读取当前角色完整语音状态的内部端口。
         Returns:
             无；自有运行时仍为空，外部运行时立即绑定身份。
         """
         self.settings = settings
+        self.turn_detection = turn_detection
         self.hub = hub
         # 唤醒缓存资格需要完整的内部语音状态；Bootstrap 的公开投影会主动移除 fingerprint。
         self._voice_status_provider = voice_status_provider
@@ -110,6 +114,9 @@ class RealtimeInputRuntimeOwner:
             None: 身份直接绑定到候选对象；回滚时 epoch 不回收。
         """
 
+        if isinstance(runtime, RealtimeInputRuntime) and self.turn_detection is not None:
+            # 热替换输入运行时不重新下载或加载模型，新旧媒体会话共享同一份本机选择。
+            runtime.turn_detection = self.turn_detection
         if runtime.input_runtime_id and runtime.input_runtime_epoch > 0:
             return
         with self._identity_lock:

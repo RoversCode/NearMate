@@ -383,4 +383,4 @@ def test_revised_voice_work_commits_only_the_new_local_file_once(tmp_path, name)
     assert dispatch("revised", "改成七点")
     assert not dispatch("revised", "改成七点")
     assert writes == ["改成七点"]
-    assert (tmp_path / name).read_text() == "改成七点"
+    assert (tmp_path / name).read_text(encoding="utf-8") == "改成七点"

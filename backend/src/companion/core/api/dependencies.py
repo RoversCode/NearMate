@@ -127,6 +127,7 @@ class CharacterCardsApiDependencies:
     user_settings: UserSettingsCoordinator
     character_voice: CharacterVoiceService
     streamvox_examples: StreamVoxExampleConsoleService
+    personal_memory: PersonalMemory | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +271,7 @@ def get_character_cards_dependencies(
         user_settings=container.user_settings,
         character_voice=container.character_voice,
         streamvox_examples=container.streamvox_examples,
+        personal_memory=getattr(container, "personal_memory", None),
     )
 
 

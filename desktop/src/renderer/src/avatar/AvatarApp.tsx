@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { ReminderAdjustmentCard } from "../components/ReminderAdjustment";
 import { AvatarDragSurface } from "../components/AvatarDragSurface";
 import { AvatarResizeFrame } from "../components/AvatarResizeFrame";
 import { AvatarActionRail } from "../components/AvatarActionRail";
@@ -418,6 +419,12 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         controlStatusLabel="悬停后可展开功能栏"
         mediaStatusLabel="拖拽可移动虚拟形象"
         mode="pet"
+        idle={
+          supportsAvatarReactions &&
+          (companionDisplayState === "waiting_wake" || companionDisplayState === "available") &&
+          !avatarRuntime.localListeningHintActive && !avatarRuntime.assistantBubble &&
+          !viewState.controlsVisible && !isFileDragActive && !reminderFeedbackActive
+        }
         onModelReady={handleModelReady}
         onModelLoadFailed={handleModelLoadFailed}
         onAvatarTap={reactToAvatarTap}
@@ -491,6 +498,13 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
           text={avatarRuntime.assistantBubble.visibleText}
           petBounds={petSurface.petBounds}
           anchor={presentationProfile.layout.headAnchor}
+        />
+      ) : !chatExpanded && !pendingInteraction && !avatarRuntime.localListeningHintActive &&
+        avatarRuntime.timedReminderSnapshot?.adjustment && avatarBridge?.runtime.controlGateway?.httpBaseUrl ? (
+        <ReminderAdjustmentCard
+          baseUrl={avatarBridge.runtime.controlGateway.httpBaseUrl}
+          snapshot={avatarRuntime.timedReminderSnapshot}
+          avatar={{ petBounds: petSurface.petBounds, anchor: presentationProfile.layout.headAnchor }}
         />
       ) : null}
       {!chatExpanded && pendingInteraction ? (

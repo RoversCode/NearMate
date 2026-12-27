@@ -376,3 +376,66 @@ def _function_tool(name: str) -> dict[str, object]:
             "parameters": {"type": "object", "properties": {}},
         },
     }
+
+
+def test_startup_ping_cannot_block_command_loop_or_retry_on_speech():
+    from threading import current_thread
+
+    from companion.llm.foreground_turn_processor import ForegroundTurnProcessor
+    from companion.realtime.assistant_process import _warmup_foreground_role_client
+
+    entered, release, done = Event(), Event(), Event()
+    caller = current_thread()
+    threads = []
+    options = []
+
+    class Offline(RecordingOpenAiClient):
+        def with_options(self, **kwargs):
+            options.append(kwargs)
+            return self
+
+        def _create(self, **kwargs):
+            threads.append(current_thread())
+            entered.set()
+            if current_thread() is not caller:
+                release.wait(2)
+            done.set()
+            raise TimeoutError("test only")
+
+    transport = Offline(None)
+    client = _client(transport)
+    processor = object.__new__(ForegroundTurnProcessor)
+    processor._client = client
+    try:
+        _warmup_foreground_role_client(client)
+        assert entered.wait(1) and caller not in threads
+        processor.warmup_foreground()
+        assert not done.is_set()
+        release.set()
+        assert done.wait(1)
+        threads[0].join(1)
+        processor.warmup_foreground()
+        assert len(threads) == len(options) == 1 and not threads[0].is_alive()
+        assert options[0]["max_retries"] == 0 and 0 < options[0]["timeout"] <= 2
+    finally:
+        release.set()
+        client.close()
+    processor.warmup_foreground()
+    assert len(threads) == 1 and transport.close_calls == 1
+
+
+def test_explicit_connectivity_check_still_reports_real_failures_and_can_retry():
+    class Offline(RecordingOpenAiClient):
+        def _create(self, **kwargs):
+            self.requests.append(kwargs)
+            raise TimeoutError("test only")
+
+    transport = Offline(None)
+    client = _client(transport)
+    try:
+        for _ in range(2):
+            with pytest.raises(TimeoutError):
+                client.warmup()
+        assert len(transport.requests) == 2
+    finally:
+        client.close()

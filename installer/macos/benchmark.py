@@ -254,8 +254,9 @@ def voice(model: Path, backend: str, rounds: int, work: Path, role: str, phrase:
     )
     loaded = time.perf_counter()
     try:
-        from companion.audio.streamvox_engine import check_moss_backend
+        from companion.audio.streamvox_engine import check_moss_backend, check_realtime_backend
         check_moss_backend(engine, model.name, backend)
+        check_realtime_backend(engine, model.name, backend)
         engine.create_voice(
             voice_id="benchmark",
             audio_path=str(card / binding["reference_audio_path"]),
@@ -358,11 +359,17 @@ def measure_suite(args, model_root: Path) -> None:
     from companion.core.native_runtime_env import configure_native_runtime_environment
 
     configure_native_runtime_environment()
-    from companion.core.voice_setup_assets import MODEL_NAMES
+    from companion.core.voice_setup_assets import read_model_catalog, selectable_model_names
+
+    catalog = read_model_catalog(
+        ROOT / "installer/model-catalog.json",
+        universal=args.backend != "metal" or args.reference or os.getenv("NEARMATE_MAC_TTS_REFERENCE") == "1",
+    )
+    model_names = selectable_model_names(catalog)
 
     for name in [*(args.model or []), *([args.worker] if args.worker else [])]:
-        if name not in MODEL_NAMES:
-            raise ValueError(f"未知模型 {name}，可选模型有 {', '.join(MODEL_NAMES)}")
+        if name not in model_names:
+            raise ValueError(f"未知模型 {name}，可选模型有 {', '.join(model_names)}")
     if args.reference:
         os.environ["NEARMATE_MAC_TTS_REFERENCE"] = "1"
     if os.getenv("NEARMATE_MAC_TTS_REFERENCE") == "1":
@@ -388,7 +395,7 @@ def measure_suite(args, model_root: Path) -> None:
     }
     results["input"], engine, resident_models = input_models(args.backend, args.rounds)
     try:
-        for model in MODEL_NAMES:
+        for model in model_names:
             if args.model and model not in args.model:
                 continue
             print(f"Testing {model}", flush=True)

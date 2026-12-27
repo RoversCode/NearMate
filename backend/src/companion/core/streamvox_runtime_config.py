@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 from typing import Any, TYPE_CHECKING
 
+from companion.audio.streamvox_models import matches_model_manifest
 from companion.core.execution_config import read_execution_configuration
 from companion.core.runtime_profile import has_fixed_runtime_profile, normalize_execution_selection
 from companion.core.voice_setup_assets import sha256_file
@@ -245,7 +246,7 @@ def read_prepared_streamvox_voice(*, execution_config_path: Path, voice_setup_pa
         manifest = json.loads(manifest_bytes)
     except (OSError, ValueError) as error:
         raise RuntimeError("本地模型尚未下载完整，请重新校验") from error
-    if not isinstance(manifest, dict) or manifest.get("model") != model or hashlib.sha256(manifest_bytes).hexdigest() != context.get("manifest_sha256"):
+    if not isinstance(manifest, dict) or not matches_model_manifest(model, manifest) or hashlib.sha256(manifest_bytes).hexdigest() != context.get("manifest_sha256"):
         raise RuntimeError("本地模型清单与已确认版本不一致")
     voice_directory = (voice_setup_path.resolve().parent / "voices" / fingerprint).resolve()
     if not voice_directory.is_dir():

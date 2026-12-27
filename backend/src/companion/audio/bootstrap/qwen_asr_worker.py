@@ -4,6 +4,7 @@ import asyncio
 import time
 from typing import Literal
 
+from companion.audio.asr_priority import cancel_recognition, check_recognition
 from companion.audio.bootstrap.qwen_asr_config import QwenAsrConfig, get_decode_profile
 from companion.audio.bootstrap.realtime_asr_runtime import ASR_SAMPLE_RATE
 from companion.observability.logging_config import get_backend_logger
@@ -51,7 +52,11 @@ class RealtimeAsrWorker:
 
         # 通过锁保证同一 worker 内只运行一个 ASR 调用，避免设备队列堆积导致延迟失控。
         async with self._run_lock:
-            logger.info("开始执行实时 ASR kind=%s", kind)
+            # 实时调度器已独占一个工作线程及其事件循环。省去每次字幕额外派发到默认线程池。
+            # 直接调用方可能运行在共享事件循环，仍需将原生运算放在线程池中。
+            if cancel_recognition.get() is not None:
+                check_recognition()
+                return self._run_sync(audio, kind)
             return await asyncio.to_thread(self._run_sync, audio, kind)
 
     def _run_sync(self, audio, kind: Literal["partial", "final"]) -> dict[str, object]:

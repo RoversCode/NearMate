@@ -7,12 +7,13 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from companion.timed_reminders.models import (
+    ReminderAdjustment,
     TimedReminder,
     TimedReminderMutation,
     TimedReminderSnapshot,
 )
 from companion.observability.logging_config import get_backend_logger
-from companion.timed_reminders.repository import TimedReminderRepository
+from companion.timed_reminders.repository import TimedReminderRepository, TimedReminderStateConflict
 
 
 logger = get_backend_logger(__name__)
@@ -37,6 +38,7 @@ class TimedReminderService:
         self._repository = repository
         self._broadcast_snapshot = broadcast_snapshot
         self._now = now
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._schedule_changed: Callable[[], None] | None = None
         self._ringing_dismissed: Callable[[tuple[str, ...]], None] | None = None
         self._transition_cleanup: set[str] | None = None
@@ -66,6 +68,7 @@ class TimedReminderService:
         self,
         *,
         content: str,
+        event_at: datetime | None = None,
         trigger_at: datetime | None = None,
         delay_seconds: int | None = None,
     ) -> TimedReminderMutation:
@@ -88,6 +91,8 @@ class TimedReminderService:
         )
         reminder = self._repository.create(
             content=content,
+            event_at=event_at,
+            countdown=delay_seconds is not None,
             trigger_at=resolved_trigger,
             now=current,
         )
@@ -160,8 +165,10 @@ class TimedReminderService:
             首次进入响铃中状态的有序记录。
         """
 
-        reminders = self._repository.activate_due(now=self._now())
-        if reminders:
+        now = self._now()
+        expired = self._repository.expire_adjustment(now)
+        reminders = self._repository.activate_due(now=now)
+        if reminders or expired:
             await self._publish_changed(notify_scheduler=False)
         return reminders
 
@@ -282,6 +289,47 @@ class TimedReminderService:
         if first_error is not None:
             raise first_error
 
+    def _announce_adjustment(self, *, reschedule: bool = False) -> None:
+        """语音桥和提炼线程只提交本地事务，唤醒与广播仍归主事件循环。"""
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(
+                lambda: loop.create_task(self._publish_changed(notify_scheduler=reschedule))
+            )
+        except RuntimeError:
+            # 应用退出时循环可能刚好关闭。
+            return
+
+    def offer_adjustment(
+        self,
+        snapshot: TimedReminderSnapshot,
+        original: TimedReminder,
+        *,
+        event_at: datetime,
+        new_event_at: datetime,
+    ) -> ReminderAdjustment | None:
+        item = self._repository.offer_adjustment(
+            snapshot, original, event_at=event_at, new_event_at=new_event_at, now=self._now()
+        )
+        if item:
+            self._announce_adjustment(reschedule=item.new_trigger_at < original.trigger_at)
+        return item
+
+    def withdraw_adjustment(self) -> None:
+        if self._repository.withdraw_adjustment():
+            self._announce_adjustment()
+
+    def decide_adjustment(self, id: str, *, accept: bool) -> TimedReminder | None:
+        try:
+            item = self._repository.decide_adjustment(id, accept=accept, now=self._now())
+        except TimedReminderStateConflict:
+            self._announce_adjustment()
+            raise
+        self._announce_adjustment(reschedule=item is not None)
+        return item
+
     def snapshot(self) -> TimedReminderSnapshot:
         """读取 HTTP 和控制连接使用的完整权威快照。
 
@@ -331,6 +379,7 @@ class TimedReminderService:
             notify_scheduler: 本次变化是否可能改变下一次调度时刻。
         """
 
+        self._loop = asyncio.get_running_loop()
         if notify_scheduler and self._schedule_changed is not None:
             try:
                 self._schedule_changed()

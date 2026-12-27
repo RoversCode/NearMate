@@ -118,7 +118,8 @@ describe("MaterialShelf", () => {
     }, vi.fn());
 
     const fallbacks = Array.from(container.querySelectorAll(".material-shelf-fallback"));
-    expect(fallbacks.map(item => item.textContent)).toEqual(["音", "视"]);
+    expect(fallbacks.map(item => item.getAttribute("aria-label"))).toEqual(["音频", "视频"]);
+    expect(fallbacks.every(item => item.querySelector("svg"))).toBe(true);
   });
 
   it("删除失败后恢复按钮以便用户重试", async () => {

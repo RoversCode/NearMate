@@ -1,8 +1,10 @@
-import { Leaf } from "lucide-react";
-import type { ChatVoiceState } from "./useChatRuntime";
+import { MicOff } from "lucide-react";
+import companionAvatarUrl from "../../../../../assets/icon.png";
 import { CompanionStatusGlyph } from "../companion/CompanionStatusGlyph";
+import type { ChatVoiceState } from "./useChatRuntime";
 import {
-  createInitialCompanionStatusState, projectCompanionStatus,
+  createInitialCompanionStatusState,
+  projectCompanionStatus,
   type CompanionStatusPresentation
 } from "../companion/companionStatus";
 
@@ -10,9 +12,12 @@ import {
  * 展示当前角色的唤醒、回复和任务状态，不承担麦克风控制。
  *
  * @param props 角色名、权威状态与保留兼容的旧语音状态。
- * @returns 同时包含状态球、明确文案和唤醒要求的陪伴状态卡。
+ * @returns 右栏中的陪伴状态，手动收起时使用紧凑的标题栏样式。
  */
 export function ChatVoiceOrb(props: {
+  compact?: boolean;
+  micUnavailable?: boolean;
+  onOpenSettings?(): void;
   state: ChatVoiceState;
   companionName: string;
   companionStatus?: CompanionStatusPresentation;
@@ -21,31 +26,81 @@ export function ChatVoiceOrb(props: {
   fallbackState.connectionStatus = "connected";
   fallbackState.legacyVoice.voiceState = props.state;
   const status = props.companionStatus ?? projectCompanionStatus(fallbackState, []);
-  // 空闲态主标签已经直接表达唤醒要求，避免右栏出现“无需再唤醒 / 无需再唤醒”重复文案。
-  const shouldShowWakeLabel = status.wakeMode !== "unknown"
-    && status.state !== "waiting_wake"
-    && status.state !== "available";
-  return (
-    <section className="chat-voice-status chat-companion-status-card" aria-label="陪伴状态" aria-live="polite">
-      <header className="chat-companion-status-heading">
-        <h2>陪伴状态</h2>
-        <span aria-hidden="true">♡</span>
-      </header>
-      <div className="chat-companion-status-body">
-        <div className={`chat-voice-orb chat-voice-orb--${status.state}`} aria-hidden="true">
-          <span className="chat-voice-orb-core"><CompanionStatusGlyph state={status.state} /></span>
-          <span className="chat-voice-orb-ring" />
-        </div>
-        <div className="chat-voice-copy">
-          <strong className="chat-voice-companion-name">{props.companionName}</strong>
-          <span className="chat-voice-state" data-voice-state={status.state}>
-            <i className="chat-voice-state-dot" aria-hidden="true" />
-            {status.label}
-          </span>
-          {shouldShowWakeLabel ? <small>{status.wakeLabel}</small> : null}
+  // 空闲态主标签已经直接表达唤醒要求，避免出现“无需再唤醒 / 无需再唤醒”重复文案。
+  const shouldShowWakeLabel =
+    status.wakeMode !== "unknown" && status.state !== "waiting_wake" && status.state !== "available";
+  const micUnavailable = props.micUnavailable && status.state !== "error";
+  const replaceWakeHint =
+    micUnavailable &&
+    (status.state === "available" ||
+      status.state === "waiting_wake" ||
+      status.state === "listening" ||
+      status.state === "syncing");
+  const secondary = micUnavailable
+    ? replaceWakeHint
+      ? null
+      : "麦克风未连接"
+    : shouldShowWakeLabel
+      ? status.wakeLabel
+      : null;
+  const description = micUnavailable ? "检查麦克风权限和输入设备。" : status.description;
+  const identity = (
+    <div
+      className="chat-presence"
+      data-voice-state={replaceWakeHint ? "mic-off" : status.state}
+      title={description}
+    >
+      <span className={`chat-voice-orb chat-voice-orb--${status.state}`} aria-hidden="true">
+        <img src={companionAvatarUrl} alt="" draggable={false} />
+      </span>
+      <div className="chat-voice-copy">
+        <strong title={props.companionName}>{props.companionName}</strong>
+        <div className="chat-voice-state" role="status">
+          {replaceWakeHint ? (
+            <MicOff size={13} aria-hidden="true" />
+          ) : status.state === "listening" || status.state === "responding" ? (
+            <span className="chat-wave" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+            </span>
+          ) : (
+            <i className="chat-voice-dot" aria-hidden="true" />
+          )}
+          <span>{replaceWakeHint ? "麦克风未连接" : status.label}</span>
+          {secondary && <small>{secondary}</small>}
         </div>
       </div>
-      <p className="chat-companion-status-prompt"><Leaf size={14} aria-hidden="true" /> {status.description}</p>
+      {!props.compact && !micUnavailable && (
+        <span className="chat-state-glyph" aria-hidden="true">
+          <CompanionStatusGlyph state={status.state} size={19} />
+        </span>
+      )}
+    </div>
+  );
+  if (props.compact) return identity;
+
+  return (
+    <section className="chat-companion" data-state={status.state} aria-label="陪伴状态">
+      <h2>陪伴状态</h2>
+      {identity}
+      {micUnavailable && props.onOpenSettings ? (
+        <div className="chat-voice-help">
+          <span>文字聊天可用</span>
+          <button
+            className="chat-voice-settings"
+            type="button"
+            onClick={props.onOpenSettings}
+            title={description}
+          >
+            检查语音设置
+          </button>
+        </div>
+      ) : (
+        <p>{description}</p>
+      )}
     </section>
   );
 }

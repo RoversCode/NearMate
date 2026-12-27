@@ -224,3 +224,16 @@ def test_spaced_lowercase_n_requires_two_separate_falling_hums(pitch):
         assert short_speech_cue(text, phrase) is None
     for audio in (first, first + second, two_syllables(pitch), phrase + bytes(32 * 200) + first):
         assert short_speech_cue("n n", audio) is None
+
+
+@pytest.mark.parametrize("text", ["啊！哎，啊！哎。", "啊，嗯！啊，嗯。", "啊哎啊哎"])
+def test_repeated_filler_needs_two_distinct_falling_hums_and_final_text(text):
+    first = syllable(210, (1.17, 1.13, 1, 0.86), 215)
+    second = syllable(210, (1.11, 1, 0.84, 0.74), 185)
+    pair = first + bytes(32 * 210) + second
+    assert short_speech_cue(text, pair) == "nasal_pair"
+    assert short_speech_cue(text, pair, partial=True) is None
+    for phrase in ("啊哎，啊哎？", "啊哎，停一下。", "啊，哎，我想改一下。", "啊！哎，啊！哎，不是。", "好嘞，好嘞。"):
+        assert short_speech_cue(phrase, pair) is None
+    for signal in (first, first + second, two_syllables(), pair + bytes(32 * 300) + first):
+        assert short_speech_cue(text, signal) is None

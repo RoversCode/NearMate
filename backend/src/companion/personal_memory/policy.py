@@ -6,6 +6,8 @@ import re
 import unicodedata
 from collections.abc import Callable
 
+from companion.text.speech_variants import comparison_text
+
 MAX_LENGTH = 180
 
 
@@ -121,6 +123,8 @@ def extract_preference(text: str) -> str | None:
 
 def command(text: str) -> tuple[str, str] | None:
     value = clean(text)
+    if withhold(value) and not other_frame(value) and not re.match(r"^(?:请)?(?:别|不要)记住.+", value):
+        return "withdraw", ""
     if _INSPECT.fullmatch(value.rstrip("？?")):
         return "inspect", ""
     if _BULK.fullmatch(value):
@@ -142,40 +146,77 @@ def command(text: str) -> tuple[str, str] | None:
     return None
 
 
-def conflicts(text: str, existing: str) -> bool:
-    """仅识别称呼变化和明确的相反偏好，喜欢不同的食物可以并存。"""
-    a, b = key(text), key(existing)
-    if _NICKNAME.fullmatch(a) and _NICKNAME.fullmatch(b):
-        return a != b
+def local_intent(text: str) -> tuple[str, str] | None:
+    """Treat a non-retention boundary as withdrawal, including a negated save with a named object."""
+    if withhold(text) and not other_frame(text):
+        return "withdraw", ""
+    return command(text)
+
+
+def conflict_matcher(text: str) -> Callable[[str], bool] | None:
+    """只匹配称呼和明确相反的偏好。一般查询不必对每一条做规范化。"""
+    if re.search(r"[?？]|什么|怎么|哪个|哪种|[吗么呢]$", text):
+        return None
+    a = key(text)
+    if _NICKNAME.fullmatch(a):
+        return lambda b: bool(a != b and _NICKNAME.fullmatch(b))
     match = re.fullmatch(r"我(不)?(喜欢|爱喝|爱吃)(.+)", a)
-    return bool(match and b == "我" + ("" if match[1] else "不") + match[2] + match[3])
+    if not match:
+        return None
+    opposite = "我" + ("" if match[1] else "不") + match[2] + match[3]
+    return lambda b: b == opposite
+
+
+def conflicts(text: str, existing: str) -> bool:
+    match = conflict_matcher(text)
+    return bool(match and match(key(existing)))
+
+
+def always_relevant(text: str) -> bool:
+    """称呼和表达风格不受当前问题话题的限制。"""
+    if not _GLOBAL_STYLE.search(text):
+        return False
+    if re.search(
+        r"在.{1,20}(?:时|里|场合|期间)|(?:开会|出差|读书会|工作|打字|语音)时|如果|仅限|英文名|中文名", text
+    ):
+        return False
+    return bool(
+        re.search(
+            r"^(?:(?:请你?|希望你|我希望你|以后|今后|平时|我喜欢|我偏好|我习惯|默认|你|尽量|始终|用|我的))*"
+            r"(?:叫我|称呼我|我的名字|我叫|说话|回复|回答|中文|英文|简体中文|繁体中文|简明|简短|分点|语言偏好)"
+            r"|^(?:my name|call me |(?:please )?(?:reply|respond)|i prefer .{0,12}answers?)",
+            text,
+            re.IGNORECASE,
+        )
+    )
+
+
+def tokens(value: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", value.casefold())
+    return {
+        token
+        for word in words
+        for token in ([word] if word.isascii() else [word[i : i + 2] for i in range(len(word) - 1)])
+    } - {
+        "我喜",
+        "喜欢",
+        "我不",
+        "我的",
+        "习惯",
+        "我想",
+        "一个",
+        "可以",
+        "我是",
+        "的时",
+        "我爱",
+        "the",
+        "and",
+        "like",
+    }
 
 
 def make_relevance_scorer(query: str) -> Callable[[str], int]:
     """每轮只解析一次问题。只有当前请求使用这个匹配器，不跨角色缓存正文。"""
-
-    def tokens(value: str) -> set[str]:
-        words = re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", value.casefold())
-        return {
-            token
-            for word in words
-            for token in ([word] if word.isascii() else [word[i : i + 2] for i in range(len(word) - 1)])
-        } - {
-            "我喜",
-            "喜欢",
-            "我不",
-            "我的",
-            "习惯",
-            "我想",
-            "一个",
-            "可以",
-            "我是",
-            "的时",
-            "我爱",
-            "the",
-            "and",
-            "like",
-        }
 
     if len(query) > 16384:
         query = query[:8192] + " " + query[-8192:]
@@ -186,7 +227,163 @@ def make_relevance_scorer(query: str) -> Callable[[str], int]:
     def score(text: str) -> int:
         matches = len(tokens(text) & terms)
         related = any(fact.search(text) for fact in topics)
-        preferred = _GLOBAL_STYLE.search(text) or (broad and _PREFERENCE.fullmatch(text))
+        preferred = always_relevant(text) or (broad and _PREFERENCE.fullmatch(text))
         return 3 * matches + 2 * int(related) + int(bool(preferred))
 
     return score
+
+
+# This gate is applied before forming an online job and again to model output.
+# Time words and punctuation are intentionally allowed here, unlike the v1 single-line preference matcher.
+_SENSITIVE = re.compile(
+    r"病历|看病|确诊|疾病|医院|诊断|就医|医生|手术|住院|药物|处方|治疗|胰岛素|抑郁|患有|性取向|性生活|"
+    r"宗教|政治倾向|收入|工资|手机号|电话号码|家庭地址|门牌|护照|银行账户|密保|信用卡|助记词|"
+    r"医疗|复诊|初诊|门诊|挂号|牙科|牙医|诊所|服药|吃药|过敏|怀孕|体检|肿瘤|疫苗|健康状况|慢性病|艾滋|自杀|自残|"
+    r"\b(?:medical|dentist|dental|clinic|prescription|diagnos\w*|disease|medication|passport|bank details|phone number|health|allerg\w*|"
+    r"salary|diagnosed|hospital|therap\w*|password|private key|ssn|token|pin code)\b|"
+    r"\b(?:ghp|github_pat|xox[barp])[-_][\w-]+|[A-Za-z0-9_-]{32,}",
+    re.IGNORECASE,
+)
+_WITHHOLD = re.compile(
+    r"(?:别|不要|不用|不准|不能|不许|不想让你|不需要)(?:你|帮我|再|把.*?|给我)?(?:记住|记下|记录|留到下次|保存|存入|存下来|(?:写进|写入|放进|放到|存到|加入)(?:你的|我的)?(?:长期)?记忆|记了|记这|记我|记(?=[，,。！\s]|$))"
+    r"|(?:仅限|只限|只在|就这次)(?:这次|本次|当前)(?:聊天|会话|对话)|不要留痕|不留记录|别往心里记"
+    r"|\b(?:do not|don't|never) (?:save|remember|store|record)\b|off the record",
+    re.IGNORECASE,
+)
+_NO_ASK = re.compile(
+    r"(?:别|不要|不必|不用|不准|不想|先不|暂时不)(?:你|主动|再|继续|来|一直|老|总是|追|跟我){0,5}(?:问|聊|提|催|打扰|关心|提醒)"
+    r"|等我(?:自己|主动)?(?:讲|说|提|告诉)|(?:我|由我)(?:自己|主动)(?:说|提)|(?:do not|don't|never) (?:bring up|ask|remind)",
+    re.IGNORECASE,
+)
+_OTHER_FRAME = re.compile(
+    r"照着我说的|翻译(?:下|一|这|成)|听写|代.{0,6}回答|替.{0,6}(?:回答|说|查)|台词|扮演|角色扮演|读一段|"
+    r"假设|假如|开玩笑|练习翻译|举个例子|念.{0,6}回信|不代表我|\b(?:role.?play|pretend|translate|dictation|hypothetical)\b",
+    re.IGNORECASE,
+)
+_REVISION = re.compile(
+    r"^(?:啊|嗯|哦|呃|哎|唉|等下|等一下|等会儿|等等|抱歉|刚才|上面|其实|那|我|[\s，,。])*(?:不对|不是|别记|说错|听错|弄错|口误|更正|纠正|改口|撤回|作废|取消|开玩笑)"
+    r"|改(?:到|成|为)|不再|推迟|推到|取消了|不是我|别算我|\b(?:actually|correction|i meant|rescheduled)\b",
+    re.IGNORECASE,
+)
+
+
+_OTHER_PERSON = (
+    r"(?:同学|朋友|室友|同事|客户|老板|学生|邻居|师傅|老师|同伴|同桌|同事家人|"
+    r"女友|男友|男朋友|女朋友|爱人|妻子|丈夫|太太|老婆|老公|儿子|女儿|孩子|"
+    r"爸(?:爸)?|妈(?:妈)?|父亲|母亲|奶奶|爷爷|姥姥|姥爷|外婆|外公|阿姨|姑姑|舅舅|"
+    r"[表堂师干]?[兄弟姐妹哥]{1,2}|亲戚|别人|对方|他(?:们)?|她(?:们)?)"
+)
+_INDEPENDENT_SUBJECT = re.compile(r"^(?:(?:我|用户)(?:家|的)?|咱们?的?)?" + _OTHER_PERSON + r"(.+)$")
+_REASSIGNED = re.compile(
+    r"(?:说|讲|提|指|描述)(?:的|到的|的是指)(?:那个人|那位|那个|那件事|那句)?(?:其实|明明|原来)?(?:是|指)(?:我|咱|用户)?的?"
+    + _OTHER_PERSON
+    + r"|(?:说|讲|指|提到)的?(?:并)?不是我(?:自己|本人)?|不是我(?:自己|本人)(?:[，。,.！!]|$)"
+    r"|(?:刚才|刚刚|前面|那句|上句).{0,10}我(?:帮|替).{1,10}(?:说|念|答)的"
+    r"|(?:i meant|i was talking about) (?:my (?:friend|sister|brother|colleague)|him|her|them)\b",
+    re.IGNORECASE,
+)
+
+
+def reassigned(text: str) -> bool:
+    """An explicit change of speaker revokes the previous evidence before contacting the provider."""
+    return bool(_REASSIGNED.search(text))
+
+
+def third_party_only(text: str) -> bool:
+    # “同事聚餐”是集体活动名，“同事的聚餐”仍按第三方处理。
+    if re.match(r"^(?:同事|同学|朋友)(?:聚餐|聚会)(?:的?时间)?(?:改|调整|提|挪|推|延|顺)", text.strip()):
+        return False
+    match = _INDEPENDENT_SUBJECT.match(text.strip())
+    if not match or re.search(r"我|用户|咱|一起|共同", match[1]):
+        return False
+    # Include shared experiences and relationships, exclude somebody else's standalone biography.
+    return bool(
+        re.search(
+            r"喜欢|偏爱|爱[吃喝听看]|讨厌|习惯|(?:不|只)[吃喝]|要去|打算|准备|出差|计划|要到|"
+            r"(?:周|月|明天|今天|后天).{0,6}(?:去|来|飞|搬|做)|改了|搬家|改到|住在|去过|出生|叫|名字|在读|就职",
+            match[1],
+        )
+    )
+
+
+def withhold(text: str) -> bool:
+    return bool(_WITHHOLD.search(clean(text)))
+
+
+def no_ask(text: str) -> bool:
+    return bool(_NO_ASK.search(clean(text)))
+
+
+def other_frame(text: str) -> bool:
+    return bool(_OTHER_FRAME.search(text))
+
+
+def frame_length(text: str) -> int:
+    if re.search(r"结束.{0,6}(?:扮演|演戏|翻译|练习|听写)|(?:扮演|台词|听写).{0,10}(?:结束|到这)", text):
+        return 0
+    if re.search(
+        r"几轮|接下来.{0,3}(?:都|一直)|角色扮演|我(?:扮)?演|剧本|台词|role.?play", text, re.IGNORECASE
+    ):
+        return -1
+    return 1
+
+
+def ends_frame(text: str) -> bool:
+    return bool(
+        re.search(r"回到我本人|回到现实|退出角色|停止扮演|换个话题|不演了|翻译结束|下面说我自己", text)
+    )
+
+
+def revises(text: str) -> bool:
+    return bool(_REVISION.search(text))
+
+
+def eligible_text(text: str) -> bool:
+    if not text or len(text) > 6000 or not text.strip():
+        return False
+    value = unicodedata.normalize("NFKC", comparison_text(text))
+    return not (
+        _PRIVATE.search(value)
+        or _ACTION.search(value)
+        or _SENSITIVE.search(value)
+        or withhold(value)
+        or reassigned(value)
+        or third_party_only(value)
+        or command(value)
+    )
+
+
+class Lexicon:
+    """Per-revision lexical postings. No text retained beyond its originating index."""
+
+    def __init__(self, texts: tuple[str, ...], always: frozenset[int]):
+        self.size = len(texts)
+        self.always = always
+        self.by_word: dict[str, list[int]] = {}
+        self.topics = [set() for _ in _TOPICS]
+        self.preferences = set()
+        for i, text in enumerate(texts):
+            for term in tokens(text):
+                self.by_word.setdefault(term, []).append(i)
+            for j, (_, pattern) in enumerate(_TOPICS):
+                if pattern.search(text):
+                    self.topics[j].add(i)
+            if _PREFERENCE.fullmatch(text):
+                self.preferences.add(i)
+
+    def scores(self, query: str) -> list[int]:
+        if len(query) > 16384:
+            query = query[:8192] + " " + query[-8192:]
+        ranks = [0] * self.size
+        for word in tokens(query):
+            for i in self.by_word.get(word, ()):
+                ranks[i] += 3
+        relevant = set()
+        for j, (pattern, _) in enumerate(_TOPICS):
+            if pattern.search(query):
+                relevant.update(self.topics[j])
+        for i in relevant:
+            ranks[i] += 2
+        for i in self.always | self.preferences if _BROAD.search(query) else self.always:
+            ranks[i] += 1
+        return ranks

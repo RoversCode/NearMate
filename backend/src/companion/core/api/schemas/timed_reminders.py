@@ -13,6 +13,7 @@ class CreateTimedReminderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     content: str = Field(min_length=1, max_length=500)
+    event_at: datetime | None = None
     trigger_at: datetime | None = None
     delay_seconds: int | None = Field(default=None, gt=0)
 
@@ -87,6 +88,14 @@ class UpdateTimedReminderRequest(BaseModel):
         if self.content is None and self.trigger_at is None and self.delay_seconds is None:
             raise ValueError("至少提供一项需要修改的字段")
         return self
+
+
+class DecideAdjustmentRequest(BaseModel):
+    """只接受已展示建议的随机编号和明确选择，不接受时间或目标参数。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    id: str = Field(min_length=1, max_length=64)
+    accept: bool
 
 
 class DismissTimedRemindersRequest(BaseModel):

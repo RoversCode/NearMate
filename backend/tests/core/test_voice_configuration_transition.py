@@ -92,3 +92,59 @@ async def test_llm_save_does_not_build_runtime_before_voice_confirmation(tmp_pat
     controller._build_runtime_replacement = Mock()
     assert await controller._prepare_runtime_replacement() is None
     controller._build_runtime_replacement.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_voice_switch_hands_off_media_before_detaching_the_runtime(tmp_path):
+    """The media bridge must still have a live client for both wakeups during handoff."""
+    from companion.realtime.assistant_process_handle import SwappableAssistantProcessClient
+
+    controller, voice, steps = coordinator(tmp_path)
+    client = SwappableAssistantProcessClient(
+        SimpleNamespace(notify_bridge_work_available=lambda: steps.append("wake"))
+    )
+
+    def detach():
+        steps.append("detach")
+        client.replace(None)
+
+    async def handoff():
+        client.notify_bridge_work_available()
+        steps.append("handoff")
+        client.notify_bridge_work_available()
+
+    controller.stop_voice_setup_consumers = handoff
+    controller.assistant_process_supervisor.detach_for_shutdown = detach
+    await controller.start_voice_setup(model_id="model")
+    assert steps == [
+        "closed_gate", "wake", "handoff", "wake", "detach",
+        "assistant_stopped", "input_stopped", "worker_started",
+    ]
+    voice.start.assert_called_once_with("model")
+
+
+@pytest.mark.asyncio
+async def test_voice_switch_retries_only_unfinished_cleanup_steps(tmp_path):
+    """Failure before or after detachment must not release a new worker early."""
+    controller, voice, _ = coordinator(tmp_path)
+    media = AsyncMock(side_effect=[RuntimeError("media failed"), None])
+    detach = Mock(return_value=None)
+    stop = Mock(side_effect=[RuntimeError("assistant failed"), None])
+    controller.stop_voice_setup_consumers = media
+    controller.assistant_process_supervisor.detach_for_shutdown = detach
+    controller.assistant_process_supervisor.shutdown = stop
+
+    with pytest.raises(RuntimeError, match="media failed"):
+        await controller.start_voice_setup(model_id="model")
+    detach.assert_not_called()
+    stop.assert_not_called()
+    with pytest.raises(RuntimeError, match="assistant failed"):
+        await controller.start_voice_setup(model_id="model")
+    voice.start.assert_not_called()
+
+    await controller.start_voice_setup(model_id="model")
+    assert media.await_count == 2
+    detach.assert_called_once()
+    assert stop.call_count == 2
+    voice.start.assert_called_once_with("model")
+    assert not controller._voice_cleanup_steps

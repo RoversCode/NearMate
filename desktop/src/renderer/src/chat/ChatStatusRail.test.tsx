@@ -148,7 +148,7 @@ describe("ChatVoiceOrb", () => {
 });
 
 describe("ChatStatusRail", () => {
-  it("常驻角色状态并展示活动任务、提醒和已启用 Skill", () => {
+  it("常驻角色状态并展示活动任务、提醒和已启用技能", () => {
     render(<ChatStatusRail companionName="火花" voiceState="ready" workspace={workspace()} llmAccountStatus={accountStatus} />);
 
     expect(screen.getByRole("complementary", { name: "当前状态" })).toBeTruthy();
@@ -318,11 +318,24 @@ describe("ChatStatusRail", () => {
 
     expect(screen.getByText("取消任务失败")).toBeTruthy();
     expect(screen.getByText("修改提醒失败")).toBeTruthy();
-    const closeButtons = screen.getAllByRole("button", { name: "关闭错误提示" });
-    fireEvent.click(closeButtons[0]);
-    fireEvent.click(closeButtons[1]);
+    const closeError = (message: string) => {
+      const alert = screen.getByText(message).closest<HTMLElement>('[role="status"]')!;
+      fireEvent.click(within(alert).getByRole("button", { name: "关闭错误提示" }));
+    };
+    closeError("取消任务失败");
+    closeError("修改提醒失败");
     expect(clearWorkspaceError).toHaveBeenNthCalledWith(1, "activity");
     expect(clearWorkspaceError).toHaveBeenNthCalledWith(2, "reminder");
+  });
+
+  it("响铃固定在可滚动的分组上方，折叠提醒分组也能停止响铃", () => {
+    render(<ChatStatusRail companionName="火花" voiceState="ready" workspace={workspace()} />);
+    const alert = screen.getByRole("region", { name: "提醒响铃" });
+    expect(alert.closest(".chat-status-scroll")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^提醒/ }));
+    expect(screen.queryByText("下午三点开会")).toBeNull();
+    expect(screen.getByText("喝水")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "知道了" })).toBeTruthy();
   });
 
   it("提醒知道了会把当前响铃批次作为整体提交", () => {
@@ -378,7 +391,7 @@ describe("ChatStatusRail", () => {
     expect(screen.getByText("暂时无法回复")).toBeTruthy();
     expect(screen.getByText("当前没有活动任务")).toBeTruthy();
     expect(screen.getByText("当前没有待处理提醒")).toBeTruthy();
-    expect(screen.getByText("暂无已启用 Skill")).toBeTruthy();
+    expect(screen.getByText("暂无已启用技能")).toBeTruthy();
   });
 
   it("手动折叠分组后，若任务转为 waiting_user、提醒到点转响铃或出现组内错误会自动展开，且非法提醒时间不崩溃不输出 NaN", () => {

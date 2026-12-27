@@ -165,6 +165,7 @@ export function registerPanelChatIpcHandlers(
     input.environmentSnapshot.prepareTextSnapshot();
     return { accepted: true };
   });
+  ipcMain.handle("chat:microphone-available", CHAT_WINDOW, () => input.aecSidecarSupervisor.microphoneAvailable?.() ?? null);
   ipcMain.handle("chat:get-mode", CHAT_WINDOW, () => input.getRuntime()?.chatLifecycle?.currentMode() ?? "collapsed");
   ipcMain.handle("chat:open-external-url", CHAT_WINDOW, async (_event: IpcMainInvokeEvent, payload: unknown) => {
     const url = readExternalHttpUrl(payload);

@@ -32,6 +32,8 @@ type ExposedChatBridge = {
   getMaterialFailureReport(): Promise<unknown>;
   getMaterialThumbnail(path: string): Promise<string | null>;
   getPathForFile(file: File): string;
+  getMicrophoneAvailable(): Promise<boolean | null>;
+  onMicrophoneAvailability(listener: (ready: boolean) => void): () => void;
   setChatMode(mode: "collapsed" | "expanded"): void;
   getChatMode(): Promise<"collapsed" | "expanded" | null>;
   startChatDrag(point: { screenX: number; screenY: number }): void;
@@ -56,6 +58,31 @@ describe("chat preload bridge", () => {
 
   afterAll(() => {
     process.argv = originalProcessArgv;
+  });
+
+  it("采音状态只允许布尔值，卸载移除监听", async () => {
+    let api!: ExposedChatBridge;
+    let event!: (_: unknown, arg: unknown) => void;
+    const invoke = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce({ text: "unexpected" });
+    const removeListener = vi.fn();
+    vi.doMock("electron", () => ({
+      contextBridge: { exposeInMainWorld: (_: string, value: ExposedChatBridge) => { api = value; } },
+      ipcRenderer: { invoke, on: (_: string, fn: typeof event) => { event = fn; }, removeListener },
+      webUtils: {}
+    }));
+    await import("./chat");
+    expect(await api.getMicrophoneAvailable()).toBe(false);
+    expect(await api.getMicrophoneAvailable()).toBeNull();
+    expect(invoke).toHaveBeenCalledWith("chat:microphone-available");
+    const publish = vi.fn();
+    const dispose = api.onMicrophoneAvailability(publish);
+    event(null, "false");
+    event(null, true);
+    event(null, { value: true });
+    event(null, false);
+    expect(publish.mock.calls).toEqual([[true], [false]]);
+    dispose();
+    expect(removeListener).toHaveBeenCalledWith("chat:microphone-availability", event);
   });
 
   it("向 renderer 暴露聊天窗口控制能力", async () => {

@@ -15,6 +15,79 @@ const emptyTurnSubmissionState = {
   finalizedSubmissionIds: new Set<string>()
 };
 
+describe("ChatMessageList 阅读与定位", () => {
+  const today = new Date().setHours(12, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const history: ChatState = {
+    ...emptyTurnSubmissionState, draftAssistantText: "还在生成", companionName: "火花",
+    messages: [
+      { id: "m1", role: "user", senderName: "我", text: "昨天的链接", createdAt: yesterday.getTime() },
+      { id: "m2", role: "assistant", senderName: "火花", text: "https://example.org/" + "test".repeat(30), createdAt: today },
+      { id: "m3", role: "user", senderName: "我", text: "收到了", createdAt: today + 5000 }
+    ]
+  };
+  const chat = <ChatMessageList state={history} companionAvatarUrl="chat.png" userAvatarUrl="me.png" />;
+
+  it("跨日对话按本地日期分段，草稿不重复插入同一天的日期", () => {
+    render(chat);
+    expect(screen.getAllByLabelText("消息日期").map(node => node.textContent)).toEqual(["昨天", "今天"]);
+  });
+
+  it("连续短句只提供一个时间锚点，隔一段时间重新开聊时再显示时间", () => {
+    const second = history.messages[1];
+    const messages = [0, 1, 2, 32].map((minutes, index) => ({
+      ...second, id: String(index), createdAt: today + minutes * 60000
+    }));
+    render(<ChatMessageList state={{ ...history, messages, draftAssistantText: "" }}
+      companionAvatarUrl="chat.png" userAvatarUrl="me.png" />);
+    expect(screen.getAllByLabelText("消息日期")).toHaveLength(1);
+    expect(screen.getAllByLabelText("对话时间").map(node => node.textContent)).toEqual(["12:00", "12:32"]);
+  });
+
+  it("仅已完成的消息提供复制，长链接按原文复制，剪贴板拒绝时不会误报成功", async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("denied"));
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(chat);
+    const buttons = screen.getAllByRole("button", { name: "复制消息" });
+    expect(buttons).toHaveLength(3);
+    fireEvent.click(buttons[1]);
+    await screen.findByText("已复制");
+    expect(writeText).toHaveBeenCalledWith(history.messages[1].text);
+    fireEvent.click(buttons[0]);
+    await screen.findByText("复制失败");
+    expect(writeText).toHaveBeenCalledTimes(2);
+  });
+
+  it("布局变化跟随末尾，上翻后不被详情开合或输入框增高拉走", () => {
+    let resize: () => void = () => {};
+    const disconnect = vi.fn();
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    try {
+      const { unmount } = render(chat);
+      const list = screen.getByRole("region", { name: "聊天记录" });
+      Object.defineProperties(list, {
+        scrollHeight: { configurable: true, value: 1000 },
+        clientHeight: { configurable: true, value: 300 }
+      });
+      resize();
+      expect(list.scrollTop).toBe(1000);
+      list.scrollTop = 40;
+      fireEvent.scroll(list);
+      resize();
+      expect(list.scrollTop).toBe(40);
+      unmount();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("ChatMessageList taskResult card", () => {
   it("用户消息以可折叠卡展示选中文档引用", () => {
     const { container } = render(

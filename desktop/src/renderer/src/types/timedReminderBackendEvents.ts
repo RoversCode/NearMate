@@ -1,3 +1,4 @@
+import { isReminderAdjustment, type ReminderAdjustment } from "../../../../../shared/reminderAdjustment";
 import { isStandardUuid } from "../../../shared/uuid";
 import type { CoreToUiEventNameByDomain } from "./eventCatalog";
 import {
@@ -33,6 +34,7 @@ export type TimedReminderCompact = {
 export type TimedReminderSnapshot = {
   runtime_id: string;
   revision: number;
+  adjustment?: ReminderAdjustment;
   active: TimedReminderCompact[];
   recent: TimedReminderCompact[];
 };
@@ -85,7 +87,7 @@ function isTimedReminderSnapshot(value: unknown): value is TimedReminderSnapshot
     return false;
   }
   const snapshot = value as Partial<TimedReminderSnapshot>;
-  return hasExactKeys(value, SNAPSHOT_KEYS)
+  return hasExactKeys(value, Object.hasOwn(value, "adjustment") ? [...SNAPSHOT_KEYS, "adjustment"] : SNAPSHOT_KEYS)
     && typeof snapshot.runtime_id === "string"
     && isStandardUuid(snapshot.runtime_id)
     && Number.isInteger(snapshot.revision)
@@ -93,6 +95,8 @@ function isTimedReminderSnapshot(value: unknown): value is TimedReminderSnapshot
     && Array.isArray(snapshot.active)
     && snapshot.active.length <= 5
     && snapshot.active.every(item => isTimedReminder(item, ACTIVE_STATES))
+    && (!Object.hasOwn(value, "adjustment")
+      || isReminderAdjustment(snapshot.adjustment, snapshot.active, isStandardUuid, isIsoDate))
     && Array.isArray(snapshot.recent)
     && snapshot.recent.length <= 20
     && snapshot.recent.every(item => isTimedReminder(item, TERMINAL_STATES));

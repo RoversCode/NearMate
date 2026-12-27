@@ -48,6 +48,7 @@ export type TtsModelDescriptor = {
   download_available: boolean;
   backend_note?: string | null;
   apple_upgrade?: boolean;
+  is_default?: boolean;
   realtime?: {
     supported: boolean;
     source: "session" | "reference";

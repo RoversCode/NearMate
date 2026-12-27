@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from companion.activities.runtime.registry import ActivityRuntimeRegistry
 from companion.activities.runtime.service import ActivityService
+from companion.audio.voxturn.service import TurnDetection
 from companion.background_agent.config_commit_lock import (
     BackgroundAgentConfigCommitLock,
 )
@@ -95,6 +96,7 @@ from companion.realtime.assistant_output_health import AssistantOutputHealthLedg
 from companion.realtime.assistant_request_ownership import AssistantRequestOwnershipLedger
 from companion.realtime.notify_queue import NotifyQueue
 from companion.runtime_memory.store import RuntimeMemoryStore
+from companion.personal_memory.extraction import OnlineExtractor
 from companion.personal_memory.service import PersonalMemory
 from companion.foreground_self_reflection.registry import ForegroundAttentionCoordinator
 from companion.foreground_self_reflection.service import ForegroundSelfReflectionService
@@ -651,6 +653,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
         runtime=options.realtime_input_runtime,
         runtime_identity_factory=runtime_identity_factory,
         voice_status_provider=tts_setup.status_payload,
+        turn_detection=TurnDetection(hub.bootstrap_secret_store.db_path.parent / "turn-detection"),
     )
     # 用量服务先于助手进程所有者构造，任何世代在退出阶段补发的终态都能进入同一私有旁路。
     background_agent_usage_service = BackgroundAgentUsageService(
@@ -668,7 +671,14 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     )
     # Progress、任务记忆和 Activity 中断共用同一主进程终态结算边界。
     runtime_memory_store = RuntimeMemoryStore()
-    personal_memory = PersonalMemory(hub.bootstrap_secret_store.db_path.parent / "personal-memory")
+    memory_extractor = OnlineExtractor(lambda: hub.settings.llm)
+    personal_memory = PersonalMemory(
+        hub.bootstrap_secret_store.db_path.parent / "personal-memory",
+        extractor=memory_extractor,
+        reminders=timed_reminder_service,
+        match_reminder=memory_extractor.match_reminder,
+        active_card=hub.character_cards.load_active_card_id,
+    )
     foreground_attention = ForegroundAttentionCoordinator(
         runtime_epoch=max(assistant_process_supervisor.client.current_epoch, 1),
     )
@@ -1168,6 +1178,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
     # 应用生命周期：统一收口启动与停止流程，按需挂载 LiveKit 会话。
     lifecycle = ApplicationLifecycle(
         hub=hub,
+        personal_memory=personal_memory,
         application_status=application_status,
         realtime_input_runtime_owner=realtime_input_runtime_owner,
         assistant_process_supervisor=assistant_process_supervisor,

@@ -23,11 +23,11 @@ describe("calculateLive2dMouthOpenValue", () => {
   it("按 SDK 的 lipSyncGain、pow 和有声最低开口生成嘴型值", () => {
     const buffer = new Float32Array([0.01, -0.01, 0.01, -0.01]);
 
-    const value = calculateLive2dMouthOpenValue(buffer, {
-      lipSyncGain: 1.5,
+    const analysis = analyzeLive2dAudioFrame(buffer, {
       maxDecibels: -10,
       minDecibels: -90
     });
+    const value = calculateLive2dMouthOpenValue(analysis, 1.5);
 
     expect(value).toBeCloseTo(Math.pow(0.9, 1.15));
   });
@@ -35,11 +35,11 @@ describe("calculateLive2dMouthOpenValue", () => {
   it("静音窗口保持闭嘴", () => {
     const buffer = new Float32Array([0, 0, 0, 0]);
 
-    const value = calculateLive2dMouthOpenValue(buffer, {
-      lipSyncGain: 1.5,
+    const analysis = analyzeLive2dAudioFrame(buffer, {
       maxDecibels: -10,
       minDecibels: -90
     });
+    const value = calculateLive2dMouthOpenValue(analysis, 1.5);
 
     expect(value).toBe(0);
   });

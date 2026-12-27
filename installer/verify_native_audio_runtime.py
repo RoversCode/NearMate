@@ -8,6 +8,24 @@ from pathlib import Path
 import sys
 
 
+def voice_model_evidence(catalog: dict[str, dict]) -> dict[str, list[str]]:
+    """使用与控制台相同的设备清单，检查打包的 SDK 能分开加载两套权重。"""
+    from companion.audio.streamvox_models import BREEZE_ORIGINAL, BREEZE_REALTIME
+    from companion.core.voice_setup_assets import selectable_model_names
+
+    if BREEZE_REALTIME in catalog:
+        import streamvox
+
+        list_variants = getattr(streamvox, "list_model_variants", None)
+        variants = list_variants(BREEZE_ORIGINAL) if callable(list_variants) else {}
+        if variants.get("original") != BREEZE_ORIGINAL or variants.get("realtime") != BREEZE_REALTIME:
+            raise RuntimeError("StreamVox 未提供当前发行清单要求的实时版和原版选择")
+    return {
+        "model_ids": sorted(catalog),
+        "declared_model_ids": sorted(selectable_model_names(catalog)),
+    }
+
+
 def probe_native_audio_runtime(model_catalog_path: Path) -> dict[str, object]:
     """按正式 DLL 加载顺序执行输入模型与可选预热，再返回发行合同证据。
 
@@ -35,7 +53,7 @@ def probe_native_audio_runtime(model_catalog_path: Path) -> dict[str, object]:
         create_keyword_spotter,
     )
     from companion.core.runtime_profile import runtime_profile_defaults, resolve_runtime_profile
-    from companion.core.voice_setup_assets import MODEL_NAMES, read_model_catalog
+    from companion.core.voice_setup_assets import read_model_catalog
 
     defaults = runtime_profile_defaults()
     missing = validate_minimum_realtime_assets(llm_backend=defaults.llama_backend, llm_use_gpu=True)
@@ -116,8 +134,7 @@ def probe_native_audio_runtime(model_catalog_path: Path) -> dict[str, object]:
         "streamvox_onnx_provider": defaults.streamvox_onnx_provider,
         "llama_backend": defaults.llama_backend,
         "available_onnx_providers": sorted(ort.get_available_providers()),
-        "model_ids": sorted(catalog),
-        "declared_model_ids": sorted(MODEL_NAMES),
+        **voice_model_evidence(catalog),
         "missing_realtime_assets": missing,
         "application_catalog_prewarm_returned": True,
         "native_audio": {

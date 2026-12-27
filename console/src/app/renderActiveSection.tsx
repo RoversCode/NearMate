@@ -19,6 +19,7 @@ export type RenderActiveSectionProps = {
   onNavigateActivity(activityId: string | null): void;
   onNavigateTaskView(taskView: TaskView): void;
   onDirtyChange?: (dirty: boolean) => void;
+  onVoiceSwitchChange?: (active: boolean) => void;
   dataController: Omit<ConsoleDataController, "bootstrapStatus"> & {
     bootstrapStatus: BootstrapStatus;
   };
@@ -42,6 +43,7 @@ export function renderActiveSection({
   onNavigateActivity,
   onNavigateTaskView,
   onDirtyChange,
+  onVoiceSwitchChange,
   dataController,
   actions
 }: RenderActiveSectionProps): JSX.Element {
@@ -124,6 +126,8 @@ export function renderActiveSection({
   if (activeSectionId === "settings") {
     return (
       <SettingsPage
+        onVoiceSwitchChange={onVoiceSwitchChange}
+        onBootstrapStatusChange={dataController.setBootstrapStatus}
         audioDeviceApplyResult={audioDeviceApplyResult}
         baseUrl={baseUrl}
         bootstrapStatus={bootstrapStatus}
@@ -177,6 +181,7 @@ export function renderActiveSection({
   if (activeSectionId === "character-cards") {
     return (
       <CharacterCardPage
+        baseUrl={baseUrl}
         activeCard={consoleData.activeCharacterCard}
         cardsPayload={consoleData.characterCards}
         characterAuthoringEnabled={characterAuthoringEnabled}

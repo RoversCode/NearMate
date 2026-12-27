@@ -34,16 +34,14 @@ import {
   detachLive2dLipSyncUpdateSubscription
 } from "./live2dLipSyncSubscription";
 import type {
-  Live2dAudioFrameAnalysis,
   Live2dLipSyncAudioContext,
   Live2dLipSyncAudioGraph,
   Live2dLipSyncControllerConfig,
   Live2dLipSyncModelBinding,
-  Live2dLipSyncUpdateSubscription,
-  Live2dMouthParameterDiagnostic
+  Live2dLipSyncUpdateSubscription
 } from "./live2dLipSyncTypes";
 
-export type { Live2dAudioFrameAnalysis, Live2dLipSyncAudioContext, Live2dLipSyncModel, Live2dLipSyncModelBinding, Live2dLipSyncTicker } from "./live2dLipSyncTypes";
+export type { Live2dLipSyncAudioContext, Live2dLipSyncModel, Live2dLipSyncModelBinding, Live2dLipSyncTicker } from "./live2dLipSyncTypes";
 
 /**
  * Live2dLipSyncController 负责把当前播放音频的音量投影到当前 Live2D 模型嘴型。
@@ -151,11 +149,10 @@ export class Live2dLipSyncController {
       maxDecibels: this.audioGraph.analyser.maxDecibels,
       minDecibels: this.audioGraph.analyser.minDecibels
     });
-    const audioMouthValue = calculateLive2dMouthOpenValue(this.audioGraph.buffer, {
-      lipSyncGain: readLive2dLipSyncGain(this.modelBinding.model),
-      maxDecibels: this.audioGraph.analyser.maxDecibels,
-      minDecibels: this.audioGraph.analyser.minDecibels
-    });
+    const audioMouthValue = calculateLive2dMouthOpenValue(
+      analysis,
+      readLive2dLipSyncGain(this.modelBinding.model)
+    );
 
     const parameterDiagnosticBefore = readLive2dMouthParameterDiagnostic(this.modelBinding.model);
     const speechUpdate = updateLive2dLipSyncSpeechState(
@@ -176,12 +173,16 @@ export class Live2dLipSyncController {
     );
     this.hasCurrentMouthValue = true;
     const writeResult = writeLive2dMouthOpenValue(this.modelBinding.model, this.currentMouthValue);
-    const parameterDiagnosticAfter = readLive2dMouthParameterDiagnostic(this.modelBinding.model);
-    this.reportFrameDiagnostic(analysis, this.currentMouthValue, {
-      parameterId: parameterDiagnosticBefore.parameterId ?? parameterDiagnosticAfter.parameterId,
-      parameterValueAfter: parameterDiagnosticAfter.parameterValue,
-      parameterValueBefore: parameterDiagnosticBefore.parameterValue
-    });
+    if (this.reportDiagnostic) {
+      this.diagnosticCounters = reportLive2dFrameDiagnostic({
+        reportDiagnostic: this.reportDiagnostic,
+        counters: this.diagnosticCounters,
+        analysis,
+        mouthValue: this.currentMouthValue,
+        model: this.modelBinding.model,
+        before: parameterDiagnosticBefore
+      });
+    }
 
     if (!writeResult.written) {
       this.reportDiagnostic?.("warn", "avatar.live2d_lip_sync_model_unsupported", writeResult);
@@ -208,20 +209,6 @@ export class Live2dLipSyncController {
       this.modelBinding,
       this.updateSubscription
     );
-  }
-
-  private reportFrameDiagnostic(
-    analysis: Live2dAudioFrameAnalysis,
-    mouthValue: number,
-    parameterDiagnostic: Live2dMouthParameterDiagnostic
-  ): void {
-    this.diagnosticCounters = reportLive2dFrameDiagnostic({
-      reportDiagnostic: this.reportDiagnostic,
-      counters: this.diagnosticCounters,
-      analysis,
-      mouthValue,
-      parameterDiagnostic
-    });
   }
 
   private reportAudioBindingDiagnostic(): void {

@@ -71,7 +71,9 @@ describe("console app StreamVox", () => {
       expect(createRequests[1].get("prompt_text")).toBe("失败后应保留的参考音频原文。");
       expect(createRequests[1].get("audio_file")).toBe(audioFile);
       expect(textInput.value).toBe("");
-      expect(screen.queryByLabelText("上传原音频试听")).toBeNull();
+      // 文件清空后，试听地址由下一次 effect 释放，不能用名称更新代替这个完成信号。
+      await waitFor(() => expect(screen.queryByLabelText("上传原音频试听")).toBeNull());
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:reference-audio");
     } finally {
       URL.createObjectURL = originalCreateObjectUrl;
       URL.revokeObjectURL = originalRevokeObjectUrl;

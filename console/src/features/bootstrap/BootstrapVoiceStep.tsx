@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { BREEZE_REALTIME, requiresNonCommercialUse } from "../streamvox/streamVoxModelOptions";
 import { ConversationReadiness, ConversationRule } from "./ConversationReadiness";
 import { TtsTaskProgress, formatTtsBytes, getTtsFailureGuidance } from "./TtsTaskProgress";
 import type { useTtsSetupController } from "./useTtsSetupController";
@@ -26,7 +27,9 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
     .map((item) => item.estimated_size_bytes!);
   const smallestSize = availableSizes.length > 0 ? Math.min(...availableSizes) : null;
   const isCpuOnly = selection?.onnx_provider === "cpu" && selection?.llama_backend === "cpu";
-  const isMac = controller.capabilities?.backends.some(item => item.backend === "metal");
+  const isMac = controller.macDirectory;
+  const hasRealtime = models.some(item => item.model_id === BREEZE_REALTIME && item.download_available);
+  const metal = selection?.llama_backend === "metal";
 
   const startBlockedReason = !configurationMatches
     ? "请先返回「检查电脑」确认运行方式与模型保存位置。"
@@ -49,13 +52,15 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
           <fieldset className="space-y-3" disabled={busy || running}>
             <legend className="mb-3 text-sm font-medium">选择一个语音模型</legend>
             {models.map((item) => {
+              const requiresMetal = item.model_id === BREEZE_REALTIME && !metal;
+              const disabled = !item.download_available || requiresMetal;
               const isSmallest = smallestSize !== null && item.estimated_size_bytes === smallestSize;
               return (
                 <label
                   key={item.model_id}
                   className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${
                     selectedModel === item.model_id ? "border-primary bg-primary/5" : "hover:bg-muted/40"
-                  } ${!item.download_available ? "cursor-not-allowed opacity-60" : ""}`}
+                  } ${disabled ? "cursor-not-allowed opacity-60" : ""}`}
                 >
                   <input
                     type="radio"
@@ -63,18 +68,23 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
                     className="mt-1 accent-primary"
                     value={item.model_id}
                     checked={selectedModel === item.model_id}
-                    disabled={!item.download_available}
+                    disabled={disabled}
                     onChange={() => controller.setSelectedModel(item.model_id)}
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{item.display_name}</span>
+                    <span className="flex flex-wrap items-center gap-2 font-medium">
+                      {item.display_name}
+                      {item.is_default && !disabled ? <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">默认</span> : null}
+                    </span>
                     <span className="mt-1 block text-sm text-muted-foreground">
                       {item.local_state === "downloaded"
                         ? "已下载，可直接准备音色"
                         : item.estimated_size_bytes === null
                         ? "下载大小尚未提供"
                         : `需下载 ${formatTtsBytes(item.estimated_size_bytes)}`}
-                      {isMac && item.model_id === "moss-tts-nano-onnx"
+                      {item.model_id === BREEZE_REALTIME
+                        ? " · 中英文实时对话，24 kHz"
+                        : isMac && item.model_id === "moss-tts-nano-onnx"
                         ? " · 适合短句交流"
                         : isMac && item.model_id === "breeze-tts-2-gguf"
                         ? " · 中英文，可调语气"
@@ -85,9 +95,11 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
                           ? " · 下载体积较小，更适合处理器运行"
                           : " · 下载体积较小，上手最快"
                         : ""}
-                      {["s2-pro-4b-gguf", "breeze-tts-2-gguf"].includes(item.model_id) ? " · 仅限研究与非商业使用" : null}
+                      {requiresNonCommercialUse(item.model_id) ? " · 仅限研究与非商业使用" : null}
                     </span>
-                    {!isCpuOnly && <ConversationReadiness value={item.realtime} />}
+                    {requiresMetal ? (
+                      <span className="mt-1 block text-sm text-muted-foreground">实时版需要 Metal，请在运行设置中启用。</span>
+                    ) : !isCpuOnly && <ConversationReadiness value={item.realtime} />}
                     {!item.download_available ? (
                       <span className="mt-1 block text-sm text-destructive">
                         当前安装包不提供此模型，请选择其他模型。
@@ -100,7 +112,9 @@ export function BootstrapModelStep({ controller, onContinue }: { controller: Con
           </fieldset>
           {models.some(item => item.realtime) && <ConversationRule />}
           <p className="text-sm leading-6 text-muted-foreground">
-            {isMac
+            {hasRealtime && metal
+              ? "实时版适合边生成边播放。原版保留原始精度，长句需要更多缓冲。两版均可使用同一份参考音。"
+              : isMac && !isCpuOnly
               ? "在 Mac 上可以先试听 MOSS 和 Qwen3-TTS 0.6B。选择模型后，试听满意再确认。"
               : isCpuOnly
               ? "当前为处理器运行模式，建议优先尝试体积较小的模型以获得更快响应；最终音色由下一步试听确认。"

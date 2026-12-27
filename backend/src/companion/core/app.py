@@ -24,6 +24,7 @@ from companion.core.api.routers import (
     speaker_verification,
     streamvox,
     timed_reminders,
+    turn_detection,
     wake_response,
 )
 from companion.core.application.container import AppBuildOptions, build_application_container
@@ -55,6 +56,7 @@ API_ROUTERS = (
     realtime.router,
     activities.router,
     timed_reminders.router,
+    turn_detection.router,
     background_agent.router,
     background_agent_settings.router,
     background_agent_usage.router,

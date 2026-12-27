@@ -56,6 +56,7 @@ class ForegroundContext(TypedDict, total=False):
     short_reply_only: bool
     speech_resume: dict[str, str]
     personal_memory_command: bool
+    reminder_adjustment_id: str
     personal_memories: list[str]
 
 

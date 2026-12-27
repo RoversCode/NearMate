@@ -78,6 +78,7 @@ function ConsoleApplication({
   const baseUrl = window.location.origin;
   // 跟踪当前页是否有未保存表单草稿，切换主导航、浏览器后退或关闭标签页前弹出保护提示。
   const [isSectionDirty, setIsSectionDirty] = useState(false);
+  const [switchingVoiceInSettings, setSwitchingVoiceInSettings] = useState(false);
   const [pendingNavSection, setPendingNavSection] = useState<ConsoleSectionId | null>(null);
   const isSectionDirtyRef = useRef(false);
   isSectionDirtyRef.current = isSectionDirty;
@@ -117,10 +118,14 @@ function ConsoleApplication({
   });
 
   const restrictToStreamVox = bootstrapStatus !== null && !bootstrapStatus.is_initialized;
-  const activeSectionId: ConsoleSectionId = restrictToStreamVox ? "streamvox" : navigation.sectionId;
+  // Only a switch started in this settings view may finish there. On reload,
+  // a pending task is still recovered by the full voice manager.
+  const keepVoicePicker = switchingVoiceInSettings && navigation.sectionId === "settings" &&
+    isConsoleAvailable && bootstrapStatus?.voice.has_confirmed_voice === true;
+  const activeSectionId: ConsoleSectionId = restrictToStreamVox && !keepVoicePicker ? "streamvox" : navigation.sectionId;
 
   useEffect(() => {
-    // 只有从未确认过语音的用户才进入首次向导；既有用户切换模型时会暂时失去 is_initialized，但仍留在语音与音色管理页。
+    // 只有从未确认过语音的用户才进入首次向导；既有用户切换模型时会暂时失去 is_initialized，但仍可管理语音。
     if (bootstrapStatus && !isConsoleAvailable && bootstrapStatus.voice.has_confirmed_voice !== true) {
       onOnboardingChange(true);
     }
@@ -267,6 +272,7 @@ function ConsoleApplication({
                 taskView: navigation.taskView,
                 baseUrl,
                 onDirtyChange: handleDirtyChange,
+                onVoiceSwitchChange: setSwitchingVoiceInSettings,
                 onNavigateActivity: activityId => navigation.navigate("tasks", activityId),
                 onNavigateTaskView: taskView => navigation.navigate("tasks", null, taskView),
                 dataController: {

@@ -65,6 +65,8 @@ type CompanionChatBridge = {
   reportDiagnostic(level: "info" | "warn" | "error", message: string, details?: unknown): void;
   setChatMode?(mode: "collapsed" | "expanded"): void;
   getChatMode?(): Promise<"collapsed" | "expanded" | null>;
+  getMicrophoneAvailable?(): Promise<boolean | null>;
+  onMicrophoneAvailability?(listener: (available: boolean) => void): () => void;
   onChatModeRequested?(listener: (mode: "collapsed" | "expanded") => void): () => void;
   onFocusBackgroundAgentInteraction?(listener: (requestId: string) => void): () => void;
   startChatDrag?(point: { screenX: number; screenY: number }): void;

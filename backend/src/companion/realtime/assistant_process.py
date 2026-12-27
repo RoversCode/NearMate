@@ -820,7 +820,7 @@ def _warmup_foreground_role_client(client: LlmClientProtocol) -> None:
     """
 
     try:
-        client.warmup()
+        getattr(client, "start_warmup", client.warmup)()
     except Exception:
         # 预热只是把首轮冷启动提前，不应阻断真正的助手运行时启动。
         logger.exception("Foreground LLM warmup failed during assistant process bootstrap")

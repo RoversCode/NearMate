@@ -154,6 +154,14 @@ def _token(text: str) -> str:
     return text.strip().rstrip("。.!！").strip()
 
 
+def _spaced_hum_transcript(token: str) -> bool:
+    # 同一对鼻音也可能被分成两组重复的语气词。疑问、实词和后文都不接受。
+    if token == "n n":
+        return True
+    syllables = re.sub(r"[，,。.！!\s]", "", token)
+    return re.fullmatch(r"([嗯恩唔啊哎诶欸哦噢]{2})\1", syllables) is not None
+
+
 def candidate_cue(text: str, *, partial: bool = False) -> AcousticCue | None:
     """只选可能需要本地纠正的词。临时字幕可以只到“听一”，最终文本必须完整。"""
     token = _token(text)
@@ -164,7 +172,7 @@ def candidate_cue(text: str, *, partial: bool = False) -> AcousticCue | None:
     # 同一声“嗯哼”经通话编码有时多出一个前缀。仍须严格只有两段发声。
     if len(token) == 4 and token[0] in "哦噢嗯" and token[1] in "，," and token[2:] in _HUM_CANDIDATES:
         return "hummed_ack"
-    if _NASAL_FRAGMENT.fullmatch(token) or (not partial and token == "n n"):
+    if _NASAL_FRAGMENT.fullmatch(token) or (not partial and _spaced_hum_transcript(token)):
         return "nasal_pair"
     return None
 
@@ -190,7 +198,7 @@ def short_speech_cue(text: str, pcm16: bytes, *, partial: bool = False) -> Acous
             return None
     samples = pcm[:_SHORT_SAMPLES].astype(np.float32)
     runs = _voiced_runs(samples)
-    if _token(text) == "n n":
+    if candidate == "nasal_pair" and _spaced_hum_transcript(_token(text)):
         return "nasal_pair" if _two_falling_hums(samples, runs) else None
     if candidate == "rising_ting":
         if runs and _rising_first_syllable(runs[0][1]):

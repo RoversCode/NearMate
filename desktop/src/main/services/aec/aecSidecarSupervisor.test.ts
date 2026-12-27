@@ -100,7 +100,33 @@ describe("AEC sidecar supervisor", () => {
     vi.useRealTimers();
   });
 
+  it("只向聊天窗报告采音是否可用，启动失败、恢复及异常退出分别更新", async () => {
+    const child = new FakeSidecarChild();
+    const changes = vi.fn();
+    const supervisor = createAecSidecarSupervisor({
+      pythonExe: "python", repoRoot: ".", parentPid: 222,
+      spawn: vi.fn().mockImplementationOnce(() => { throw new Error("device"); }).mockReturnValue(child),
+      onMicrophoneAvailability: changes
+    });
+    const session = createSessionFixture();
+    expect(supervisor.microphoneAvailable()).toBeNull();
+    await expect(supervisor.start(session)).rejects.toThrow();
+    expect(supervisor.microphoneAvailable()).toBe(false);
+    const starting = supervisor.start(session);
+    child.emit("spawn");
+    child.stdout.emit("data", Buffer.from(JSON.stringify({
+      event: "aec-sidecar-ready", identity: session.identity, track: "clean-mic"
+    }) + "\n"));
+    await starting;
+    expect(supervisor.microphoneAvailable()).toBe(true);
+    child.emit("exit", 1, null);
+    expect(supervisor.microphoneAvailable()).toBe(false);
+    supervisor.stop();
+    expect(changes.mock.calls).toEqual([[false], [true], [false]]);
+  });
+
   it("旧 session 在被新 session 取代后，即使迟到 ready 也不能把旧 start 判定为成功", async () => {
+    const publish = vi.fn();
     const firstChild = new FakeSidecarChild();
     const secondChild = new FakeSidecarChild();
     const spawn = vi.fn()
@@ -110,6 +136,7 @@ describe("AEC sidecar supervisor", () => {
       pythonExe: "python",
       repoRoot: "G:\\repo",
       parentPid: 4242,
+      onMicrophoneAvailability: publish,
       spawn
     });
     const firstSession = createSessionFixture();
@@ -155,6 +182,7 @@ describe("AEC sidecar supervisor", () => {
     expect(firstResult.status).toBe("rejected");
     expect(firstResult.status === "rejected" ? String(firstResult.error) : "").toContain("superseded");
     expect(secondResult).toEqual({ status: "resolved" });
+    expect(publish.mock.calls).toEqual([[true]]);
     supervisor.stop();
   });
 

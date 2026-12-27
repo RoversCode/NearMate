@@ -9,6 +9,7 @@ import numpy as np
 from companion.audio.bootstrap.qwen_asr_config import QwenAsrConfig, build_qwen_asr_config_from_model_dir
 from companion.audio.bootstrap.qwen_asr_engine_adapter import create_qwen_asr_engine
 from companion.audio.bootstrap.qwen_asr_worker import RealtimeAsrWorker
+from companion.audio.pcm16_utils import PCM16_SAMPLE_RATE, PCM16_SAMPLE_WIDTH_BYTES
 from companion.audio.providers.base import PartialTranscript
 
 
@@ -41,6 +42,14 @@ class RealAsrProvider:
         # worker 是 provider 唯一调用的执行边界，负责串行化真实 ASR 推理并整理性能指标。
         self._worker = RealtimeAsrWorker(self._runtime_config, self._engine)
 
+    @property
+    def partial_window_bytes(self) -> int | None:
+        """允许调度器在冻结快照前跳过本来就会被识别器裁去的音频。"""
+        window = self._runtime_config.session.partial.window_sec
+        if window is None or window < 12:  # 更短的自定义窗口仍需保留声调复核所需的原句。
+            return None
+        return int(window * PCM16_SAMPLE_RATE) * PCM16_SAMPLE_WIDTH_BYTES
+
     async def transcribe_partial(self, pcm16: bytes) -> PartialTranscript:
         """生成实时中间转写结果。"""
 
@@ -64,7 +73,7 @@ class RealAsrProvider:
     async def _run_worker(self, waveform: np.ndarray, *, kind: Literal["partial", "final"]) -> dict[str, object]:
         """调用底层 ASR worker 并归一化返回结构。"""
 
-        # 真实 worker 内部使用 asyncio.to_thread 执行重型推理，调用方必须 await，避免阻塞 LiveKit 事件循环。
+        # 调度器已有专属线程，其它调用方由 worker 隔离原生推理。
         result = await self._worker.run(waveform, kind)
         return _coerce_asr_result(result)
 
@@ -88,7 +97,7 @@ def _pcm16_to_float32_waveform(pcm16: bytes) -> np.ndarray:
 
     # 明确使用小端 int16，避免 Windows/Linux 平台原生字节序差异影响模型输入。
     int_samples = np.frombuffer(pcm16, dtype="<i2")
-    return (int_samples.astype(np.float32) / 32768.0).astype(np.float32, copy=False)
+    return np.multiply(int_samples, 1.0 / 32768.0, dtype=np.float32)
 
 
 def _coerce_asr_result(result: Any) -> dict[str, object]:

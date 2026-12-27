@@ -6,12 +6,16 @@ import type { BootstrapStatus } from "../../api/contracts/bootstrap";
 import { ConversationRule } from "./ConversationReadiness";
 import { TtsExecutionPanel } from "./TtsExecutionPanel";
 import { TtsModelLibrary } from "./TtsModelLibrary";
+import { VoiceVersionPicker } from "./VoiceVersionPicker";
+import { BREEZE_REALTIME } from "../streamvox/streamVoxModelOptions";
 import { TtsTaskProgress, getTtsFailureGuidance } from "./TtsTaskProgress";
 import { useTtsSetupController } from "./useTtsSetupController";
 
 type TtsSetupPanelProps = {
   baseUrl: string;
   status: BootstrapStatus;
+  versionsOnly?: boolean;
+  onVoiceSwitchChange?: (active: boolean) => void;
   onStatusChange: (status: BootstrapStatus) => void;
 };
 
@@ -21,12 +25,20 @@ type TtsSetupPanelProps = {
  * Args:
  *   baseUrl: NearMate 本地服务地址。
  *   status: 当前 Bootstrap 门禁状态。
+ *   versionsOnly: 仅显示设置页的实时版与原版选择。
+ *   onVoiceSwitchChange: 从设置切换时，在当前面板内完成试听。
  *   onStatusChange: 确认音色后接收完整门禁状态。
  * Returns:
  *   本地语音执行配置与受管模型准备面板。
  */
-export function TtsSetupPanel({ baseUrl, status, onStatusChange }: TtsSetupPanelProps): JSX.Element {
-  const controller = useTtsSetupController(baseUrl, onStatusChange);
+export function TtsSetupPanel({
+  baseUrl, status, onStatusChange, versionsOnly = false, onVoiceSwitchChange
+}: TtsSetupPanelProps): JSX.Element | null {
+  const controller = useTtsSetupController(baseUrl, next => {
+    onStatusChange(next);
+    onVoiceSwitchChange?.(false);
+  });
+  useEffect(() => () => onVoiceSwitchChange?.(false), [onVoiceSwitchChange]);
   const [startingModelId, setStartingModelId] = useState<string | null>(null);
   const [playbackFailed, setPlaybackFailed] = useState(false);
   const [isExecutionOpen, setIsExecutionOpen] = useState(false);
@@ -68,14 +80,23 @@ export function TtsSetupPanel({ baseUrl, status, onStatusChange }: TtsSetupPanel
   const startModelPreparation = (modelId: string): void => {
     // 后端需要先回收旧语音运行时；请求返回前没有任务快照，先把这段等待明确告诉用户。
     setStartingModelId(modelId);
-    void controller.start(modelId).finally(() => setStartingModelId(null));
+    onVoiceSwitchChange?.(true);
+    void controller.start(modelId).then(started => {
+      if (!started) onVoiceSwitchChange?.(false);
+    }).finally(() => setStartingModelId(null));
   };
+
+  if (versionsOnly && !models.some(model => model.model_id === BREEZE_REALTIME)) return null;
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle>语音模型</CardTitle>
-        <CardDescription>下载其他模型时，现有语音可以继续使用。下载完成后，选择“准备并试听”来切换语音。</CardDescription>
+        <CardTitle>{versionsOnly ? "实时语音合成" : "语音模型"}</CardTitle>
+        <CardDescription>
+          {versionsOnly
+            ? "选择 StreamVox 24k 版本。下载期间可以继续对话。准备试听会暂停当前语音，听完并确认后切换。其他模型可在「语音与音色」中管理。"
+            : "下载其他模型时，现有语音可以继续使用。下载完成后，选择“准备并试听”来切换语音。"}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="rounded-lg bg-muted/50 px-4 py-3 text-sm">
@@ -83,39 +104,54 @@ export function TtsSetupPanel({ baseUrl, status, onStatusChange }: TtsSetupPanel
           <p className="mt-1 text-muted-foreground">当前角色音色：{status.voice.role_name ?? "尚未绑定"}。</p>
         </div>
 
-        <section className="space-y-3" aria-label="模型管理">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="font-medium">模型库</h3>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => void controller.refreshModels()}>
-              刷新下载状态
-            </Button>
-          </div>
-          <TtsModelLibrary
-            currentModelId={currentModelId}
-            disabled={busy || anyTaskRunning || !configurationMatches}
-            downloadRunning={controller.downloadRunning}
-            downloadTask={downloadTask}
+        {versionsOnly ? (
+          <VoiceVersionPicker
             models={models}
+            current={currentModelId}
+            choice={controller.selectedModel}
+            metal={controller.selection?.llama_backend === "metal"}
+            disabled={busy || anyTaskRunning || !configurationMatches || task?.phase === "awaiting_confirmation"}
+            onSelect={controller.setSelectedModel}
+            onRefresh={() => void controller.refreshModels()}
             onDownload={(modelId) => void controller.download(modelId)}
             onPrepare={startModelPreparation}
           />
-          {models.some(model => model.realtime) && (
-            <div className="space-y-1 text-xs leading-5 text-muted-foreground">
-              <ConversationRule />
-              <p>
-                热首包是引擎预热后返回首块音频的时间。最近 12 个完整开头句段中，
-                满 3 段且合计至少 6 秒后，刷新可查看本次会话的结果。
-              </p>
+        ) : (
+          <section className="space-y-3" aria-label="模型管理">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-medium">模型库</h3>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => void controller.refreshModels()}>
+                刷新下载状态
+              </Button>
             </div>
-          )}
-          {!configurationMatches && controller.configuration !== null ? (
-            <p className="text-xs text-warning" role="status">
-              {controller.configuration.confirmed
-                ? "请先在下方确认或放弃未保存的运行方式与模型目录修改。"
-                : "首次在此页面下载或切换语音模型前，请先在下方确认运行方式与模型目录。"}
-            </p>
-          ) : null}
-        </section>
+            <TtsModelLibrary
+              currentModelId={currentModelId}
+              metalEnabled={controller.selection?.llama_backend === "metal"}
+              disabled={busy || anyTaskRunning || !configurationMatches}
+              downloadRunning={controller.downloadRunning}
+              downloadTask={downloadTask}
+              models={models}
+              onDownload={(modelId) => void controller.download(modelId)}
+              onPrepare={startModelPreparation}
+            />
+            {models.some(model => model.realtime) && (
+              <div className="space-y-1 text-xs leading-5 text-muted-foreground">
+                <ConversationRule />
+                <p>
+                  热首包是引擎预热后返回首块音频的时间。最近 12 个完整开头句段中，
+                  满 3 段且合计至少 6 秒后，刷新可查看本次会话的结果。
+                </p>
+              </div>
+            )}
+            {!configurationMatches && controller.configuration !== null ? (
+              <p className="text-xs text-warning" role="status">
+                {controller.configuration.confirmed
+                  ? "请先在下方确认或放弃未保存的运行方式与模型目录修改。"
+                  : "首次在此页面下载或切换语音模型前，请先在下方确认运行方式与模型目录。"}
+              </p>
+            ) : null}
+          </section>
+        )}
 
         {startingModelId !== null && (!task || task.phase === "ready" || task.phase === "unconfigured") ? (
           <section className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-4" aria-label="语音任务启动中">
@@ -123,7 +159,7 @@ export function TtsSetupPanel({ baseUrl, status, onStatusChange }: TtsSetupPanel
               正在退出当前语音并准备{startingModel?.display_name ?? "新模型"}，请稍候…
             </p>
             <p className="text-xs text-muted-foreground">
-              NearMate 正在安全释放旧语音资源。页面会继续留在「语音与音色」，准备任务开始后显示详细进度。
+              NearMate 正在安全释放旧语音资源。准备任务开始后，此处会显示详细进度。
             </p>
           </section>
         ) : null}

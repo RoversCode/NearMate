@@ -52,6 +52,36 @@ describe("设置分类", () => {
     });
   });
 
+  it("初次语音配置不启动隐藏的接话模型轮询", async () => {
+    const backendBaseUrl = "http://127.0.0.1:8765";
+    const fetchMock = createConsoleFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <SettingsPage
+        audioDeviceApplyResult={null}
+        baseUrl={backendBaseUrl}
+        bootstrapSaveErrorMessage={null}
+        bootstrapStatus={createBootstrapStatusPayload(false)}
+        onVoiceSwitchChange={() => {}}
+        isSaving={false}
+        isSavingBootstrap={false}
+        llmConfig={createLlmConfigPayload(true) as LlmConfig}
+        onLlmConfigSubmit={async () => true}
+        onQWeatherSubmit={async () => true}
+        onSave={async () => undefined}
+        onSettingsSnapshotRefresh={async () => undefined}
+        saveErrorMessage={null}
+        settings={createConsoleSettingsPayload()}
+        shortcutStatus={null}
+        supportedLlmModels={createSupportedLlmModelsPayload() as SupportedLlmModelsResponse}
+      />
+    );
+
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(0));
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/turn-detection"))).toBe(false);
+  });
+
   it("切换分类保留个人草稿，而且当前分类之外的控件不会进入可访问树", async () => {
     const fetchMock = createConsoleFetchMock();
     vi.stubGlobal("fetch", fetchMock);
