@@ -48,6 +48,7 @@ export const SHELL_IPC_HANDLER_CHANNELS = [
   "avatar:get-panel-open",
   "panel:get-avatar-layout-state",
   "chat:get-mode",
+  "chat:microphone-available",
   "turn-submission:reserve",
   "turn-submission:edit",
   "turn-submission:delete",

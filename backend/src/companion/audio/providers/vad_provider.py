@@ -30,6 +30,10 @@ class SileroVadProvider:
         factory = self.config.session_factory or create_vad_session
         self._session = factory(self.config.runtime_config)
 
+    def new_stream(self) -> SileroVadProvider:
+        """共用配置，每条音频流单独维护 Silero 的推理缓冲和跨帧状态。"""
+        return SileroVadProvider(self.config)
+
     def is_speech_frame(self, pcm16: bytes) -> bool:
         """判断单个 Silero 固定长度 PCM16 帧是否包含用户语音。"""
 

@@ -6,6 +6,8 @@ import hashlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from companion.audio.streamvox_models import BREEZE_REALTIME
+
 if TYPE_CHECKING:
     from streamvox import TTSEngine
 
@@ -26,6 +28,19 @@ def check_moss_backend(engine: TTSEngine, model: str, llama_backend: str | None)
     if mode == "gguf" and backends.get("llama") == "metal":
         return
     raise RuntimeError("MOSS 的 Metal 加速需要完整的 MLX 或 GGUF 模型，请在语音设置中更新并校验模型。")
+
+
+def check_realtime_backend(engine: TTSEngine, model: str, llama_backend: str | None) -> None:
+    """Both the setup preview and ongoing conversation must use the chosen Metal kernels."""
+    if model != BREEZE_REALTIME:
+        return
+    if (
+        llama_backend not in {None, "metal"}
+        or getattr(engine, "model_id", None) != BREEZE_REALTIME
+        or engine.runtime_info.metadata.get("variant") != BREEZE_REALTIME
+        or not {"text_encoder", "backbone", "depth", "vocoder"}.issubset(engine.actual_backends.get("mlx") or ())
+    ):
+        raise RuntimeError("实时语音模型未使用专用 Metal 引擎，请更新 NearMate 并在语音设置中重新校验。")
 
 
 def restore_confirmed_voice(engine: TTSEngine, directory: Path, role: str, context: dict) -> None:

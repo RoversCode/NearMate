@@ -31,9 +31,13 @@ REFERENCE: dict[str, tuple[RealtimeAssessment, int]] = {
     "7236c542a98a4e99456fc2d7848638373441dc33fa017802d8d89f12f5c73e7f": (
         RealtimeAssessment(32, 0.522803, 251.095, 0), 111,
     ),
+    # StreamVox 24k Realtime Apple. NearMate 开场门控，3 个合成音色各读 12 句。
+    "44f03fa38b74432855b59e3e3564560aeb942faa86f9b3de5d1034dfe3a27477": (
+        RealtimeAssessment(36, 0.712494, 109.690, 0), 89,
+    ),
     # breeze-tts-2-gguf
     "d92f479dcc18de20af334fa6c31738dadf8a45584f3255a694c19c59fe1f1287": (
-        RealtimeAssessment(21, 1.589992, 2091.270, 0), 300,
+        RealtimeAssessment(36, 1.590623, 3942.951, 0), 193,
     ),
     # s2-pro-4b-gguf
     "eee0e691a5b924564e18510f9dbc57dc926440dc5110f098c97aece7b2eb5979": (

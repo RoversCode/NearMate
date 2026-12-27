@@ -633,7 +633,8 @@ class LiveKitMediaSession:
         self.background_task_errors: list[BaseException] = []
         # 三个队列隔离不同节奏：音频帧必须可丢弃，输入控制必须及时，运行时事件必须按顺序
         # 交给 Router。event_queue 是 Backend 进程级入口，媒体会话销毁不影响唯一 Drainer 消费。
-        self.audio_queue: NotifyQueue[AudioInputItem] = NotifyQueue(maxsize=300)
+        # 约 3 秒的硬上限，正常时仍按 worker 的毫秒延迟预算淘汰过期帧。
+        self.audio_queue: NotifyQueue[AudioInputItem] = NotifyQueue(maxsize=94)
         self.control_queue: NotifyQueue[AudioControlCommand] = NotifyQueue()
         self.event_queue: NotifyQueue[RuntimeEvent] = event_queue or NotifyQueue()
         self._speech_resume = SpeechResumeBuffer()
@@ -2341,7 +2342,9 @@ class LiveKitMediaSession:
         """
 
         # AudioStream 是唯一负责 SDK 重采样和声道转换的入口；bridge 会再次校验实际帧格式。
-        audio_stream = rtc.AudioStream(track, sample_rate=16000, num_channels=1)
+        # AEC 仍按 10 ms 处理。由 SDK 聚合成 Silero 实际使用的 512 点，避免 Python
+        # 反复唤醒消费者、再拼成同一窗口。保持 RTP、采样率与声道不变。
+        audio_stream = rtc.AudioStream(track, sample_rate=16000, num_channels=1, frame_size_ms=32)
         try:
             async for audio_event in audio_stream:
                 # stop_event 已设置时不再处理新帧，避免旧轨道切换后继续污染当前语音 turn。

@@ -105,7 +105,7 @@ export type MemorySnapshot = {
   care_available?: boolean;
   care_paused?: boolean;
   semantic?: {
-    phase: "off" | "preparing" | "ready" | "error";
+    phase: "off" | "standby" | "preparing" | "ready" | "error";
     backend: "mlx" | "cuda" | "int8";
     size_mb: number;
     progress: string;
@@ -256,7 +256,7 @@ function snapshot(value: unknown, pending: boolean): MemorySnapshot {
     typeof data.suggestions_enabled !== "boolean" ||
     (data.semantic !== undefined &&
       (!data.semantic ||
-        !["off", "preparing", "ready", "error"].includes(data.semantic.phase) ||
+        !["off", "standby", "preparing", "ready", "error"].includes(data.semantic.phase) ||
         !["mlx", "cuda", "int8"].includes(data.semantic.backend) ||
         !Number.isFinite(data.semantic.size_mb) ||
         typeof data.semantic.progress !== "string")) ||

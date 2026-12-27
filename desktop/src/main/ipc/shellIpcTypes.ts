@@ -50,6 +50,7 @@ type ShellIpcRuntime = {
  * AecSidecarSessionStarter 描述 livekit:create-session 后启动 sidecar 所需的窄接口。
  */
 type AecSidecarSessionStarter = {
+  microphoneAvailable?(): boolean | null;
   start(input: {
     livekitUrl: string;
     roomName: string;

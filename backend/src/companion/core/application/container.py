@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from companion.activities.runtime.registry import ActivityRuntimeRegistry
 from companion.activities.runtime.service import ActivityService
+from companion.audio.voxturn.service import TurnDetection
 from companion.background_agent.config_commit_lock import (
     BackgroundAgentConfigCommitLock,
 )
@@ -652,6 +653,7 @@ def build_application_container(options: AppBuildOptions | None = None) -> Appli
         runtime=options.realtime_input_runtime,
         runtime_identity_factory=runtime_identity_factory,
         voice_status_provider=tts_setup.status_payload,
+        turn_detection=TurnDetection(hub.bootstrap_secret_store.db_path.parent / "turn-detection"),
     )
     # 用量服务先于助手进程所有者构造，任何世代在退出阶段补发的终态都能进入同一私有旁路。
     background_agent_usage_service = BackgroundAgentUsageService(

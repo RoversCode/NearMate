@@ -11,6 +11,8 @@ import {
   Clock3,
   ListChecks,
   LoaderCircle,
+  Pencil,
+  TextSearch,
   Sparkles,
   WalletCards,
   X
@@ -23,8 +25,8 @@ import {
 import type { TimedReminderUpdate } from "../lib/timedReminderClient";
 import type { ChatRuntime, ChatVoiceState } from "./useChatRuntime";
 import { ChatVoiceOrb } from "./ChatVoiceOrb";
-import type { LlmAccountStatusSnapshot, LlmAccountProvider } from "./llmAccountStatus";
 import type { CompanionStatusPresentation } from "../companion/companionStatus";
+import type { LlmAccountStatusSnapshot, LlmAccountProvider } from "./llmAccountStatus";
 import { useInlineConfirm } from "./useInlineConfirm";
 
 type Workspace = ChatRuntime["workspace"];
@@ -34,15 +36,55 @@ export type PendingActivityInteraction = {
   kind: "permission" | "question";
 };
 
-/**
- * ChatStatusRail 投影当前角色、语音、模型账户、活动任务、提醒和已启用 Skill。
- * 右栏始终存在；动态区为空时保留简短空态，不改变窗口结构。
- * 余额传输失败和厂商查询失败共用整组重试入口。
- *
- * @param props 状态栏所需的角色、工作区和账户余额投影。
- * @returns 含加载、失败与成功状态的聊天右栏。
- */
+/** 窗口收窄或详情收起时，紧急事项仍在对话中显示，操作复用同一快照。 */
+export function ChatNotices({ workspace }: { workspace: Workspace }) {
+  return (
+    <>
+      <RingingNotices workspace={workspace} />
+      <RestartNotice workspace={workspace} />
+    </>
+  );
+}
+
+function RestartNotice({ workspace }: { workspace: Workspace }) {
+  if (!workspace.runtimeRestartMessage) return null;
+  return (
+    <div className="chat-status-notice" role="status">
+      <CircleAlert size={14} aria-hidden="true" />
+      <span>{workspace.runtimeRestartMessage}</span>
+      {workspace.dismissRuntimeRestartMessage ? (
+        <button
+          type="button"
+          className="chat-status-dismiss"
+          aria-label="关闭重启提示"
+          title="关闭"
+          onClick={workspace.dismissRuntimeRestartMessage}
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function RingingNotices({ workspace }: { workspace: Workspace }) {
+  const ringing = workspace.reminderSnapshot.active.filter(item => item.state === "ringing");
+  if (!ringing.length) return null;
+  return (
+    <RingingReminderGroup
+      reminders={ringing}
+      runtimeId={workspace.reminderSnapshot.runtime_id}
+      requestingIds={workspace.requestingReminderIds}
+      onDismiss={ids => void workspace.requestDismissReminders(workspace.reminderSnapshot.runtime_id, ids)}
+    />
+  );
+}
+
+/** 收起时暂停倒计时，保留进行中的编辑和分组展开状态。 */
 export function ChatStatusRail(props: {
+  hidden?: boolean;
+  micUnavailable?: boolean;
+  onOpenSettings?(): void;
   companionName: string;
   voiceState: ChatVoiceState;
   companionStatus?: CompanionStatusPresentation;
@@ -56,157 +98,143 @@ export function ChatStatusRail(props: {
   const hasLlmAccountError = Boolean(props.workspace.llmAccountStatusError)
     || llmAccountStatus?.providers.some(provider => provider.status === "error");
   const now = useCurrentTime(
-    props.workspace.activitySnapshot.active.length > 0
-      || props.workspace.reminderSnapshot.active.length > 0
+    !props.hidden && (props.workspace.activitySnapshot.active.length > 0
+      || props.workspace.reminderSnapshot.active.length > 0)
   );
   const ringing = props.workspace.reminderSnapshot.active.filter(item => item.state === "ringing");
   const scheduled = props.workspace.reminderSnapshot.active.filter(item => item.state === "scheduled");
+  const hasActivity = props.workspace.activitySnapshot.active.length > 0 || scheduled.length > 0 || ringing.length > 0;
 
   return (
-    <aside className="chat-status-rail" aria-label="当前状态">
-      <ChatVoiceOrb state={props.voiceState} companionName={props.companionName} companionStatus={props.companionStatus} />
-      {props.workspace.runtimeRestartMessage ? (
-        <div className="chat-status-notice" role="status">
-          <CircleAlert size={14} aria-hidden="true" />
-          <span>{props.workspace.runtimeRestartMessage}</span>
-          {props.workspace.dismissRuntimeRestartMessage ? (
-            <button
-              type="button"
-              className="chat-status-dismiss"
-              aria-label="关闭重启提示"
-              title="关闭"
-              onClick={props.workspace.dismissRuntimeRestartMessage}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
+    <aside id="chat-details" className="chat-status-rail" aria-label="当前状态" hidden={props.hidden} data-active={hasActivity}>
+      {!props.hidden && (
+        <>
+          <ChatVoiceOrb
+            state={props.voiceState}
+            companionName={props.companionName}
+            companionStatus={props.companionStatus}
+            micUnavailable={props.micUnavailable}
+            onOpenSettings={props.onOpenSettings}
+          />
+          <ChatNotices workspace={props.workspace} />
+        </>
+      )}
+      <div className="chat-status-scroll">
+        <StatusGroup
+          icon={ringing.length > 0 ? <BellRing size={15} aria-hidden="true" /> : <Bell size={15} aria-hidden="true" />}
+          title="提醒"
+          count={props.workspace.reminderSnapshot.active.length}
+          attentionTokens={[
+            ...props.workspace.reminderSnapshot.active.map(item => `active:${item.reminder_id}`),
+            ...ringing.map(item => `ringing:${item.reminder_id}`),
+            ...(props.workspace.errors.reminder ? [`error:${props.workspace.errors.reminder}`] : [])
+          ]}
+        >
+          {props.workspace.errors.reminder ? (
+            <GroupErrorBanner
+              message={props.workspace.errors.reminder}
+              onDismiss={props.workspace.clearWorkspaceError
+                ? () => props.workspace.clearWorkspaceError?.("reminder")
+                : undefined}
+            />
           ) : null}
-        </div>
-      ) : null}
-      <StatusGroup
-        icon={<WalletCards size={15} aria-hidden="true" />}
-        title="模型账户余额"
-        count={llmAccountStatus?.providers.length ?? null}
-        attentionTokens={hasLlmAccountError ? ["llm-error"] : []}
-      >
-        {props.workspace.llmAccountStatusError ? (
-          <div role="status">
-            <StatusEmpty message={props.workspace.llmAccountStatusError} />
-          </div>
-        ) : !llmAccountStatus ? (
-          <StatusEmpty message="正在读取余额…" />
-        ) : llmAccountStatus.providers.length === 0 ? (
-          <StatusEmpty message="暂无已配置的模型账户" />
-        ) : (
-          <div className="chat-llm-account-list">
-            {llmAccountStatus.providers.map(provider => (
-              <LlmAccountCard key={provider.provider_id} provider={provider} />
-            ))}
-          </div>
-        )}
-        {hasLlmAccountError && props.workspace.refreshLlmAccountStatus ? (
-          <div className="chat-status-card-actions">
-            <button type="button" onClick={() => void props.workspace.refreshLlmAccountStatus?.()}>
-              重新读取余额
-            </button>
-          </div>
-        ) : null}
-      </StatusGroup>
-      <StatusGroup
-        icon={<ListChecks size={15} aria-hidden="true" />}
-        title="进行中的任务"
-        count={props.workspace.activitySnapshot.active.length}
-        attentionTokens={[
-          ...props.workspace.activitySnapshot.active.map(item => `active:${item.activity_id}`),
-          ...props.workspace.activitySnapshot.active
-            .filter(item => item.status === "waiting_user")
-            .map(item => `waiting:${item.activity_id}`),
-          ...(props.workspace.errors.activity ? [`error:${props.workspace.errors.activity}`] : [])
-        ]}
-      >
-        {props.workspace.errors.activity ? (
-          <GroupErrorBanner
-            message={props.workspace.errors.activity}
-            onDismiss={props.workspace.clearWorkspaceError
-              ? () => props.workspace.clearWorkspaceError?.("activity")
-              : undefined}
-          />
-        ) : null}
-        {props.workspace.activitySnapshot.active.length === 0 ? (
-          <StatusEmpty message="当前没有活动任务" />
-        ) : props.workspace.activitySnapshot.active.map(activity => (
-          <ActivityCard
-            key={activity.activity_id}
-            activity={activity}
-            now={now}
-            requesting={props.workspace.requestingActivityIds.has(activity.activity_id)}
-            pendingInteraction={props.pendingInteractionsByActivityId?.get(activity.activity_id)}
-            onFocusInteraction={props.onFocusInteraction}
-            onCancel={() => void props.workspace.requestCancelActivity(activity.activity_id)}
-            onDetail={() => props.workspace.openActivityDetail(activity.activity_id)}
-          />
-        ))}
-      </StatusGroup>
-      <StatusGroup
-        icon={ringing.length > 0 ? <BellRing size={15} aria-hidden="true" /> : <Bell size={15} aria-hidden="true" />}
-        title="提醒"
-        count={props.workspace.reminderSnapshot.active.length}
-        attentionTokens={[
-          ...props.workspace.reminderSnapshot.active.map(item => `active:${item.reminder_id}`),
-          ...ringing.map(item => `ringing:${item.reminder_id}`),
-          ...(props.workspace.errors.reminder ? [`error:${props.workspace.errors.reminder}`] : [])
-        ]}
-      >
-        {props.workspace.errors.reminder ? (
-          <GroupErrorBanner
-            message={props.workspace.errors.reminder}
-            onDismiss={props.workspace.clearWorkspaceError
-              ? () => props.workspace.clearWorkspaceError?.("reminder")
-              : undefined}
-          />
-        ) : null}
-        {ringing.length > 0 ? (
-          <RingingReminderGroup
-            reminders={ringing}
-            runtimeId={props.workspace.reminderSnapshot.runtime_id}
-            requestingIds={props.workspace.requestingReminderIds}
-            onDismiss={ids => void props.workspace.requestDismissReminders(
-              props.workspace.reminderSnapshot.runtime_id,
-              ids
-            )}
-          />
-        ) : null}
-        {scheduled.length === 0 && ringing.length === 0 ? (
-          <StatusEmpty message="当前没有待处理提醒" detail="一切都很顺利～" icon={<BellOff size={26} aria-hidden="true" />} />
-        ) : null}
-        {scheduled.map(reminder => (
-          <ReminderCard
-            key={reminder.reminder_id}
-            reminder={reminder}
-            now={now}
-            requesting={props.workspace.requestingReminderIds.has(reminder.reminder_id)}
-            onUpdate={update => props.workspace.requestUpdateReminder(reminder.reminder_id, update)}
-            onCancel={() => void props.workspace.requestCancelReminder(reminder.reminder_id)}
-          />
-        ))}
-      </StatusGroup>
-      <StatusGroup
-        icon={<Sparkles size={15} aria-hidden="true" />}
-        title="已启用 Skill"
-        count={props.workspace.enabledSkills.length}
-      >
-        {props.workspace.enabledSkills.length === 0 ? (
-          <StatusEmpty message="暂无已启用 Skill" />
-        ) : (
-          <ul className="chat-skill-list">
-            {props.workspace.enabledSkills.map(skill => (
-              <li key={skill.id} data-ready={skill.ready && skill.usable}>
-                <span>{skill.name}</span>
-                {!skill.usable ? <small>当前不可用</small> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </StatusGroup>
+          {scheduled.length === 0 && ringing.length === 0 ? (
+            <StatusEmpty message="当前没有待处理提醒" />
+          ) : null}
+          {scheduled.map(reminder => (
+            <ReminderCard
+              key={reminder.reminder_id}
+              reminder={reminder}
+              now={now}
+              requesting={props.workspace.requestingReminderIds.has(reminder.reminder_id)}
+              onUpdate={update => props.workspace.requestUpdateReminder(reminder.reminder_id, update)}
+              onCancel={() => void props.workspace.requestCancelReminder(reminder.reminder_id)}
+            />
+          ))}
+        </StatusGroup>
+        <StatusGroup
+          icon={<ListChecks size={15} aria-hidden="true" />}
+          title="进行中的任务"
+          count={props.workspace.activitySnapshot.active.length}
+          attentionTokens={[
+            ...props.workspace.activitySnapshot.active.map(item => `active:${item.activity_id}`),
+            ...props.workspace.activitySnapshot.active
+              .filter(item => item.status === "waiting_user")
+              .map(item => `waiting:${item.activity_id}`),
+            ...(props.workspace.errors.activity ? [`error:${props.workspace.errors.activity}`] : [])
+          ]}
+        >
+          {props.workspace.errors.activity ? (
+            <GroupErrorBanner
+              message={props.workspace.errors.activity}
+              onDismiss={props.workspace.clearWorkspaceError
+                ? () => props.workspace.clearWorkspaceError?.("activity")
+                : undefined}
+            />
+          ) : null}
+          {props.workspace.activitySnapshot.active.length === 0 ? (
+            <StatusEmpty message="当前没有活动任务" />
+          ) : props.workspace.activitySnapshot.active.map(activity => (
+            <ActivityCard
+              key={activity.activity_id}
+              activity={activity}
+              now={now}
+              requesting={props.workspace.requestingActivityIds.has(activity.activity_id)}
+              pendingInteraction={props.pendingInteractionsByActivityId?.get(activity.activity_id)}
+              onFocusInteraction={props.onFocusInteraction}
+              onCancel={() => void props.workspace.requestCancelActivity(activity.activity_id)}
+              onDetail={() => props.workspace.openActivityDetail(activity.activity_id)}
+            />
+          ))}
+        </StatusGroup>
+        <StatusGroup
+          icon={<WalletCards size={15} aria-hidden="true" />}
+          title="模型账户余额"
+          count={llmAccountStatus?.providers.length ?? null}
+          attentionTokens={hasLlmAccountError ? ["llm-error"] : []}
+        >
+          {props.workspace.llmAccountStatusError ? (
+            <div role="status">
+              <StatusEmpty message={props.workspace.llmAccountStatusError} />
+            </div>
+          ) : !llmAccountStatus ? (
+            <StatusEmpty message="正在读取余额…" />
+          ) : llmAccountStatus.providers.length === 0 ? (
+            <StatusEmpty message="暂无已配置的模型账户" />
+          ) : (
+            <div className="chat-llm-account-list">
+              {llmAccountStatus.providers.map(provider => (
+                <LlmAccountCard key={provider.provider_id} provider={provider} />
+              ))}
+            </div>
+          )}
+          {hasLlmAccountError && props.workspace.refreshLlmAccountStatus ? (
+            <div className="chat-status-card-actions">
+              <button type="button" onClick={() => void props.workspace.refreshLlmAccountStatus?.()}>
+                重新读取余额
+              </button>
+            </div>
+          ) : null}
+        </StatusGroup>
+        <StatusGroup
+          icon={<Sparkles size={15} aria-hidden="true" />}
+          title="已启用技能"
+          count={props.workspace.enabledSkills.length}
+        >
+          {props.workspace.enabledSkills.length === 0 ? (
+            <StatusEmpty message="暂无已启用技能" />
+          ) : (
+            <ul className="chat-skill-list">
+              {props.workspace.enabledSkills.map(skill => (
+                <li key={skill.id} data-ready={skill.ready && skill.usable}>
+                  <span>{skill.name}</span>
+                  {!skill.usable ? <small>当前不可用</small> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </StatusGroup>
+      </div>
     </aside>
   );
 }
@@ -238,7 +266,6 @@ function LlmAccountCard(props: { provider: LlmAccountProvider }) {
   return (
     <article className="chat-status-card chat-llm-account-card" data-status={provider.status}>
       <div className="chat-status-card-main">
-        <span className="chat-status-card-icon" aria-hidden="true"><WalletCards size={20} strokeWidth={1.8} /></span>
         <div className="chat-status-card-copy">
           <strong>{provider.display_name}</strong>
           <span>{provider.active ? "当前对话" : "已配置"}</span>
@@ -294,12 +321,10 @@ function StatusGroup(props: {
   );
 }
 
-function StatusEmpty(props: { message: string; detail?: string; icon?: ReactNode }) {
+function StatusEmpty(props: { message: string }) {
   return (
     <div className="chat-status-empty" data-empty="true">
-      {props.icon ? <span className="chat-status-empty-icon">{props.icon}</span> : null}
       <strong>{props.message}</strong>
-      {props.detail ? <small>{props.detail}</small> : null}
     </div>
   );
 }
@@ -353,12 +378,12 @@ function ActivityCard(props: {
             className={isActive && activity.status === "running" ? "chat-spin" : undefined}
           />
         </span>
-        <div className="chat-status-card-copy">
-          <strong title={activity.goal_summary}>{activity.goal_summary || activity.type_label}</strong>
-          <span>{[activity.type_label, activity.stage_label].filter(Boolean).join(" · ")}</span>
-        </div>
+        <strong title={activity.goal_summary}>{activity.goal_summary || activity.type_label}</strong>
       </div>
-      <small className="chat-status-card-time">{timeOrStatusLine}</small>
+      <div className="chat-status-meta">
+        <span>{[activity.type_label, activity.stage_label].filter(Boolean).join(" · ")}</span>
+        <small className="chat-status-card-time">{timeOrStatusLine}</small>
+      </div>
       <div className="chat-status-card-actions">
         {activity.status === "waiting_user" && pendingInteraction && props.onFocusInteraction ? (
           <button
@@ -369,13 +394,16 @@ function ActivityCard(props: {
             去处理
           </button>
         ) : null}
-        <button type="button" onClick={props.onDetail}>详情</button>
+        <button type="button" aria-label="详情" title="查看任务详情" onClick={props.onDetail}>
+          <TextSearch size={15} aria-hidden="true" />
+        </button>
         {isActive ? (
           <button
             type="button"
             className={isCancelArmed ? "chat-status-action-danger-confirm" : "chat-status-action-danger"}
             disabled={!canCancel}
-            title={cancelDisabledTitle}
+            aria-label={props.requesting || isCancelArmed ? undefined : "取消"}
+            title={cancelDisabledTitle ?? "取消任务"}
             onClick={() => {
               if (!isCancelArmed) {
                 cancelConfirm.arm();
@@ -385,7 +413,7 @@ function ActivityCard(props: {
               props.onCancel();
             }}
           >
-            {props.requesting ? "取消中" : isCancelArmed ? "确认取消？" : "取消"}
+            {props.requesting ? "取消中" : isCancelArmed ? "确认取消？" : <X size={15} aria-hidden="true" />}
           </button>
         ) : null}
       </div>
@@ -402,8 +430,11 @@ function RingingReminderGroup(props: {
   const ids = props.reminders.map(item => item.reminder_id);
   const requesting = ids.some(id => props.requestingIds.has(id));
   return (
-    <div className="chat-ringing-reminders" data-status="ringing">
-      {props.reminders.map(reminder => <strong key={reminder.reminder_id}>{reminder.content}</strong>)}
+    <section className="chat-ringing-reminders" aria-label="提醒响铃" aria-live="polite" data-status="ringing">
+      <BellRing size={16} aria-hidden="true" />
+      <div className="chat-ringing-list">
+        {props.reminders.map(reminder => <strong key={reminder.reminder_id}>{reminder.content}</strong>)}
+      </div>
       <button
         type="button"
         disabled={requesting || !props.runtimeId}
@@ -411,7 +442,7 @@ function RingingReminderGroup(props: {
       >
         <BellOff size={13} aria-hidden="true" /> {requesting ? "处理中" : "知道了"}
       </button>
-    </div>
+    </section>
   );
 }
 
@@ -525,12 +556,12 @@ function ReminderCard(props: {
     <article className="chat-status-card chat-reminder-card" data-status={props.reminder.state}>
       <div className="chat-status-card-main">
         <span className="chat-status-card-icon" aria-hidden="true"><Clock3 size={18} strokeWidth={1.8} /></span>
-        <div className="chat-status-card-copy">
-          <strong title={props.reminder.content}>{props.reminder.content}</strong>
-          <span>{formatReminderTime(props.reminder.trigger_at)}</span>
-        </div>
+        <strong title={props.reminder.content}>{props.reminder.content}</strong>
       </div>
-      {countdownText ? <small className="chat-status-card-time">{countdownText}</small> : null}
+      <div className="chat-status-meta">
+        <time dateTime={props.reminder.trigger_at}>{formatReminderTime(props.reminder.trigger_at)}</time>
+        {countdownText ? <small className="chat-status-card-time">{countdownText}</small> : null}
+      </div>
       <div className="chat-status-card-actions">
         {props.reminder.can_modify ? (
           <button
@@ -540,14 +571,18 @@ function ReminderCard(props: {
               cancelConfirm.reset();
               setEditing(true);
             }}
+            aria-label="修改"
+            title="修改提醒"
           >
-            修改
+            <Pencil size={14} aria-hidden="true" />
           </button>
         ) : null}
         {props.reminder.can_cancel ? (
           <button
             type="button"
             className={isCancelArmed ? "chat-status-action-danger-confirm" : "chat-status-action-danger"}
+            aria-label={props.requesting || isCancelArmed ? undefined : "取消"}
+            title="取消提醒"
             disabled={props.requesting}
             onClick={() => {
               if (!isCancelArmed) {
@@ -558,7 +593,7 @@ function ReminderCard(props: {
               props.onCancel();
             }}
           >
-            {props.requesting ? "处理中" : isCancelArmed ? "确认取消？" : "取消"}
+            {props.requesting ? "处理中" : isCancelArmed ? "确认取消？" : <X size={15} aria-hidden="true" />}
           </button>
         ) : null}
       </div>
@@ -570,6 +605,7 @@ function useCurrentTime(enabled: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!enabled) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [enabled]);

@@ -21,11 +21,9 @@ class E5Encoder:
     """单工作线程持有推理会话。上层仅传入已经完整校验的文件目录。"""
 
     def __init__(self, directory: Path, backend: str):
-        from tokenizers import Tokenizer
+        from companion.personal_memory.e5_tokenizer import E5Tokenizer
 
-        self.tokenizer = Tokenizer.from_file(str(directory / "tokenizer.json"))
-        self.tokenizer.enable_truncation(max_length=256)
-        self.tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
+        self.tokenizer = E5Tokenizer(directory / "tokenizer.json")
         self.backend = backend
         if backend == "mlx":
             from companion.personal_memory.e5_metal import MetalEncoder
@@ -64,9 +62,7 @@ class E5Encoder:
         if not texts:
             return np.empty((0, 384), dtype=np.float32)
         prefix = "query: " if query else "passage: "
-        items = self.tokenizer.encode_batch([prefix + t for t in texts])
-        ids = np.array([item.ids for item in items], dtype=np.int64)
-        mask = np.array([item.attention_mask for item in items], dtype=np.int64)
+        ids, mask = self.tokenizer.encode([prefix + t for t in texts])
         if self.backend == "mlx":
             return self.metal.encode(ids, mask)
         hidden = self.session.run(

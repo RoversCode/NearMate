@@ -6,10 +6,10 @@ import sys
 import time
 import wave
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock
 from typing import Any
 
 import numpy as np
@@ -17,11 +17,16 @@ import numpy as np
 from companion.audio.providers.base import TtsChunk
 from companion.audio.leading_silence_gate import LeadingSilenceGate
 from companion.audio.apple.pace import Pace, pause_allowance, spoken_budget
-from companion.audio.streamvox_engine import check_moss_backend, restore_confirmed_voice, streamvox_device
+from companion.audio.streamvox_engine import check_moss_backend, check_realtime_backend, restore_confirmed_voice, streamvox_device
 from companion.audio.streamvox_inference_options import (
     normalize_streamvox_inference_options as _normalize_inference_options,
 )
-from companion.audio.streamvox_models import resolve_streamvox_model_profile
+from companion.audio.streamvox_models import (
+    BREEZE_MODELS,
+    BREEZE_REALTIME,
+    default_streamvox_model,
+    resolve_streamvox_model_profile,
+)
 from companion.core.streamvox_runtime_config import read_prepared_streamvox_voice
 from companion.observability.logging_config import get_backend_logger
 
@@ -59,8 +64,8 @@ class StreamVoxProviderConfig:
     """
 
     # Provider 只保存模型推理配置，语音准备状态由首次配置服务管理。
-    # StreamVox 默认运行模型使用轻量 Qwen3 克隆模型，优先保证实时聊天首包延迟。
-    model: str = "qwen3-tts-clone-0.6b-gguf"
+    # 已确认角色显式传入自己的模型。仅为未指定模型的开发入口选择本机默认。
+    model: str = field(default_factory=default_streamvox_model)
     # 设备默认交给 StreamVox 自动选择，兼容 CPU/GPU 不同机器。
     device: str = "auto"
     # None 表示不显式传 llama_backend，由 StreamVox SDK 使用默认后端选择策略。
@@ -232,7 +237,7 @@ class _MacPlaybackStart:
         peak_interval: float | None = None,
     ) -> bool:
         """保留下一块和预计欠载所需的时长。首包预填充不参与持续耗时估算。"""
-        breeze = self.model == "breeze-tts-2-gguf"
+        breeze = self.model in BREEZE_MODELS
         uncertainty = 0.0
         if self.estimated_ms and (ratio >= 1.01 or self.previous_rtf >= 1.03):
             # 仅在生成跟不上播放时，为停顿、数字读法与语气变化另留余量。
@@ -285,7 +290,7 @@ class _MacPlaybackStart:
         if ahead_ms <= 0:
             return True
         streaming = (self.model == "s2-pro-4b-gguf" and self.first_ms < 70) or (
-            self.model == "breeze-tts-2-gguf" and self.first_ms <= 85
+            self.model in BREEZE_MODELS and self.first_ms <= 85
         )
         if not streaming:
             return False
@@ -318,7 +323,15 @@ class _MacPlaybackStart:
             )
         if self.model == "s2-pro-4b-gguf" and self.first_ms < 70:
             return self.initial_rtf >= 0.34 or self.previous_rtf >= 0.4 or self.startup_ms >= self.first_ms
-        if self.model == "breeze-tts-2-gguf" and self.first_ms <= 85:
+        if self.model == BREEZE_REALTIME and self.first_ms <= 85:
+            # Prefill is a one-time cost. Hold back only for contention or a recent underrun.
+            return (
+                not 0 < self.initial_rtf < 0.80
+                or self.previous_rtf >= 0.90
+                or (self.previous_deficit_ms or 0) > 16
+                or self.startup_ms >= 3 * self.first_ms
+            )
+        if self.model in BREEZE_MODELS and self.first_ms <= 85:
             return self.initial_rtf >= 0.7 or self.previous_rtf >= 0.84 or self.startup_ms >= self.first_ms
         if self.model == "moss-tts-nano-onnx":
             # MOSS 起步由 1 帧跳到 2、4 帧。空闲时立即交付，负载升高才等待第二包。
@@ -338,7 +351,7 @@ class _MacPlaybackStart:
         # 语义预填充是一次性开销。Breeze 首包只需做一次主干增量计算，
         # 因此需要在用时超过首包长度时较早观察第二包。
         is_s2 = self.model == "s2-pro-4b-gguf"
-        if self.model == "breeze-tts-2-gguf" and self.text_length >= 16 and self.startup_ms > self.first_ms * 1.15:
+        if self.model in BREEZE_MODELS and self.text_length >= 16 and self.startup_ms > self.first_ms * 1.15:
             return True
         if self.previous_deficit_ms == 0 and 0 < self.previous_rtf < 0.90 and 0 < self.initial_rtf < 0.85:
             return False
@@ -386,7 +399,7 @@ class _MacPlaybackStart:
             return count >= 3 and self._reserve_for_stream(
                 count, ratio, total_ms, 4 * self.first_ms, peak_interval=peak_interval
             )
-        if self.model == "breeze-tts-2-gguf" and self.first_ms <= 85:
+        if self.model in BREEZE_MODELS and self.first_ms <= 85:
             # 刚完成的两到三句都能跟上播放，而且本次实际到包间隔稳定，才缩短预留。
             # 不沿用上一轮的待播 PCM。等待不足两次测量、负载突变及长文本均保留原策略。
             if (
@@ -438,7 +451,7 @@ class _MacPlaybackStart:
             # 这段余量时，再观察一次，避免第三包之前出现短暂的停顿。
             return ratio < 0.5 and self.startup_ms < self.first_ms * 0.43 and self.previous_rtf < 0.5
         if (
-            self.model == "breeze-tts-2-gguf"
+            self.model in BREEZE_MODELS
             and self.text_length >= 24
             and self.startup_ms >= self.first_ms * 1.5
             and (count < 4 or total_ms < 3 * self.first_ms)
@@ -510,6 +523,8 @@ class StreamVoxTtsProvider:
 
         # engine 生命周期锁保证模型切换不会关闭仍在流式推理中的底层引擎。
         self._engine_lock = RLock()
+        self._next_hint_at = 0.0
+        self._hint_stop: Event | None = None
         self._mac_playout: _MacPlayout | None = None
         # 配置集中保存，避免 stream_segment 每次重复声明模型、语言和音色策略。
         self.config = config or StreamVoxProviderConfig()
@@ -590,6 +605,7 @@ class StreamVoxTtsProvider:
                 engine_source = "constructed"
             try:
                 check_moss_backend(created_engine, active_config.model, active_config.llama_backend)
+                check_realtime_backend(created_engine, active_config.model, active_config.llama_backend)
                 if engine_source == "constructed":
                     restore_confirmed_voice(
                         created_engine, prepared.voice_directory, prepared.role_name, prepared.context,
@@ -1074,6 +1090,7 @@ class StreamVoxTtsProvider:
             before_switch()
 
         with self._engine_lock:
+            self._end_hint()
             # 模型切换沿用已确认的角色绑定，避免用模型名猜测另一份缓存。
             self._mac_playout = None
             if normalized_model != self.config.model:
@@ -1125,6 +1142,30 @@ class StreamVoxTtsProvider:
             self._role_name = next_role_name
             return self.runtime_state()
 
+    def anticipate_reply(self, cancelled: Callable[[], bool]) -> Event | None:
+        """引擎空闲时提前调入冷页，不能让模型切换或上一轮播放阻塞在线请求。"""
+        if sys.platform != "darwin" or self.config.model != BREEZE_REALTIME or cancelled():
+            return None
+        if not self._engine_lock.acquire(blocking=False):
+            return None
+        try:
+            if self.config.model != BREEZE_REALTIME or time.perf_counter() < self._next_hint_at:
+                return None
+            from companion.audio.apple.breeze_prefetch import schedule
+
+            self._end_hint()
+            self._hint_stop = schedule(self._engine.runtime, cancelled)
+            if self._hint_stop is not None:
+                self._next_hint_at = time.perf_counter() + 6.0
+            return self._hint_stop
+        finally:
+            self._engine_lock.release()
+
+    def _end_hint(self) -> None:
+        if self._hint_stop is not None:
+            self._hint_stop.set()
+            self._hint_stop = None
+
     def begin_playback_measurement(self):
         """Mac 的首句测量与合成共用一次输出，不触发额外推理。"""
         if sys.platform != "darwin":
@@ -1166,6 +1207,7 @@ class StreamVoxTtsProvider:
 
         # 句段迭代期间持有生命周期锁，确保模型切换不会关闭正在产出音频的底层 engine。
         with self._engine_lock:
+            self._end_hint()
             # StreamVox 原生返回 numpy waveform chunk；provider 负责转换为网关可发送的 PCM16 字节。
             stream = self._engine.stream(
                 text,
@@ -1189,7 +1231,7 @@ class StreamVoxTtsProvider:
             apple_stream = sys.platform == "darwin" and (
                 (
                     self.config.model
-                    in {"s2-pro-4b-gguf", "breeze-tts-2-gguf", "voxcpm2-gguf", "moss-tts-nano-onnx"}
+                    in {"s2-pro-4b-gguf", *BREEZE_MODELS, "voxcpm2-gguf", "moss-tts-nano-onnx"}
                     and bool(backends.get("mlx"))
                 )
                 or (self.config.model.startswith("qwen3-tts-") and "predictor" in (backends.get("mlx") or ()))
@@ -1213,7 +1255,7 @@ class StreamVoxTtsProvider:
                 and self.config.model in {"qwen3-tts-clone-0.6b-gguf", "qwen3-tts-clone-1.7b-gguf"}
             )
             check_playback_rate = qwen_cpu or (
-                sys.platform == "darwin" and self.config.model in {"s2-pro-4b-gguf", "voxcpm2-gguf", "breeze-tts-2-gguf"}
+                sys.platform == "darwin" and self.config.model in {"s2-pro-4b-gguf", "voxcpm2-gguf", *BREEZE_MODELS}
             )
 
             def prepare(
@@ -1257,7 +1299,7 @@ class StreamVoxTtsProvider:
                     startup_ms = first_audio_elapsed_ms
                     if apple_stream:
                         if (self.config.model == "s2-pro-4b-gguf" and duration_ms < 70) or (
-                            self.config.model == "breeze-tts-2-gguf" and duration_ms <= 85
+                            self.config.model in BREEZE_MODELS and duration_ms <= 85
                         ):
                             pace_basis = spoken_budget(text)
                         predicted_ms = pace.budget(pace_basis) if pace_basis else _estimate_speech_ms(text)
@@ -1277,13 +1319,13 @@ class StreamVoxTtsProvider:
                             faster_than_estimate=pace.faster_than_estimate,
                             breeze_limits=(
                                 pace.breeze_limits(text, pace_basis)
-                                if self.config.model == "breeze-tts-2-gguf"
+                                if self.config.model in BREEZE_MODELS
                                 else (0.0, None)
                             ),
                             pause_allowance_ms=pause_allowance(
                                 text,
                                 pace_basis,
-                                expressive=self.config.model == "breeze-tts-2-gguf",
+                                expressive=self.config.model in BREEZE_MODELS,
                                 predicted_ms=predicted_ms,
                             ),
                         )

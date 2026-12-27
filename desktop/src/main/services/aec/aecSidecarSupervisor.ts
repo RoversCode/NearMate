@@ -36,6 +36,16 @@ export function createAecSidecarSupervisor(
   const spawnImplementation = config.spawn ?? spawnChildProcess;
 
   let currentChild: SidecarChild | null = null;
+  let microphoneAvailable: boolean | null = null;
+  const publishMicrophone = (available: boolean) => {
+    if (microphoneAvailable === available) return;
+    microphoneAvailable = available;
+    try {
+      config.onMicrophoneAvailability?.(available);
+    } catch {
+      // 窗口可随时被销毁。通知失败不能改变音频进程的启动或重连结果。
+    }
+  };
   let lifecycleGeneration = 0;
   let latestSession: AecSidecarSession | null = null;
   let lastDataDiscontinuityRestartAt = Number.NEGATIVE_INFINITY;
@@ -133,11 +143,13 @@ export function createAecSidecarSupervisor(
     }
     // stopAndWait 超时后仍可能有旧进程残留；在它真正退出前禁止任何自动或手动新启动。
     if (startBlockedByStopFailure) {
+      publishMicrophone(false);
       throw new Error("AEC sidecar 上一轮停止未完成，旧进程退出前拒绝启动下一代", {
         cause: startBlockedByStopFailure
       });
     }
     if (!currentChild && ownedChildren.size > 0) {
+      publishMicrophone(false);
       throw new Error("AEC sidecar 仍有旧进程未退出，拒绝启动下一代");
     }
     await startSidecarInternal(session, false);
@@ -189,6 +201,7 @@ export function createAecSidecarSupervisor(
         message: readSanitizedErrorMessage(error, session.token)
       });
       currentChild = null;
+      publishMicrophone(false);
       throw new Error("AEC sidecar failed to start.");
     }
 
@@ -248,6 +261,7 @@ export function createAecSidecarSupervisor(
       }
 
       currentChild = null;
+      if (lifecycleGeneration === startedGeneration) publishMicrophone(false);
 
       if (
         !hasPublishedReady ||
@@ -310,7 +324,12 @@ export function createAecSidecarSupervisor(
       }
     );
 
-    await waitForReadyCheckpoint;
+    try {
+      await waitForReadyCheckpoint;
+    } catch (error) {
+      if (lifecycleGeneration === startedGeneration) publishMicrophone(false);
+      throw error;
+    }
 
     // ready 事件只证明 child 在某一瞬间可用；等待期间可能已经被新 session
     // 或显式 stop 取代。必须在返回调用方前再次核对完整代际，避免旧 start
@@ -322,12 +341,14 @@ export function createAecSidecarSupervisor(
     ) {
       throw new Error("AEC sidecar start was superseded.");
     }
+    publishMicrophone(true);
   }
 
   const stopSidecar = (): void => {
     cancelUnexpectedExitRestart();
     latestSession = null;
     lifecycleGeneration += 1;
+    if (microphoneAvailable !== null) publishMicrophone(false);
     unexpectedExitRestartAttempt = 0;
 
     const childToStop = currentChild;
@@ -364,6 +385,7 @@ export function createAecSidecarSupervisor(
     cancelUnexpectedExitRestart();
     latestSession = null;
     lifecycleGeneration += 1;
+    if (microphoneAvailable !== null) publishMicrophone(false);
     unexpectedExitRestartAttempt = 0;
 
     const childrenToStop = [...ownedChildren];
@@ -438,6 +460,7 @@ export function createAecSidecarSupervisor(
   };
 
   return {
+    microphoneAvailable: () => microphoneAvailable,
     start: startSidecar,
     stop: stopSidecar,
     forceStop,

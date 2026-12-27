@@ -35,17 +35,26 @@ function renderPanel(onSettingsSnapshotRefresh?: () => Promise<unknown>): void {
 function installRecordingDevices() {
   const stop = vi.fn();
   const closeAudioContext = vi.fn(async () => undefined);
+  const track = { label: "测试话筒", readyState: "live", stop, onended: null as (() => void) | null };
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
-    value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop }] })) }
+    value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track] })) }
   });
-  vi.stubGlobal("AudioContext", vi.fn(() => ({
+  const processor = {
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    onaudioprocess: null as ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null
+  };
+  const context = {
+    state: "running",
+    resume: vi.fn(async (): Promise<void> => { context.state = "running"; }),
     sampleRate: 16000,
     destination: {},
     createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }),
-    createScriptProcessor: () => ({ connect: vi.fn(), disconnect: vi.fn(), onaudioprocess: null }),
+    createScriptProcessor: () => processor,
     close: closeAudioContext
-  })));
+  };
+  vi.stubGlobal("AudioContext", vi.fn(() => context));
   const sockets: RecordingSocket[] = [];
   class RecordingSocket {
     static OPEN = 1;
@@ -60,12 +69,14 @@ function installRecordingDevices() {
     constructor() { sockets.push(this); }
   }
   vi.stubGlobal("WebSocket", RecordingSocket);
-  return { sockets, stop, closeAudioContext };
+  const sendFrame = () => processor.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(4096) } });
+  return { sockets, stop, closeAudioContext, context, track, sendFrame };
 }
 
 describe("SpeakerVerificationSettingsForm", () => {
   beforeEach(() => vi.mocked(fetchSpeakerVerificationProfile).mockResolvedValue(profile));
   afterEach(() => {
+    vi.useRealTimers();
     vi.resetAllMocks();
     vi.unstubAllGlobals();
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: originalMediaDevices });
@@ -113,8 +124,8 @@ describe("SpeakerVerificationSettingsForm", () => {
     expect(screen.queryByRole("button", { name: "管理说话人样本" })).toBeNull();
   });
 
-  it("等待麦克风许可与连接期间提示准备中，连接就绪后才提示请自然说话", async () => {
-    const { sockets } = installRecordingDevices();
+  it("等待麦克风许可与连接期间提示准备中，发出首帧后才提示请自然说话", async () => {
+    const { sockets, sendFrame } = installRecordingDevices();
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "开始录制" }));
     expect(screen.getByText(/正在请求麦克风权限并连接录音服务/)).toBeTruthy();
@@ -122,7 +133,89 @@ describe("SpeakerVerificationSettingsForm", () => {
 
     await waitFor(() => expect(sockets).toHaveLength(1));
     act(() => sockets[0].onopen?.());
+    expect(screen.queryByText(/请自然说话/)).toBeNull();
+    act(sendFrame);
+    expect(sockets[0].send).toHaveBeenCalledOnce();
     expect(screen.getByText(/请自然说话/)).toBeTruthy();
+  });
+
+  it("恢复浏览器挂起的音频上下文后发送首帧", async () => {
+    const { context, sockets, sendFrame } = installRecordingDevices();
+    context.state = "suspended";
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "开始录制" }));
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    expect(context.state).toBe("running");
+    act(() => sockets[0].onopen?.());
+    act(sendFrame);
+    expect(sockets[0].send).toHaveBeenCalledOnce();
+  });
+
+  it("恢复音频期间取消，迟到的恢复不能启动录音或干扰重试", async () => {
+    const { context, sockets, track } = installRecordingDevices();
+    let finishResume!: () => void;
+    context.state = "suspended";
+    context.resume.mockImplementationOnce(() => new Promise((resolve) => { finishResume = resolve; }));
+    renderPanel();
+    const start = await screen.findByRole("button", { name: "开始录制" });
+    await act(async () => { fireEvent.click(start); });
+    expect(sockets).toHaveLength(0);
+    const lateEnd = track.onended;
+    fireEvent.click(screen.getByRole("button", { name: "取消录音" }));
+    context.state = "running";
+    await act(async () => { fireEvent.click(start); });
+    await act(async () => { finishResume(); lateEnd?.(); });
+    expect(sockets).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "取消录音" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("麦克风断开时释放资源并允许重试", async () => {
+    const { sockets, track, closeAudioContext } = installRecordingDevices();
+    renderPanel();
+    const start = await screen.findByRole("button", { name: "开始录制" });
+    fireEvent.click(start);
+    await waitFor(() => expect(sockets).toHaveLength(1));
+    act(() => track.onended?.());
+    expect(screen.getByRole("alert").textContent).toMatch(/测试话筒.*断开/);
+    expect(closeAudioContext).toHaveBeenCalledOnce();
+    expect(sockets[0].close).toHaveBeenCalledOnce();
+    expect((start as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it.each([false, true])("浏览器持续不发音频帧时提示重试，是否已收到首帧 %s", async (started) => {
+    const { sockets, sendFrame, stop } = installRecordingDevices();
+    renderPanel();
+    const start = await screen.findByRole("button", { name: "开始录制" });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(start); });
+    act(() => sockets[0].onopen?.());
+    if (started) act(sendFrame);
+    act(() => { vi.advanceTimersByTime(6000); });
+    expect(screen.getByRole("alert").textContent).toMatch(/未收到.*测试话筒.*重新录制/);
+    expect(stop).toHaveBeenCalledOnce();
+    expect((start as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("持续静音时提示检查浏览器麦克风，不中止录音，有效人声到达后清除提示", async () => {
+    const { sockets, sendFrame, stop } = installRecordingDevices();
+    renderPanel();
+    const start = await screen.findByRole("button", { name: "开始录制" });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(start); });
+    act(() => sockets[0].onopen?.());
+    act(() => {
+      for (let i = 0; i < 7; ++i) {
+        sendFrame();
+        sockets[0].onmessage?.({ data: '{"type":"speech_progress","speech_seconds":0}' });
+        vi.advanceTimersByTime(1000);
+      }
+    });
+    expect(screen.getByText(/未检测到人声.*测试话筒/)).toBeTruthy();
+    expect(stop).not.toHaveBeenCalled();
+    act(() => sockets[0].onmessage?.({ data: '{"type":"speech_progress","speech_seconds":0.64}' }));
+    expect(screen.queryByText(/未检测到人声/)).toBeNull();
+    expect(screen.getByText(/有效人声 0.6/)).toBeTruthy();
   });
 
   it("等待麦克风许可期间可取消，迟到的媒体流会立即停止", async () => {

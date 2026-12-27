@@ -711,3 +711,17 @@ def test_cancelling_a_buffered_short_reply_does_not_publish_late_speech(response
         )
     )
     assert not any(e.payload.get("text") or e.payload.get("notice_delivery_failed") for e in events)
+
+
+@pytest.mark.parametrize(
+    "early,cue,retain",
+    [("嗯。", "nasal_pair", False), ("嗯。", None, True), ("等一", "nasal_pair", True)],
+)
+async def test_repeated_filler_after_ack_requires_prior_ack_and_pitch_evidence(early, cue, retain):
+    s = VoiceSession()
+    await s.frames(22)
+    s.partial(early)
+    text = "啊！哎，啊！哎。"
+    await finish(s, text, cue)
+    assert s.requests == ([text] if retain else [])
+    assert len(s.cancellations) == int(retain)

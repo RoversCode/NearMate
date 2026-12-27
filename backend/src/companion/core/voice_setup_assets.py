@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 
+from companion.audio.streamvox_models import BREEZE_ORIGINAL, BREEZE_REALTIME
 from companion.core.execution_config import ExecutionConfiguration, resolve_user_model_directory
 
 
@@ -20,8 +21,19 @@ MODEL_NAMES = {
     "s2-pro-4b-gguf": "S2-Pro",
     "voxcpm2-gguf": "VoxCPM2",
     "moss-tts-nano-onnx": "MOSS",
-    "breeze-tts-2-gguf": "Breeze TTS 2",
+    BREEZE_ORIGINAL: "Breeze TTS 2",
 }
+
+
+def selectable_model_names(catalog: dict[str, dict]) -> dict[str, str]:
+    """Keep the universal release table identical for non-Apple distributions."""
+    if BREEZE_REALTIME not in catalog:
+        return dict(MODEL_NAMES)
+    return {
+        BREEZE_REALTIME: "StreamVox 24k 实时版（源自 Breeze TTS 2）",
+        BREEZE_ORIGINAL: "StreamVox 24k 原版（源自 Breeze TTS 2）",
+        **{key: name for key, name in MODEL_NAMES.items() if key != BREEZE_ORIGINAL},
+    }
 
 
 def sha256_file(path: Path) -> str:
@@ -68,7 +80,8 @@ def read_model_catalog(path: Path, *, universal: bool = False) -> dict[str, dict
         from companion.runtime_assets.apple import product_pins
 
         for name, pin in product_pins(payload).items():
-            if name not in result:
+            parent = BREEZE_ORIGINAL if name == BREEZE_REALTIME else name
+            if parent not in result:
                 raise ValueError("Mac 检查点缺少对应通用模型")
             result[name] = pin
     return result

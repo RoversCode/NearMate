@@ -90,11 +90,21 @@ class AudioRuntimeThread:
         except BaseException as exception:
             # 保存真实异常，让外层可以在状态页或测试中发现音频消费线程已经崩溃。
             self.last_error = exception
+        finally:
+            # 房间退出时可能仍在一轮语音中，释放该轮持有的模型。
+            release = getattr(self.worker, "release_turn_detector", None)
+            if callable(release):
+                release()
 
     async def _run_loop(self) -> None:
         """音频 worker 周期推进循环。"""
 
-        # 线程停止信号来自同步 LiveKit 生命周期；循环每轮检查一次即可快速退出。
+        # 这里是专用线程，等待通知不需要再派一个线程池任务。兼容自行等待的 worker。
+        wait_for_work = getattr(self.worker, "wait_for_work", None)
         while not self._stop_event.is_set():
+            if callable(wait_for_work):
+                wait_for_work()
+                if self._stop_event.is_set():
+                    return
             await self.worker.process_once()
 

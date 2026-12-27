@@ -12,3 +12,19 @@ This model is licensed under the Fish Audio Research License, Copyright © 39 AI
 
 Derived from Breeze TTS 2 by BreezeBlue and licensed for research and non-commercial use only.
 Breeze TTS 2 is licensed under the BreezeBlue Research and Non-Commercial License Agreement. Copyright (c) 2026 RESONIA, INC. All Rights Reserved.
+
+Project Alicization (ALICE)
+Copyright 2026 kkcc-1 (https://github.com/kkcc-1/Alicization)
+The Chinese short-reaction classifier in companion/realtime/overlap_zh.json
+is adapted from the zh features and coefficients of overlap_textclf_v3en.json
+at commit 9318fa62d713b019d3508f521e31a0114e66feda. NearMate removed other
+languages and out-of-domain features and uses its own runtime decision policy.
+The upstream attribution and Apache-2.0 license are retained.
+
+Optional VoxTurn v1 by AustinXiao
+https://huggingface.co/AustinXiao/voxturn
+Weights and upstream code are licensed under CC BY-NC 4.0
+https://creativecommons.org/licenses/by-nc/4.0/
+NearMate separately loads the original adapter and question templates for
+non-commercial use. The local MLX implementation merges the adapter with
+Qwen3-ASR-0.6B-hf (Apache-2.0) in memory and scores the Chinese EOT options.

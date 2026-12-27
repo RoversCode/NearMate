@@ -10,12 +10,6 @@ export const DEFAULT_SPEECH_SILENCE_FRAME_LIMIT = 8;
 
 const SDK_AUDIO_FLOOR_DECIBELS = -100;
 
-type CalculateLive2dMouthOpenValueOptions = {
-  lipSyncGain: number;
-  maxDecibels: number;
-  minDecibels: number;
-};
-
 type AnalyzeLive2dAudioFrameOptions = {
   maxDecibels: number;
   minDecibels: number;
@@ -36,7 +30,8 @@ function calculateLive2dRms(buffer: Float32Array): number {
   }
 
   let sumSquares = 0;
-  for (const sample of buffer) {
+  for (let i = 0; i < buffer.length; i++) {
+    const sample = buffer[i];
     sumSquares += sample * sample;
   }
 
@@ -73,27 +68,12 @@ export function analyzeLive2dAudioFrame(
   };
 }
 
-/**
- * calculateLive2dMouthOpenValue 将当前音频采样窗口转换为 Live2D 嘴部开合值。
- *
- * Args:
- *   buffer: Web Audio analyser 输出的时域采样。
- *   options: SDK lipSyncGain 与 analyser 分贝范围。
- *
- * Returns:
- *   归一化后的嘴部开合值，范围固定为 0 到 1。
- */
+/** 复用本帧的归一化音量，避免为嘴型和诊断各扫描一次采样窗口。 */
 export function calculateLive2dMouthOpenValue(
-  buffer: Float32Array,
-  options: CalculateLive2dMouthOpenValueOptions
+  analysis: Live2dAudioFrameAnalysis,
+  lipSyncGain: number
 ): number {
-  if (buffer.length === 0) {
-    return 0;
-  }
-
-  const analysis = analyzeLive2dAudioFrame(buffer, options);
-  let value = analysis.level * options.lipSyncGain;
-  value = Math.pow(value, 1.15);
+  const value = Math.pow(analysis.level * lipSyncGain, 1.15);
   const minimumValue = value > 0 ? 0.1 : 0;
 
   return clamp(value, minimumValue, 1);

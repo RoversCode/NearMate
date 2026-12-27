@@ -32,7 +32,10 @@ type RecordingState = {
   replacingSampleId: string | null;
   speechSeconds: number;
   errorMessage: string | null;
+  inputHint?: string;
 };
+
+const INPUT_TIMEOUT_MS = 5000;
 
 const initialRecordingState: RecordingState = {
   status: "idle",
@@ -71,6 +74,7 @@ export function SpeakerVerificationSettingsForm({
   const recordingGenerationRef = useRef(0);
   const recordingInProgressRef = useRef(false);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const inputCheckRef = useRef<number | undefined>(undefined);
   const audioContextRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -188,6 +192,12 @@ export function SpeakerVerificationSettingsForm({
 
     const recordingGeneration = ++recordingGenerationRef.current;
     recordingInProgressRef.current = true;
+    function failRecording(errorMessage: string): void {
+      if (recordingGeneration !== recordingGenerationRef.current) return;
+      stopRecordingResources();
+      setRecordingState({ ...initialRecordingState, errorMessage });
+    }
+
     try {
       setErrorMessage(null);
       setStatusMessage(null);
@@ -206,8 +216,36 @@ export function SpeakerVerificationSettingsForm({
         return;
       }
       mediaStreamRef.current = mediaStream;
+      const track = mediaStream.getTracks()[0];
+      const microphone = track?.label ? `麦克风「${track.label}」` : "麦克风";
+      const onEnded = () => failRecording(`${microphone}已断开，请检查浏览器输入设备后重新录制。`);
+      if (!track || track.readyState === "ended") return onEnded();
+      track.onended = onEnded;
+      // 没有音频回调时无法继续录制。仍有音频帧但没有人声时只做提示，允许用户停顿。
+      let lastFrameAt = Date.now();
+      let firstFrameAt: number | undefined;
+      inputCheckRef.current = window.setInterval(() => {
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+        if (track.readyState === "ended") return onEnded();
+        const now = Date.now();
+        if (now - lastFrameAt >= INPUT_TIMEOUT_MS) {
+          return failRecording(websocketRef.current?.readyState === WebSocket.CONNECTING
+            ? "录音服务连接超时，请重新录制。"
+            : `未收到${microphone}的音频，请检查浏览器输入设备后重新录制。`);
+        }
+        if (firstFrameAt !== undefined && now - firstFrameAt >= INPUT_TIMEOUT_MS) {
+          setRecordingState((current) => current.speechSeconds > 0 || current.inputHint ? current : {
+            ...current,
+            inputHint: `未检测到人声，请检查浏览器选择的${microphone}是否静音，或取消后重新录制。`
+          });
+        }
+      }, 1000);
       const audioContext = new AudioContext();
       audioContextRef.current = audioContext;
+      if (audioContext.state === "suspended") {
+        await audioContext.resume();
+        if (recordingGeneration !== recordingGenerationRef.current) return;
+      }
       sourceRef.current = audioContext.createMediaStreamSource(mediaStream);
       processorRef.current = audioContext.createScriptProcessor(4096, 1, 1);
       const websocket = new WebSocket(buildSpeakerRecordingWebSocketUrl(baseUrl));
@@ -219,24 +257,11 @@ export function SpeakerVerificationSettingsForm({
         try {
           void handleRecordingProgress(JSON.parse(event.data) as SpeakerRecordingProgress);
         } catch {
-          stopRecordingResources();
-          setRecordingState({ ...initialRecordingState, errorMessage: "录音服务返回了无法读取的进度，请重新录制。" });
+          failRecording("录音服务返回了无法读取的进度，请重新录制。");
         }
       };
-      websocket.onerror = () => {
-        if (recordingGeneration !== recordingGenerationRef.current) return;
-        setRecordingState((currentState) => ({
-          ...currentState,
-          status: "idle",
-          errorMessage: "录音校验连接异常"
-        }));
-        stopRecordingResources();
-      };
-      websocket.onclose = () => {
-        if (recordingGeneration !== recordingGenerationRef.current) return;
-        stopRecordingResources();
-        setRecordingState({ ...initialRecordingState, errorMessage: "录音连接已断开，请重新录制。" });
-      };
+      websocket.onerror = () => failRecording("录音校验连接异常");
+      websocket.onclose = () => failRecording("录音连接已断开，请重新录制。");
       websocket.onopen = () => {
         if (recordingGeneration !== recordingGenerationRef.current) return;
         const processor = processorRef.current;
@@ -246,26 +271,20 @@ export function SpeakerVerificationSettingsForm({
         }
 
         processor.onaudioprocess = (event) => {
+          if (recordingGeneration !== recordingGenerationRef.current || websocket.readyState !== WebSocket.OPEN) return;
           const pcm16 = float32ToPcm16(event.inputBuffer.getChannelData(0), audioContext.sampleRate);
-          if (websocket.readyState === WebSocket.OPEN) {
-            websocket.send(pcm16);
+          websocket.send(pcm16);
+          lastFrameAt = Date.now();
+          if (firstFrameAt === undefined) {
+            firstFrameAt = lastFrameAt;
+            setRecordingState((current) => ({ ...current, status: "recording" }));
           }
         };
         source.connect(processor);
         processor.connect(audioContext.destination);
-        // 音频管线真正开始发送 PCM 后才切换为录音态并引导用户说话。
-        setRecordingState((currentState) => ({
-          ...currentState,
-          status: "recording"
-        }));
       };
     } catch (error) {
-      if (recordingGeneration !== recordingGenerationRef.current) return;
-      stopRecordingResources();
-      setRecordingState({
-        ...initialRecordingState,
-        errorMessage: error instanceof Error ? error.message : "未知录音启动错误"
-      });
+      failRecording(error instanceof Error ? error.message : "未知录音启动错误");
     }
   }
 
@@ -282,7 +301,7 @@ export function SpeakerVerificationSettingsForm({
     const nextSpeechSeconds = progress.speech_seconds ?? 0;
     setRecordingState((currentState) => ({
       ...currentState,
-      status: currentState.status === "connecting" ? "recording" : currentState.status,
+      inputHint: nextSpeechSeconds > 0 ? undefined : currentState.inputHint,
       speechSeconds: nextSpeechSeconds
     }));
 
@@ -351,9 +370,15 @@ export function SpeakerVerificationSettingsForm({
     // 先失效当前录音，再关闭连接，避免主动关闭产生的回调误报为录音失败。
     recordingGenerationRef.current += 1;
     recordingInProgressRef.current = false;
+    window.clearInterval(inputCheckRef.current);
+    inputCheckRef.current = undefined;
+    if (processorRef.current) processorRef.current.onaudioprocess = null;
     processorRef.current?.disconnect();
     sourceRef.current?.disconnect();
-    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
     if (websocketRef.current !== null && websocketRef.current.readyState <= WebSocket.OPEN) {
       websocketRef.current.close();
     }
@@ -458,6 +483,7 @@ export function SpeakerVerificationSettingsForm({
                     : recordingState.status === "saving"
                       ? "正在保存录音…"
                       : `请自然说话 · 有效人声 ${recordingState.speechSeconds.toFixed(1)} / ${profile.required_speech_seconds.toFixed(1)} 秒`}
+                  {recordingState.inputHint && <span className="block">{recordingState.inputHint}</span>}
                 </p>
                 {recordingState.status === "connecting" || recordingState.status === "recording" ? (
                   <Button

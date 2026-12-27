@@ -97,6 +97,8 @@
 
 **Apple Silicon**　请先按 [Mac 开发指南](MACOS.md#开发与打包)准备系统依赖。
 
+当前源码在兼容的 Apple Silicon Mac 上首次配置时默认预选 StreamVox 24k 实时版。可在 **设置 → 声音与语音** [切换实时版与原版](MACOS.md#实时版与原版切换)。两版均源自 Breeze TTS 2，仅限研究和非商业使用。已确认的角色音色保持原有选择。
+
 ```sh
 pnpm macos:setup
 pnpm dev

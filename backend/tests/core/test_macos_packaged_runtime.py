@@ -12,12 +12,13 @@ from pathlib import Path
 
 import pytest
 
-APP = (
+DEFAULT_APP = (
     Path(__file__).resolve().parents[3]
     / "dist"
     / ("macos-arm64" if platform.machine() == "arm64" else "macos-x64")
     / "NearMate.app"
 )
+APP = Path(os.environ.get("NEARMATE_TEST_MAC_APP", DEFAULT_APP)).resolve()
 RUNTIME = APP / "Contents/Resources/runtime"
 SITE = RUNTIME / "python/lib/python3.12/site-packages"
 

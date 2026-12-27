@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AvatarStageLive2dModel, AvatarStageProps, StageRenderState } from "./avatarStageTypes";
 import { useLive2dStageModel } from "./useLive2dStageModel";
 import { usePixiAvatarStage } from "./usePixiAvatarStage";
+import { watchIdleAvatarRate } from "./avatarIdleRate";
 
 export function AvatarStage({
   modelPath,
@@ -14,6 +15,7 @@ export function AvatarStage({
   onModelReady,
   onModelLoadFailed,
   mode = "panel",
+  idle = false,
   presentationProfile,
   diagnosticsBridge
 }: AvatarStageProps) {
@@ -83,6 +85,13 @@ export function AvatarStage({
     setRenderHint,
     setRenderState
   });
+
+  useEffect(() => {
+    const app = pixiAppRef.current;
+    if (mode === "pet" && idle && renderState === "ready" && app) {
+      return watchIdleAvatarRate(app.ticker);
+    }
+  }, [idle, mode, modelPath, pixiAppRef, pixiReadyVersion, renderState]);
 
   if (mode === "pet") {
     return (

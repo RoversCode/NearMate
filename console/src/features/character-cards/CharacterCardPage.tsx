@@ -77,6 +77,7 @@ import { VoiceBindingSectionEditor } from "./CharacterCardVoiceBindingSection";
 import { revokeCoverObjectUrl } from "./characterCardCoverUrl";
 
 type CharacterCardPageProps = {
+  baseUrl?: string;
   cardsPayload: CharacterCardsPayload | null;
   activeCard: CharacterCardPayload | null;
   characterAuthoringEnabled?: boolean;
@@ -131,6 +132,7 @@ type ViewMode = "gallery" | "detail";
  *   角色卡图库、编辑区、预览区和校验区。
  */
 export function CharacterCardPage({
+  baseUrl,
   cardsPayload,
   activeCard,
   characterAuthoringEnabled = true,
@@ -1059,6 +1061,7 @@ export function CharacterCardPage({
                 </div>
                 {viewMode === "detail" && activeSectionId === "voice_binding" ? (
                   <VoiceBindingSectionEditor
+                    baseUrl={baseUrl}
                     card={draftCard}
                     inferenceOptionsError={inferenceOptionsValidation.error}
                     inferenceOptionsText={inferenceOptionsText}

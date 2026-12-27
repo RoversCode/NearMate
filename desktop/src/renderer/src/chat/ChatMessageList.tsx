@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, Copy, FolderOpen } from "lucide-react";
 import { createDraftAssistantMessage, type ChatMessage, type ChatState } from "./chatReducer";
 import { LinkifiedText } from "../components/LinkifiedText";
@@ -9,6 +9,7 @@ import {
 import type { BackgroundAgentInteractionAction } from "./backgroundAgentInteractionClient";
 import { TurnSubmissionMessage } from "./TurnSubmissionMessage";
 
+const TIME_DIVIDER_GAP = 10 * 60 * 1000;
 const TASK_RESULT_COLLAPSE_CHAR_THRESHOLD = 420;
 const TASK_RESULT_COLLAPSE_LINE_THRESHOLD = 10;
 
@@ -29,6 +30,9 @@ export type ChatMessageListProps = {
   state: ChatState;
   companionAvatarUrl: string;
   userAvatarUrl: string;
+  searchQuery?: string;
+  currentMatchId?: string | null;
+  welcome?: ReactNode;
   isThinking?: boolean;
   highlightedInteractionId?: string | null;
   scrollToBottomSignal?: number;
@@ -52,6 +56,9 @@ export function ChatMessageList({
   state,
   companionAvatarUrl,
   userAvatarUrl,
+  searchQuery = "",
+  currentMatchId = null,
+  welcome,
   isThinking = false,
   highlightedInteractionId = null,
   scrollToBottomSignal = 0,
@@ -127,6 +134,29 @@ export function ChatMessageList({
     // 只在组件首次挂载时恢复之前的滚动锚点。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useLayoutEffect(() => {
+    const list = messageListRef.current;
+    if (!list || typeof ResizeObserver === "undefined") return;
+    // 详情栏改变行宽、输入框或提醒占用高度时，消息本身不会变化。
+    const observer = new ResizeObserver(() => {
+      if (shouldFollowTailRef.current) list.scrollTop = list.scrollHeight;
+    });
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const list = messageListRef.current;
+    if (!currentMatchId || !list) return;
+    const current = list.querySelector<HTMLElement>('article[aria-current="true"]');
+    if (!current) return;
+    const target = current.querySelector("mark") ?? current;
+    const viewport = list.getBoundingClientRect();
+    const item = target.getBoundingClientRect();
+    list.scrollTop += item.top - viewport.top - (viewport.height - item.height) / 2;
+    shouldFollowTailRef.current = list.scrollHeight - list.scrollTop - list.clientHeight <= 24;
+  }, [currentMatchId, searchQuery]);
 
   useEffect(() => {
     /**
@@ -224,34 +254,32 @@ export function ChatMessageList({
           });
         }}
       >
-        {visibleMessages.length === 0 && !showThinkingBubble ? (
-          <div className="chat-empty-state">
-            <strong>还没有聊天记录</strong>
-            <span>本次运行里的文字和语音对话会显示在这里。</span>
-          </div>
-        ) : visibleMessages.length > 0 ? (
-          <div className="chat-date-divider" aria-label="消息日期">
-            <span>{formatDateDivider(visibleMessages[0].createdAt)}</span>
-          </div>
-        ) : null}
-
-        {visibleMessages.map(message => (
-          <ChatMessageBubble
-            key={message.id}
-            message={message}
-            avatarUrl={message.role === "user" ? userAvatarUrl : companionAvatarUrl}
-            highlightedInteractionId={highlightedInteractionId}
-            interactionDrafts={interactionDrafts}
-            inFlightSubmissionTexts={inFlightSubmissionTexts}
-            finalizedUserTexts={finalizedUserTexts}
-            onInteractionDraftChange={onInteractionDraftChange}
-            onAnswerInteraction={onAnswerInteraction}
-            onOpenOutputPath={onOpenOutputPath}
-            onEditTurnSubmission={onEditTurnSubmission}
-            onDeleteTurnSubmission={onDeleteTurnSubmission}
-            onResumeTurnSubmission={onResumeTurnSubmission}
-            onRetryTurnSubmission={onRetryTurnSubmission}
-          />
+        {visibleMessages.length === 0 && !showThinkingBubble ? welcome : null}
+        {visibleMessages.map((message, index) => (
+          <Fragment key={message.id}>
+            <MessageTimeDivider
+              previous={visibleMessages[index - 1]?.createdAt}
+              timestamp={message.createdAt}
+            />
+            <ChatMessageBubble
+              isDraft={index >= state.messages.length}
+              searchQuery={index < state.messages.length ? searchQuery : ""}
+              currentMatch={message.id === currentMatchId}
+              message={message}
+              avatarUrl={message.role === "user" ? userAvatarUrl : companionAvatarUrl}
+              highlightedInteractionId={highlightedInteractionId}
+              interactionDrafts={interactionDrafts}
+              inFlightSubmissionTexts={inFlightSubmissionTexts}
+              finalizedUserTexts={finalizedUserTexts}
+              onInteractionDraftChange={onInteractionDraftChange}
+              onAnswerInteraction={onAnswerInteraction}
+              onOpenOutputPath={onOpenOutputPath}
+              onEditTurnSubmission={onEditTurnSubmission}
+              onDeleteTurnSubmission={onDeleteTurnSubmission}
+              onResumeTurnSubmission={onResumeTurnSubmission}
+              onRetryTurnSubmission={onRetryTurnSubmission}
+            />
+          </Fragment>
         ))}
 
         {showThinkingBubble ? (
@@ -282,17 +310,36 @@ export function ChatMessageList({
         <button
           type="button"
           className="chat-jump-to-bottom"
+          title="回到底部"
           onClick={jumpToBottom}
         >
           <ArrowDown size={14} aria-hidden="true" />
-          <span>{unreadCount > 0 ? `回到底部（${unreadCount} 条新消息）` : "回到底部"}</span>
+          <span className="chat-visually-hidden">{unreadCount > 0 ? `回到底部（${unreadCount} 条新消息）` : "回到底部"}</span>
+          {unreadCount > 0 && <span aria-hidden="true">{unreadCount > 99 ? "99+" : unreadCount}</span>}
         </button>
       ) : null}
     </div>
   );
 }
 
+const MessageTimeDivider = memo(function MessageTimeDivider({ previous, timestamp }: {
+  previous?: number;
+  timestamp: number;
+}) {
+  const newDay = previous === undefined || !sameLocalDay(previous, timestamp);
+  if (!newDay && timestamp - previous < TIME_DIVIDER_GAP) return null;
+  return (
+    <div className="chat-date-divider">
+      {newDay && <span aria-label="消息日期">{formatDateDivider(timestamp)}</span>}
+      <time aria-label="对话时间">{formatMessageTime(timestamp)}</time>
+    </div>
+  );
+});
+
 type ChatMessageBubbleProps = {
+  isDraft: boolean;
+  searchQuery: string;
+  currentMatch: boolean;
   message: ChatMessage;
   avatarUrl: string;
   highlightedInteractionId?: string | null;
@@ -312,7 +359,10 @@ type ChatMessageBubbleProps = {
  * ChatMessageBubble 渲染单条聊天消息。
  * 核心入参是消息对象和头像 URL；输出符合 QQ 类左右布局的头像、名字和气泡。
  */
-function ChatMessageBubble({
+const ChatMessageBubble = memo(function ChatMessageBubble({
+  isDraft,
+  searchQuery,
+  currentMatch,
   message,
   avatarUrl,
   highlightedInteractionId,
@@ -328,7 +378,7 @@ function ChatMessageBubble({
   onRetryTurnSubmission
 }: ChatMessageBubbleProps) {
   return (
-    <article className="chat-message" data-role={message.role}>
+    <article className="chat-message" data-role={message.role} aria-current={currentMatch || undefined}>
       <div className="chat-message-inner">
         <img className="chat-avatar" src={avatarUrl} alt="" />
         <div className="chat-message-content">
@@ -339,6 +389,8 @@ function ChatMessageBubble({
           {message.kind === "task_result" && message.taskResult ? (
             <ChatTaskResultCard
               taskResult={message.taskResult}
+              searchQuery={searchQuery}
+              currentMatch={currentMatch}
               onOpenOutputPath={onOpenOutputPath}
             />
           ) : message.kind === "agent_interaction" && message.agentInteraction ? (
@@ -366,9 +418,12 @@ function ChatMessageBubble({
             />
           ) : (
             <>
-              <p className="chat-bubble">
-                <LinkifiedText text={message.text} />
-              </p>
+              <div className="chat-text-row">
+                <p className="chat-bubble">
+                  <LinkifiedText text={message.text} highlight={searchQuery} />
+                </p>
+                {!isDraft && message.text && <ChatCopyButton text={message.text} />}
+              </div>
               {message.references?.map(reference => (
                 <details className="chat-reference-card" key={`${reference.displayName}-${reference.text}`}>
                   <summary>{reference.displayName}</summary>
@@ -381,9 +436,45 @@ function ChatMessageBubble({
       </div>
     </article>
   );
+});
+
+function ChatCopyButton({ text, label }: { text: string; label?: string }) {
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+  useEffect(() => {
+    if (!feedback) return;
+    const timer = window.setTimeout(() => setFeedback(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback("copied");
+    } catch {
+      setFeedback("failed");
+    }
+  }
+
+  const title = feedback === "copied" ? "已复制" : feedback === "failed" ? "复制失败" : label ?? "复制消息";
+  return (
+    <span className={label ? "chat-task-copy" : "chat-message-copy"} data-feedback={feedback}>
+      {feedback && <span className="chat-task-result-copy-status" data-state={feedback} role="status">{title}</span>}
+      <button
+        type="button"
+        className={label ? "chat-task-result-icon-button" : "chat-copy-button"}
+        aria-label={title}
+        title={title}
+        onClick={() => void copy()}
+      >
+        {feedback === "copied" ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+      </button>
+    </span>
+  );
 }
 
 type ChatTaskResultCardProps = {
+  searchQuery: string;
+  currentMatch: boolean;
   taskResult: NonNullable<ChatMessage["taskResult"]>;
   onOpenOutputPath?: ChatMessageListProps["onOpenOutputPath"];
 };
@@ -397,20 +488,11 @@ type OutputPathFeedback = {
  * ChatTaskResultCard 渲染聊天窗口里的文本产物结果卡。
  * 核心入参是 taskResult 消息数据；输出可阅读、可复制、可追溯来源的卡片。
  */
-function ChatTaskResultCard({ taskResult, onOpenOutputPath }: ChatTaskResultCardProps) {
-  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+function ChatTaskResultCard({ taskResult, searchQuery, currentMatch, onOpenOutputPath }: ChatTaskResultCardProps) {
   const [isBodyExpanded, setIsBodyExpanded] = useState(false);
+  const showFullBody = isBodyExpanded || currentMatch;
   const [pathFeedback, setPathFeedback] = useState<Record<string, OutputPathFeedback>>({});
   const pathFeedbackTimersRef = useRef<Map<string, number>>(new Map());
-
-  useEffect(() => {
-    if (copyState === "idle") {
-      return;
-    }
-
-    const timer = window.setTimeout(() => setCopyState("idle"), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copyState]);
 
   useEffect(() => () => {
     for (const timer of pathFeedbackTimersRef.current.values()) {
@@ -439,19 +521,6 @@ function ChatTaskResultCard({ taskResult, onOpenOutputPath }: ChatTaskResultCard
     pathFeedbackTimersRef.current.set(path, timer);
   }
 
-  async function copyResult(): Promise<void> {
-    try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("clipboard_unavailable");
-      }
-      await navigator.clipboard.writeText(taskResult.contentText);
-      setCopyState("copied");
-    } catch {
-      // 剪贴板受系统权限控制，失败时给出明确反馈，避免用户误以为已经复制。
-      setCopyState("failed");
-    }
-  }
-
   async function copyOutputPath(path: string): Promise<void> {
     try {
       if (!navigator.clipboard?.writeText) {
@@ -475,8 +544,6 @@ function ChatTaskResultCard({ taskResult, onOpenOutputPath }: ChatTaskResultCard
     }
   }
 
-  const idleCopyLabel = taskResult.status === "completed" ? "复制结果" : "复制详情";
-  const copyLabel = copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : idleCopyLabel;
   const isLongBody = taskResult.contentText.length > TASK_RESULT_COLLAPSE_CHAR_THRESHOLD
     || taskResult.contentText.split("\n").length > TASK_RESULT_COLLAPSE_LINE_THRESHOLD;
 
@@ -487,31 +554,19 @@ function ChatTaskResultCard({ taskResult, onOpenOutputPath }: ChatTaskResultCard
           <span className="chat-task-result-badge" data-status={taskResult.status}>
             {TASK_RESULT_STATUS_LABELS[taskResult.status]}
           </span>
-          <h3><LinkifiedText text={taskResult.goal} /></h3>
+          <h3><LinkifiedText text={taskResult.goal} highlight={searchQuery} /></h3>
         </div>
         <div className="chat-task-result-header-actions">
-          {copyState !== "idle" ? (
-            <span className="chat-task-result-copy-status" data-state={copyState} role="status">
-              {copyLabel}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className="chat-task-result-icon-button"
-            aria-label={copyLabel}
-            title={copyLabel}
-            onClick={() => void copyResult()}
-          >
-            {copyState === "copied"
-              ? <Check size={15} aria-hidden="true" />
-              : <Copy size={15} aria-hidden="true" />}
-          </button>
+          <ChatCopyButton
+            text={taskResult.contentText}
+            label={taskResult.status === "completed" ? "复制结果" : "复制详情"}
+          />
         </div>
       </div>
-      <div className={isLongBody && !isBodyExpanded ? "chat-task-result-body-wrap is-clamped" : "chat-task-result-body-wrap"}>
-        <p className="chat-task-result-body"><LinkifiedText text={taskResult.contentText} /></p>
+      <div className={isLongBody && !showFullBody ? "chat-task-result-body-wrap is-clamped" : "chat-task-result-body-wrap"}>
+        <p className="chat-task-result-body"><LinkifiedText text={taskResult.contentText} highlight={searchQuery} /></p>
       </div>
-      {isLongBody ? (
+      {isLongBody && !currentMatch ? (
         <button
           type="button"
           className="chat-task-result-expand-toggle"
@@ -587,16 +642,18 @@ function displayPathName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }
 
-/**
- * formatMessageTime 把时间戳格式化成聊天窗口内的短时间。
- * 核心入参是毫秒时间戳；输出 HH:mm 文案。
- */
+const messageClock = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false
+});
+
 function formatMessageTime(timestamp: number): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false
-  }).format(new Date(timestamp));
+  return messageClock.format(timestamp);
+}
+
+function sameLocalDay(first: number, second: number) {
+  return new Date(first).toDateString() === new Date(second).toDateString();
 }
 
 /**
@@ -608,18 +665,18 @@ function formatMessageTime(timestamp: number): string {
 function formatDateDivider(timestamp: number): string {
   const messageDate = new Date(timestamp);
   const now = new Date();
-  const toDayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-  if (toDayKey(messageDate) === toDayKey(now)) {
+  if (sameLocalDay(timestamp, now.getTime())) {
     return "今天";
   }
 
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
-  if (toDayKey(messageDate) === toDayKey(yesterday)) {
+  if (sameLocalDay(timestamp, yesterday.getTime())) {
     return "昨天";
   }
 
   return new Intl.DateTimeFormat("zh-CN", {
+    year: messageDate.getFullYear() !== now.getFullYear() ? "numeric" : undefined,
     month: "long",
     day: "numeric"
   }).format(messageDate);

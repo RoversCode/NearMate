@@ -63,6 +63,10 @@ class AsrProvider(Protocol):
 class VadProvider(Protocol):
     """语音活动检测 provider 协议。"""
 
+    def new_stream(self) -> VadProvider:
+        """为独立音频流创建具有相同配置、独立上下文的检测器。"""
+        ...
+
     def is_speech_frame(self, pcm16: bytes) -> bool:
         """判断单个固定长度 VAD 帧是否包含用户语音。"""
         ...

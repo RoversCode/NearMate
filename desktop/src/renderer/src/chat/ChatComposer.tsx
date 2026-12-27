@@ -3,13 +3,14 @@ import {
   type Dispatch,
   type FormEvent,
   type KeyboardEvent,
+  type RefObject,
   type SetStateAction,
   useCallback,
   useLayoutEffect,
   useRef,
   useState
 } from "react";
-import { Paperclip } from "lucide-react";
+import { ArrowUp, LoaderCircle, Paperclip } from "lucide-react";
 import {
   type ComposerPasteDisposition,
   useComposerPasteTransaction
@@ -31,6 +32,7 @@ export type ChatComposerAttachment = {
 };
 
 export type ChatComposerProps = {
+  inputRef?: RefObject<HTMLTextAreaElement>;
   errorMessage: string | null;
   isSubmissionDisabled?: boolean;
   hasStagedMaterials?: boolean;
@@ -49,6 +51,7 @@ export type ChatComposerProps = {
  * 核心入参是提交状态、错误文案和异步提交回调；输出为可换行输入和发送按钮。
  */
 export function ChatComposer({
+  inputRef,
   errorMessage,
   isSubmissionDisabled = false,
   hasStagedMaterials = false,
@@ -76,7 +79,8 @@ export function ChatComposer({
   }, [isControlled, onDraftChange]);
   const [localIsSubmitting, setLocalIsSubmitting] = useState(false);
   const submitInFlightRef = useRef(false);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const internalRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = inputRef ?? internalRef;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pasteTransaction = useComposerPasteTransaction({
     draft,
@@ -122,6 +126,8 @@ export function ChatComposer({
     }
 
     submitInFlightRef.current = true;
+    // 发送时保持焦点，异步完成时不打断已经转去处理其他事务的用户。
+    textareaRef.current?.focus({ preventScroll: true });
     setLocalIsSubmitting(true);
 
     try {
@@ -171,7 +177,7 @@ export function ChatComposer({
   }
 
   return (
-    <form className="chat-composer" onSubmit={handleSubmit}>
+    <form className="chat-composer" onSubmit={handleSubmit} aria-busy={isSubmitLocked}>
       {activeErrorMessage ? (
         <p className="chat-composer-error" role="alert">
           {activeErrorMessage}
@@ -187,23 +193,27 @@ export function ChatComposer({
             disabled={isSubmitLocked || !onSelectFiles}
             onClick={() => fileInputRef.current?.click()}
           >
-            <Paperclip size={21} strokeWidth={1.8} aria-hidden="true" />
+            <Paperclip size={19} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
         <textarea
           ref={textareaRef}
           value={draft}
-          disabled={localIsSubmitting}
-          readOnly={pasteTransaction.isResolving}
+          aria-label="输入消息"
+          aria-describedby="chat-composer-keys"
+          readOnly={isSubmitLocked}
           rows={1}
-          placeholder={hasStagedMaterials ? "补充你想对这些材料说的话..." : "输入消息..."}
+          placeholder={hasStagedMaterials ? "想让我对这些材料做什么？" : "输入消息…"}
           onFocus={onFocus}
           onInput={event => {
             pasteTransaction.clearError();
             setDraft(event.currentTarget.value);
           }}
           onKeyDown={handleComposerKeyDown}
-          onPaste={pasteTransaction.handlePaste}
+          onPaste={event => {
+            if (submitInFlightRef.current) event.preventDefault();
+            else pasteTransaction.handlePaste(event);
+          }}
         />
         <input
           ref={fileInputRef}
@@ -216,8 +226,14 @@ export function ChatComposer({
         />
       </div>
       <div className="chat-composer-footer">
+        <span id="chat-composer-keys" className="chat-composer-keys">Enter 发送，Shift + Enter 换行</span>
         <button type="submit" disabled={!canSubmit} title={submitButtonTitle}>
-          {pasteTransaction.isResolving ? "处理中" : isSubmitLocked ? "发送中" : "发送"}
+          {isSubmitLocked ? (
+            <LoaderCircle size={18} className="chat-spin" aria-hidden="true" />
+          ) : (
+            <ArrowUp size={20} strokeWidth={2.4} aria-hidden="true" />
+          )}
+          <span className="chat-visually-hidden">{pasteTransaction.isResolving ? "处理中" : isSubmitLocked ? "发送中" : "发送"}</span>
         </button>
       </div>
     </form>

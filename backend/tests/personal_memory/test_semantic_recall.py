@@ -77,7 +77,8 @@ def test_confirmed_only_scoped_cached_and_opt_in(memory, tmp_path):
     assert not mem.recall("a", ASK) and not fake.calls
     old = mem.snapshot("b")["revision"]
     change(mem, "semantic", enabled=True)
-    until(lambda: mem.snapshot("a")["semantic"]["phase"] == "ready")
+    until(lambda: mem.snapshot("a")["semantic"]["phase"] == "standby")
+    assert mem._semantic._encoder is None
     assert not mem.recall("a", ASK)
     assert all(BOOK not in texts for texts, _ in fake.calls)
     with pytest.raises(MemoryConflict):
@@ -288,3 +289,98 @@ def test_one_timed_out_query_does_not_force_a_burst_of_keyword_fallbacks(memory,
         assert mem.recall("a", ASK) == [BOOK]
     finally:
         release.join()
+
+
+def test_enabled_empty_role_does_not_start_encoder_on_boot_and_last_removal_releases_it(tmp_path, monkeypatch):
+    loads = []
+
+    def load(*args, **kwargs):
+        loads.append(kwargs["download"])
+        return FakeEncoder()
+
+    (tmp_path / "semantic.enabled").touch()
+    monkeypatch.setattr(semantic, "load_encoder", load)
+    mem = PersonalMemory(tmp_path)
+    try:
+        mem.prewarm("a")
+        assert mem.snapshot("a")["semantic"]["phase"] == "standby"
+        assert not loads and not mem.recall("a", ASK)
+        mem.suggest("a", BOOK)
+        assert not loads
+        change(mem, "add", text=BOOK)
+        until(lambda: mem.recall("a", ASK) == [BOOK])
+        assert loads == [False]
+        change(mem, "recall", enabled=False)
+        assert mem.snapshot("a")["semantic"]["phase"] == "standby"
+        assert mem._semantic._encoder is None and not mem.recall("a", ASK)
+        change(mem, "recall", enabled=True)
+        until(lambda: mem.recall("a", ASK) == [BOOK])
+        change(mem, "clear")
+        assert mem.snapshot("a")["semantic"]["phase"] == "standby"
+        assert loads == [False, False] and mem._semantic._encoder is None
+        assert (tmp_path / "semantic.enabled").is_file()
+        change(mem, "semantic", enabled=False)
+        assert mem.snapshot("a")["semantic"]["phase"] == "off"
+    finally:
+        mem.close()
+
+
+@pytest.mark.parametrize("add_during_download", [False, True])
+def test_empty_enable_verifies_assets_and_only_builds_when_entries_exist(
+    tmp_path, monkeypatch, add_during_download
+):
+    from companion.personal_memory import e5_assets
+
+    started, resume = Event(), Event()
+    files, loads = [], []
+
+    def download(*_args, **_kwargs):
+        files.append("download")
+        started.set()
+        assert resume.wait(2)
+
+    def build(*args):
+        loads.append(1)
+        return FakeEncoder()
+
+    monkeypatch.setattr(e5_assets, "download_fixed_asset", download)
+    monkeypatch.setattr(e5_assets, "verify_asset", lambda *a, **k: files.append("verify"))
+    monkeypatch.setattr(e5_assets, "E5Encoder", build)
+    mem = PersonalMemory(tmp_path)
+    try:
+        change(mem, "semantic", enabled=True)
+        assert started.wait(2)
+        if add_during_download:
+            change(mem, "add", text=BOOK)
+        resume.set()
+        mem._semantic._worker.submit(lambda: None).result(timeout=3)
+        assert files == ["download", "download"]
+        if not add_during_download:
+            assert mem.snapshot("a")["semantic"]["phase"] == "standby"
+            assert loads == [] and mem._semantic._encoder is None
+            change(mem, "add", text=BOOK)
+        until(lambda: mem.recall("a", ASK) == [BOOK])
+        assert loads == [1]
+        assert files.count("verify") == (0 if add_during_download else 2)
+    finally:
+        resume.set()
+        mem.close()
+
+
+def test_download_finishing_before_role_binding_defers_native_allocation(tmp_path, monkeypatch):
+    from companion.personal_memory import e5_assets
+
+    allocations = []
+    monkeypatch.setattr(e5_assets, "download_fixed_asset", lambda *a, **kw: None)
+    monkeypatch.setattr(e5_assets, "verify_asset", lambda *a, **kw: None)
+    monkeypatch.setattr(e5_assets, "E5Encoder", lambda *args: allocations.append(1) or FakeEncoder())
+    recall = semantic.SemanticRecall(tmp_path)
+    try:
+        recall.enable(True)
+        recall._worker.submit(lambda: None).result(timeout=3)
+        assert not allocations and recall.status()["phase"] == "standby"
+        recall.prepare(object(), (BOOK,))
+        recall._worker.submit(lambda: None).result(timeout=3)
+        assert allocations == [1] and recall.status()["phase"] == "ready"
+    finally:
+        recall.close()

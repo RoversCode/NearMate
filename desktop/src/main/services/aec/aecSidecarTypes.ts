@@ -64,12 +64,15 @@ export type CreateAecSidecarSupervisorConfig = {
   stopTimeoutMs?: number;
   spawn?: SpawnSidecarProcess;
   onDiagnostic?: (diagnostic: AecSidecarDiagnostic) => void;
+  /** 仅报告采音通道可用性，禁止向聊天窗口转发会话或音频数据。 */
+  onMicrophoneAvailability?(available: boolean): void;
 };
 
 /**
  * 主进程持有的 AEC sidecar 生命周期接口。
  */
 export type AecSidecarSupervisor = {
+  microphoneAvailable(): boolean | null;
   start(session: AecSidecarSession): Promise<void>;
   stop(): void;
   /** 立即终止当前及已登记的 sidecar，不等待 ready/exit Promise。 */

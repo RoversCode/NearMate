@@ -28,6 +28,7 @@ function prepareAvatar(strictMode = false) {
     assistantBubble: null,
     settings: { selected_live2d_model_id: "DeepSeekChibi", show_speech_bubbles: true },
     settingsHydrated: true,
+    localListeningHintActive: false,
     updateSettings: vi.fn(),
     chatMode: "collapsed",
     companionStatus: undefined as undefined | {
@@ -86,6 +87,25 @@ function modelBinding(modelPath: string): Live2dLipSyncModelBinding {
 }
 
 describe("AvatarApp model actions", () => {
+  it("只在默认模型待机时允许减少绘制，本地开始收音就撤销，切走模型不继承", () => {
+    const { runtime, controller } = prepareAvatar();
+    controller.setModelBinding.mockReturnValueOnce(true);
+    act(() => latestStageProps().onActiveLive2dModelChanged?.(modelBinding(whalePath)));
+    for (const state of ["waiting_wake", "listening", "thinking", "responding", "working", "available"] as const) {
+      runtime.companionStatus = {
+        state, label: "当前状态", description: "", wakeMode: "unknown", wakeLabel: "", manualToggleRevision: null
+      };
+      act(() => root.render(<AvatarApp />));
+      expect(latestStageProps().idle).toBe(state === "available" || state === "waiting_wake");
+    }
+    runtime.localListeningHintActive = true;
+    act(() => root.render(<AvatarApp />));
+    expect(latestStageProps().idle).toBe(false);
+    runtime.localListeningHintActive = false;
+    act(() => latestStageProps().onActiveLive2dModelChanged?.(modelBinding(haruPath)));
+    expect(latestStageProps().idle).toBe(false);
+  });
+
   it("开发模式重放挂载副作用后，真实模型仍能绑定口型与动作", () => {
     const { controller } = prepareAvatar(true);
     const whale = modelBinding(whalePath);

@@ -1,5 +1,6 @@
 import {
   readLive2dLipSyncParameterIds,
+  readLive2dMouthParameterDiagnostic,
   resolveLive2dMouthParameterWriterKind
 } from "./live2dMouthWriter";
 import type {
@@ -8,7 +9,7 @@ import type {
   Live2dLipSyncControllerConfig,
   Live2dLipSyncModelBinding,
   Live2dLipSyncUpdateSubscription,
-  Live2dMouthParameterDiagnostic
+  Live2dLipSyncModel
 } from "./live2dLipSyncTypes";
 
 const SILENT_FRAME_DIAGNOSTIC_LIMIT = 2;
@@ -81,56 +82,33 @@ export function reportLive2dAudioBindingDiagnostic(
  * 按静音/有声帧分别限流并报告嘴型帧诊断。
  *
  * Args:
- *   input: 当前帧分析结果、嘴型值、参数读写快照和诊断计数。
+ *   input: 当前帧分析结果、嘴型值、写入前参数和诊断计数。
  *
  * Returns:
  *   更新后的诊断计数器。
  */
 export function reportLive2dFrameDiagnostic(input: {
-  reportDiagnostic: Live2dLipSyncControllerConfig["reportDiagnostic"];
+  reportDiagnostic: NonNullable<Live2dLipSyncControllerConfig["reportDiagnostic"]>;
   counters: Live2dLipSyncFrameDiagnosticCounters;
   analysis: Live2dAudioFrameAnalysis;
   mouthValue: number;
-  parameterDiagnostic: Live2dMouthParameterDiagnostic;
+  model: Live2dLipSyncModel;
+  before: ReturnType<typeof readLive2dMouthParameterDiagnostic>;
 }): Live2dLipSyncFrameDiagnosticCounters {
   const hasVoice = input.analysis.rms > 0 || input.mouthValue > 0;
+  const key = hasVoice ? "voicedDiagnosticFrameCount" : "silentDiagnosticFrameCount";
+  const limit = hasVoice ? VOICED_FRAME_DIAGNOSTIC_LIMIT : SILENT_FRAME_DIAGNOSTIC_LIMIT;
+  if (input.counters[key] >= limit) return input.counters;
 
-  if (hasVoice) {
-    if (input.counters.voicedDiagnosticFrameCount >= VOICED_FRAME_DIAGNOSTIC_LIMIT) {
-      return input.counters;
-    }
-
-    reportFrame(input);
-    return {
-      ...input.counters,
-      voicedDiagnosticFrameCount: input.counters.voicedDiagnosticFrameCount + 1
-    };
-  }
-
-  if (input.counters.silentDiagnosticFrameCount >= SILENT_FRAME_DIAGNOSTIC_LIMIT) {
-    return input.counters;
-  }
-
-  reportFrame(input);
-  return {
-    ...input.counters,
-    silentDiagnosticFrameCount: input.counters.silentDiagnosticFrameCount + 1
-  };
-}
-
-function reportFrame(input: {
-  reportDiagnostic: Live2dLipSyncControllerConfig["reportDiagnostic"];
-  analysis: Live2dAudioFrameAnalysis;
-  mouthValue: number;
-  parameterDiagnostic: Live2dMouthParameterDiagnostic;
-}): void {
-  input.reportDiagnostic?.("warn", "avatar.live2d_lip_sync_frame", {
+  const after = readLive2dMouthParameterDiagnostic(input.model);
+  input.reportDiagnostic("warn", "avatar.live2d_lip_sync_frame", {
     decibels: input.analysis.decibels,
     level: input.analysis.level,
     mouthValue: input.mouthValue,
-    parameterId: input.parameterDiagnostic.parameterId,
-    parameterValueAfter: input.parameterDiagnostic.parameterValueAfter,
-    parameterValueBefore: input.parameterDiagnostic.parameterValueBefore,
+    parameterId: input.before.parameterId ?? after.parameterId,
+    parameterValueAfter: after.parameterValue,
+    parameterValueBefore: input.before.parameterValue,
     rms: input.analysis.rms
   });
+  return { ...input.counters, [key]: input.counters[key] + 1 };
 }

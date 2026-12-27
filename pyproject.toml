@@ -1,6 +1,6 @@
 [project]
 name = "virtual-companion"
-version = "0.4.0"
+version = "0.5.0"
 description = "桌面虚拟伴侣统一 Python 开发项目"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -82,6 +82,7 @@ where = ["backend/src", "tools/audio-aec-poc/src"]
 namespaces = true
 
 [tool.setuptools.package-data]
+"companion.realtime" = ["overlap_zh.json"]
 audio_aec_poc = ["macos_audio.m"]
 
 [tool.pytest.ini_options]
@@ -102,7 +103,7 @@ sherpa-onnx-core = [
 ]
 streamvox = [
     { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-win_amd64.whl", marker = "sys_platform == 'win32'" },
-    { url = "https://github.com/RoversCode/StreamVox/releases/download/v3.1.2/streamvox-3.1.2-cp312-none-macosx_15_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
+    { path = "installer/macos/vendor/streamvox-3.1.2+realtime.1-cp312-none-macosx_15_0_arm64.whl", marker = "sys_platform == 'darwin' and platform_machine == 'arm64'" },
     { url = "https://github.com/RoversCode/StreamVox/archive/refs/tags/v3.1.2.tar.gz", marker = "sys_platform != 'win32' and (sys_platform != 'darwin' or platform_machine != 'arm64')" },
 ]
 

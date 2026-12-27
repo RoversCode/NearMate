@@ -72,10 +72,13 @@ class ApplicationLifecycle:
         """作为 FastAPI lifespan 执行启动和关闭流程。"""
 
         _ = app
+        detector = getattr(self.realtime_input_runtime_owner, "turn_detection", None)
         try:
             self._restore_asyncio_exception_policy = install_backend_asyncio_exception_policy()
             # startup 可能在用量 worker 启动后失败；清理保护必须覆盖启动本身，
             # 否则 FastAPI 尚未进入 lifespan 时就会遗留线程和执行器。
+            if detector is not None:
+                detector.start()
             await self.startup()
             if self.personal_memory is not None:
                 with suppress(Exception):
@@ -85,6 +88,8 @@ class ApplicationLifecycle:
             try:
                 await self.shutdown()
             finally:
+                if detector is not None:
+                    detector.close()
                 if self.personal_memory is not None:
                     self.personal_memory.close()
                 # 即使关闭阶段某个资源收口失败，也不能把本次生命周期安装的

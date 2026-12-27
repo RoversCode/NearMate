@@ -555,7 +555,10 @@ class RuntimeReconfigurationCoordinator:
             replacement_transaction = None
             self.settings.llm = candidate_settings
             try:
-                replacement_transaction = await self._prepare_runtime_replacement()
+                # 仅凭据或在线角色绑定变化。沿用当前收音、ASR 和媒体会话，首次配置仍完整加载。
+                replacement_transaction = await self._prepare_runtime_replacement(
+                    include_realtime_input=getattr(self.realtime_input_runtime_owner, "runtime", None) is None
+                )
                 self.hub.bootstrap.save_llm_settings(candidate_settings)
                 if replacement_transaction is not None:
                     await self._commit_configured_runtime(replacement_transaction)
@@ -835,10 +838,16 @@ class RuntimeReconfigurationCoordinator:
     async def _retire_for_voice_setup(self) -> None:
         """保留失败的关闭步骤供重试，任一资源未释放都不能加载新模型。"""
 
+        # runtime_cleanup_steps() 会立即解绑助手。先关闭新轮次准入并等待 LiveKit
+        # 交接完旧请求，此时 Bridge 仍需要通过助手句柄唤醒运行时、接收终态。
+        if not self._voice_cleanup_steps and self.stop_voice_setup_consumers is not None:
+            self._voice_cleanup_steps["consumers"] = self.stop_voice_setup_consumers
+        if "consumers" in self._voice_cleanup_steps:
+            await self._voice_cleanup_steps["consumers"]()
+            del self._voice_cleanup_steps["consumers"]
+
         if not self._voice_cleanup_steps:
             self._voice_cleanup_steps.update(self.runtime_cleanup_steps())
-            if self.stop_voice_setup_consumers is not None:
-                self._voice_cleanup_steps["consumers"] = self.stop_voice_setup_consumers
             self._voice_cleanup_steps["assistant"] = lambda: run_in_threadpool(self.assistant_process_supervisor.shutdown)
             self._voice_cleanup_steps["input"] = lambda: run_in_threadpool(self.realtime_input_runtime_owner.shutdown)
         for name, close in tuple(self._voice_cleanup_steps.items()):

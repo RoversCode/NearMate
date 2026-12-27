@@ -20,6 +20,7 @@ export type AvatarStageProps = {
   onModelReady?(modelPath: string): boolean | void | Promise<boolean | void>;
   onModelLoadFailed?(modelPath: string, error: unknown): void;
   mode?: "pet" | "panel";
+  idle?: boolean;
   presentationProfile?: AvatarPresentationProfile;
   diagnosticsBridge?: RendererDiagnosticBridge;
 };

@@ -14,6 +14,7 @@ import wave
 import numpy as np
 from companion.audio.apple.pace import Pace, pause_allowance, spoken_budget
 from companion.audio.leading_silence_gate import LeadingSilenceGate
+from companion.audio.streamvox_models import BREEZE_MODELS
 from companion.audio.providers.tts_provider import _MacPlaybackStart, _estimate_speech_ms
 
 
@@ -108,7 +109,7 @@ def replay(model, r, previous, *, adaptive=True, limits=True, audio=None):
         pace = pace.after_pause(r.get("unix", 0.0) - previous[3])
     basis = 0.0
     if adaptive and (
-        (model == "s2-pro-4b-gguf" and first_ms < 70) or (model == "breeze-tts-2-gguf" and first_ms <= 85)
+        (model == "s2-pro-4b-gguf" and first_ms < 70) or (model in BREEZE_MODELS and first_ms <= 85)
     ):
         basis = spoken_budget(r["text"])
     predicted_ms = pace.budget(basis) if basis else _estimate_speech_ms(r["text"])
@@ -125,10 +126,10 @@ def replay(model, r, previous, *, adaptive=True, limits=True, audio=None):
         stable_history=adaptive and pace.steady,
         faster_than_estimate=adaptive and pace.faster_than_estimate,
         breeze_limits=(
-            pace.breeze_limits(r["text"], basis) if limits and model == "breeze-tts-2-gguf" else (0.0, None)
+            pace.breeze_limits(r["text"], basis) if limits and model in BREEZE_MODELS else (0.0, None)
         ),
         pause_allowance_ms=pause_allowance(
-            r["text"], basis, expressive=model == "breeze-tts-2-gguf", predicted_ms=predicted_ms
+            r["text"], basis, expressive=model in BREEZE_MODELS, predicted_ms=predicted_ms
         ),
     )
     start = None if policy.needs_buffer() else t0
@@ -177,7 +178,7 @@ def replay(model, r, previous, *, adaptive=True, limits=True, audio=None):
 
 def stress_orders(samples, model, gates, count):
     """Shuffle within a voice/session only. Replays are not additional independent recordings."""
-    if count < 1 or model != "breeze-tts-2-gguf":
+    if count < 1 or model not in BREEZE_MODELS:
         raise ValueError("Positive number of Breeze replays required")
     groups = {}
     for session, _, name, record in samples:

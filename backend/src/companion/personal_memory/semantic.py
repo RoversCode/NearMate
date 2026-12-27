@@ -197,7 +197,8 @@ class SemanticRecall:
         self._query: Future | None = None
         self._closed = False
         if (root / "semantic.enabled").is_file():
-            self._start(download=False)
+            # 先等当前角色的可检索内容。没有记忆或禁用回忆时，不和语音模型争抢启动资源。
+            self._phase = "standby"
 
     def status(self) -> dict:
         with self._lock:
@@ -220,7 +221,7 @@ class SemanticRecall:
                 raise OSError("记忆服务已关闭")
             marker = safe_asset_path(self._root, "semantic.enabled")
             if enabled:
-                if self._phase in {"ready", "preparing"}:
+                if self._phase in {"ready", "preparing", "standby"}:
                     return
                 marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
                 marker.touch(mode=0o600)
@@ -253,6 +254,17 @@ class SemanticRecall:
                 if not cancel.is_set():
                     self._progress = value
 
+        def should_load() -> bool:
+            with self._lock:
+                if cancel.is_set():
+                    return False
+                # prepare 只在有可检索条目时创建有效的索引任务，角色尚未绑定也无需占用模型。
+                if self._index_cancel.is_set():
+                    self._reset()
+                    self._phase = "standby"
+                    return False
+                return True
+
         try:
             encoder = load_encoder(
                 model_directory(self._root),
@@ -260,7 +272,10 @@ class SemanticRecall:
                 download=download,
                 progress=progress,
                 is_cancelled=cancel.is_set,
+                should_load=should_load,
             )
+            if encoder is None or not should_load():
+                return
             refs = _embed(encoder, _REFERENCES, cancel)
             if refs is None:
                 return
@@ -280,7 +295,14 @@ class SemanticRecall:
     def prepare(self, key: object, texts: tuple[str, ...]) -> None:
         """角色或已确认条目变化时，立即使旧向量失效并在后台重建。"""
         with self._lock:
+            if self._phase == "standby" and texts:
+                self._start(download=False)
             if self._phase not in {"preparing", "ready"} or key is self._key:
+                return
+            if not texts and not self._index_cancel.is_set():
+                # 上一批已保存条目不再可检索。撤回后台建索引，保留开关和全部本地文件。
+                self._reset()
+                self._phase = "standby"
                 return
             self._index_cancel.set()
             self._key, self._vectors = key, None

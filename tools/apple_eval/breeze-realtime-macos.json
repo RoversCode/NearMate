@@ -1,0 +1,700 @@
+{
+  "profile": "macos",
+  "hardware": "Apple M5 16GB",
+  "os": "26.4",
+  "sdk": "3.1.2+realtime.1",
+  "verification": {
+    "repository": "ChengHee/StreamVox-24k-Realtime-Apple",
+    "revision": "d0ca3a36f040b68c265a58658bce252655b30b3f",
+    "manifest_sha256": "44f03fa38b74432855b59e3e3564560aeb942faa86f9b3de5d1034dfe3a27477",
+    "bytes": 4288403126,
+    "verified_files": 33,
+    "model": "breeze-tts-2-realtime-apple",
+    "verified_model_assets": 30,
+    "verified_model_bytes": 4288385594,
+    "offline_reopen": true,
+    "uncredentialed_requests": 32,
+    "seconds": 681.55
+  },
+  "livekit": {
+    "normal": {
+      "tts": {
+        "supported": true,
+        "source": "session",
+        "device": "Apple M5 · 16 GB",
+        "same_hardware": true,
+        "samples": 3,
+        "rtf": 0.758,
+        "onset_ms": 128,
+        "interruptions": 0
+      },
+      "livekit_first_frame_ms": {
+        "text_request": 329.8,
+        "after_speech_input": 1790.1,
+        "second_text_request": 392.8
+      },
+      "engine": [
+        {
+          "elapsed_ms": 2127.74,
+          "packets": 32,
+          "first_packet_ms": 77.63
+        },
+        {
+          "elapsed_ms": 2002.23,
+          "packets": 32,
+          "first_packet_ms": 398.12
+        },
+        {
+          "elapsed_ms": 1709.85,
+          "packets": 32,
+          "first_packet_ms": 107.29
+        }
+      ],
+      "gpu_utilization_median_pct": 81
+    },
+    "concurrent": {
+      "tts": {
+        "supported": false,
+        "source": "session",
+        "device": "Apple M5 · 16 GB",
+        "same_hardware": true,
+        "samples": 3,
+        "rtf": 3.1494,
+        "onset_ms": 6993,
+        "interruptions": 0
+      },
+      "livekit_first_frame_ms": {
+        "text_request": 7166.2,
+        "after_speech_input": 12920.9,
+        "second_text_request": 6898.0
+      },
+      "engine": [
+        {
+          "elapsed_ms": 6972.64,
+          "packets": 32,
+          "first_packet_ms": 218.39
+        },
+        {
+          "elapsed_ms": 10470.01,
+          "packets": 32,
+          "first_packet_ms": 4312.0
+        },
+        {
+          "elapsed_ms": 6758.75,
+          "packets": 32,
+          "first_packet_ms": 712.52
+        }
+      ],
+      "gpu_utilization_median_pct": 99.0
+    },
+    "repeat": {
+      "tts": {
+        "supported": true,
+        "source": "session",
+        "device": "Apple M5 · 16 GB",
+        "same_hardware": true,
+        "samples": 3,
+        "rtf": 0.807,
+        "onset_ms": 211,
+        "interruptions": 0
+      },
+      "livekit_first_frame_ms": {
+        "text_request": 338.3,
+        "after_speech_input": 2150.1,
+        "second_text_request": 463.6
+      }
+    },
+    "initial_incomplete_run": {
+      "text_first_frame_ms": 5917.8,
+      "speech_first_frame_ms": 8276.7,
+      "transcript_missing_initial_character": true
+    },
+    "conditions": "Three turns with local text-service stub. First and last are text submissions. Second reuses first playback as audio input. No physical microphone or speaker.",
+    "final_realtime": {
+      "tts": {
+        "supported": true,
+        "source": "session",
+        "device": "Apple M5 · 16 GB",
+        "same_hardware": true,
+        "samples": 3,
+        "rtf": 0.7242,
+        "onset_ms": 135,
+        "interruptions": 0
+      },
+      "livekit_first_frame_ms": {
+        "text_request": 210.6,
+        "after_speech_input": 1690.6,
+        "second_text_request": 337.9
+      }
+    },
+    "final_original": {
+      "tts": {
+        "supported": false,
+        "source": "session",
+        "device": "Apple M5 · 16 GB",
+        "same_hardware": true,
+        "samples": 3,
+        "rtf": 1.4944,
+        "onset_ms": 2444,
+        "interruptions": 0
+      },
+      "livekit_first_frame_ms": {
+        "text_request": 2616.5,
+        "after_speech_input": 3885.6,
+        "second_text_request": 2278.5
+      }
+    }
+  },
+  "isolated_synthesis": {
+    "normal": [
+      {
+        "sha": "298a1bbec78f6576ce0a8033bcfbe22fa38c932535e254610fcbfa3bc5798757",
+        "duration": 2560.0,
+        "first": 79.51,
+        "sdk_first": 77.24,
+        "elapsed": 1776.42,
+        "rtf": 0.6939
+      },
+      {
+        "sha": "298a1bbec78f6576ce0a8033bcfbe22fa38c932535e254610fcbfa3bc5798757",
+        "duration": 2560.0,
+        "first": 134.22,
+        "sdk_first": 82.63,
+        "elapsed": 1641.03,
+        "rtf": 0.641
+      },
+      {
+        "sha": "298a1bbec78f6576ce0a8033bcfbe22fa38c932535e254610fcbfa3bc5798757",
+        "duration": 2560.0,
+        "first": 84.95,
+        "sdk_first": 84.71,
+        "elapsed": 1657.91,
+        "rtf": 0.6476
+      }
+    ],
+    "concurrent": [
+      {
+        "sha": "298a1bbec78f6576ce0a8033bcfbe22fa38c932535e254610fcbfa3bc5798757",
+        "duration": 2560.0,
+        "first": 7076.57,
+        "sdk_first": 341.24,
+        "elapsed": 7076.6,
+        "rtf": 2.7643
+      },
+      {
+        "sha": "298a1bbec78f6576ce0a8033bcfbe22fa38c932535e254610fcbfa3bc5798757",
+        "duration": 2560.0,
+        "first": 6585.12,
+        "sdk_first": 376.33,
+        "elapsed": 6585.23,
+        "rtf": 2.5724
+      }
+    ],
+    "units": "All durations in milliseconds. sha is SHA-256 of raw 24 kHz PCM16."
+  },
+  "benchmark": {
+    "roles": [
+      "huohua"
+    ],
+    "rounds": 3,
+    "text": "先检查一下麦克风，然后打开日历。你还可以随时叫我停下来。",
+    "voices": {
+      "breeze-tts-2-realtime-apple": {
+        "rate": 24000,
+        "load_and_check_seconds": 2.145,
+        "cold": {
+          "sdk_first_pcm_ms": 79.6,
+          "sdk_prefill_ms": 38.7,
+          "first_pcm_ms": 81.1,
+          "gate_open_ms": 81.1,
+          "estimated_first_sound_ms": 81.1,
+          "chunks": 61,
+          "worker_cpu_s": 0.8282,
+          "duration_s": 4.88,
+          "elapsed_s": 3.1667,
+          "rtf": 0.6489,
+          "delivery_deficit_ms": 0.0
+        },
+        "median": {
+          "sdk_first_pcm_ms": 85.4,
+          "sdk_prefill_ms": 40.2,
+          "first_pcm_ms": 85.6,
+          "gate_open_ms": 85.6,
+          "estimated_first_sound_ms": 85.6,
+          "chunks": 61,
+          "worker_cpu_s": 0.8474,
+          "duration_s": 4.88,
+          "elapsed_s": 3.0978,
+          "rtf": 0.6348,
+          "delivery_deficit_ms": 0.0
+        },
+        "text_matches": false,
+        "transcript": "先检查一下麦克风，然后打开日历。你也可以随时叫我停下来。"
+      },
+      "breeze-tts-2-gguf": {
+        "rate": 24000,
+        "load_and_check_seconds": 5.405,
+        "cold": {
+          "sdk_first_pcm_ms": 285.3,
+          "sdk_prefill_ms": 98.4,
+          "first_pcm_ms": 9778.9,
+          "gate_open_ms": 9778.9,
+          "estimated_first_sound_ms": 9798.9,
+          "chunks": 51,
+          "worker_cpu_s": 1.055,
+          "duration_s": 4.08,
+          "elapsed_s": 9.7791,
+          "rtf": 2.3968,
+          "delivery_deficit_ms": 0.0
+        },
+        "median": {
+          "sdk_first_pcm_ms": 160.4,
+          "sdk_prefill_ms": 52.1,
+          "first_pcm_ms": 3828.2,
+          "gate_open_ms": 3828.2,
+          "estimated_first_sound_ms": 3848.2,
+          "chunks": 51,
+          "worker_cpu_s": 0.935,
+          "duration_s": 4.08,
+          "elapsed_s": 5.8536,
+          "rtf": 1.4347,
+          "delivery_deficit_ms": 0.0
+        },
+        "text_matches": true,
+        "transcript": "先检查一下麦克风，然后打开日历。你还可以随时叫我停下来。"
+      }
+    }
+  },
+  "quality": {
+    "original": {
+      "utterances": 16,
+      "reference_characters": 238,
+      "asr_edits": 3,
+      "speaker_cosine_mean": 0.7051,
+      "cases": [
+        {
+          "speaker": 0,
+          "index": 0,
+          "duration_ms": 4080.0,
+          "pcm16_sha256": "2b2f2dad547c66c87749f0d1038d990dfcb7fb09df9eb1821b041c345e903960",
+          "speaker_cosine": 0.70072,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 1,
+          "duration_ms": 2480.0,
+          "pcm16_sha256": "28860110ef279d0dff93ea91feb6254b674b2031f235d71217451f5c3392f8ba",
+          "speaker_cosine": 0.68581,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 2,
+          "duration_ms": 1760.0,
+          "pcm16_sha256": "3f59b889b6b643f9803ba4300270b33413014868e90e9d5968e9c14219d19487",
+          "speaker_cosine": 0.7444,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 3,
+          "duration_ms": 2000.0,
+          "pcm16_sha256": "1e8224824f25be0c1bed0952cbebb66eff25369b69399478136d01c377c9271c",
+          "speaker_cosine": 0.48833,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 4,
+          "duration_ms": 2880.0,
+          "pcm16_sha256": "caa5f89ef0707c26b454280f419668f4563c46b84f0e03f6060ca32a30dd806d",
+          "speaker_cosine": 0.50332,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 5,
+          "duration_ms": 3920.0,
+          "pcm16_sha256": "d32b4ed4c85bcf1fe1efedf7e0adae51b88eb64b348c33926e61d97a2ae3e936",
+          "speaker_cosine": 0.30708,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 6,
+          "duration_ms": 4080.0,
+          "pcm16_sha256": "fb247fe62475cb1ea84af1f2243b16862fbd553cedaf3f2daa0e487094cd6877",
+          "speaker_cosine": 0.76741,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 7,
+          "duration_ms": 3120.0,
+          "pcm16_sha256": "8d7707afafaaee21d6818fcdba9726e4d8b6af11a18d77120760bea4729f235d",
+          "speaker_cosine": 0.73312,
+          "edits": 1,
+          "asr": "请先把窗户关上，再给杯子里加点温水。"
+        },
+        {
+          "speaker": 1,
+          "index": 0,
+          "duration_ms": 6720.0,
+          "pcm16_sha256": "75264a48a9275b12b32036892cde6ece781a3b979a6c4e541075e5377031e19f",
+          "speaker_cosine": 0.82512,
+          "edits": 2,
+          "asr": "先检查一下麦克风，然后打开视力。你还可以随时叫我停下来。"
+        },
+        {
+          "speaker": 1,
+          "index": 1,
+          "duration_ms": 3840.0,
+          "pcm16_sha256": "e6677d4922a24b9c031d6ebff186c023308981caeb4f3b67a1d82a600bc4cd6f",
+          "speaker_cosine": 0.88799,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 2,
+          "duration_ms": 2960.0,
+          "pcm16_sha256": "dcc6a0ff16ab812de61b8ebcb11cc7971b3592a281b42522b6418d7351331eb9",
+          "speaker_cosine": 0.74282,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 3,
+          "duration_ms": 2080.0,
+          "pcm16_sha256": "24205cb42fcfde877fc39281193613f6901d4b7ad0d401aa2c6df5c0f7fa89a7",
+          "speaker_cosine": 0.71319,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 4,
+          "duration_ms": 3440.0,
+          "pcm16_sha256": "b1ce4bcb4eff6cc3279a59e6f45e01a5ab7fc2a7a5714000bf9bab4c73e1790a",
+          "speaker_cosine": 0.80537,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 5,
+          "duration_ms": 4160.0,
+          "pcm16_sha256": "02a910ae59dc9824f77a229be909fdb8eac6fe99a38d8156c6e60d2a9d477715",
+          "speaker_cosine": 0.80442,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 6,
+          "duration_ms": 3120.0,
+          "pcm16_sha256": "09ed179aaac6d8767dbfbef67e51c929fa1d0cfaab964b04921583e9f85b5903",
+          "speaker_cosine": 0.75498,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 7,
+          "duration_ms": 3920.0,
+          "pcm16_sha256": "8187d517372a3c0b8d3decf95f0c479b0c37b37dc09f78b0d6292227fc8f30ab",
+          "speaker_cosine": 0.81783,
+          "edits": 0
+        }
+      ]
+    },
+    "realtime": {
+      "utterances": 16,
+      "reference_characters": 238,
+      "asr_edits": 2,
+      "speaker_cosine_mean": 0.714,
+      "cases": [
+        {
+          "speaker": 0,
+          "index": 0,
+          "duration_ms": 4880.0,
+          "pcm16_sha256": "25414f9264d610762c4e64f9444564a626c5c1d58ec570bde2724b6fc6afdabd",
+          "speaker_cosine": 0.71007,
+          "edits": 1,
+          "asr": "先检查一下麦克风，然后打开日历。你也可以随时叫我停下来。"
+        },
+        {
+          "speaker": 0,
+          "index": 1,
+          "duration_ms": 2560.0,
+          "pcm16_sha256": "298a1bbec78f6576ce0a8033bcfbe22fa38c932535e254610fcbfa3bc5798757",
+          "speaker_cosine": 0.63272,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 2,
+          "duration_ms": 1760.0,
+          "pcm16_sha256": "ffcdcc5b6feed46f84ad3328415f1caa5eff92a813b9f4bcfe48ea9b785912df",
+          "speaker_cosine": 0.75345,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 3,
+          "duration_ms": 1120.0,
+          "pcm16_sha256": "6ba27b51f6149b00480451e02a12eea155ecc3d7023ff68e892babf45cfcf9b9",
+          "speaker_cosine": 0.37597,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 4,
+          "duration_ms": 3040.0,
+          "pcm16_sha256": "0ce8e3f45c0f031e4939dc2e1165aa7170643be4ab6f703165f1156d3dc94402",
+          "speaker_cosine": 0.52437,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 5,
+          "duration_ms": 8400.0,
+          "pcm16_sha256": "d05aa89621ee3ad77cb1f5054e30822831c50700e827b51469294dc8f807cb66",
+          "speaker_cosine": 0.68958,
+          "edits": 1,
+          "asr": "我在听。刚刚说到哪了？我们接着聊吧。"
+        },
+        {
+          "speaker": 0,
+          "index": 6,
+          "duration_ms": 3440.0,
+          "pcm16_sha256": "804c243a3cfc328aea14326ce4e63ba2d589297faed142b2f9e66aeaf9e1a073",
+          "speaker_cosine": 0.71747,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 7,
+          "duration_ms": 4560.0,
+          "pcm16_sha256": "8dab5a8791d36d88afdf49853c456b216eaafc1d94ad83f86613d2e984a62f78",
+          "speaker_cosine": 0.73299,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 0,
+          "duration_ms": 5360.0,
+          "pcm16_sha256": "1f94dd3138a734114d3db5e3faecfad2d58ae42078fa108b2c6379e7c4414236",
+          "speaker_cosine": 0.794,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 1,
+          "duration_ms": 5280.0,
+          "pcm16_sha256": "684dbe9290f4710a76d75b5c748e5ed7729479c4194d2bb7a463ca06eb7a20f2",
+          "speaker_cosine": 0.85697,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 2,
+          "duration_ms": 2640.0,
+          "pcm16_sha256": "bb344ccd4300cf29f1d178e8304da8eefae3006d53ce6767e7d06904426356c0",
+          "speaker_cosine": 0.72663,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 3,
+          "duration_ms": 2320.0,
+          "pcm16_sha256": "ab0b1f566eb30ddbd3a22163817890ba27ecc2792a2dbd153d23629b8cc3f505",
+          "speaker_cosine": 0.72701,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 4,
+          "duration_ms": 2640.0,
+          "pcm16_sha256": "10553acd5ed206fd7d1802594060a4cdb89d0f5d31b7c7e208dc839d008f4eff",
+          "speaker_cosine": 0.79216,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 5,
+          "duration_ms": 4080.0,
+          "pcm16_sha256": "715560fcb0af3257fa10704edbfe531663088a878305e1341177db812f896420",
+          "speaker_cosine": 0.82995,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 6,
+          "duration_ms": 3360.0,
+          "pcm16_sha256": "2e80e1a1e5fefc7e92516f4f35f178baa3a97ea60fd992351f7d151f9475d3a2",
+          "speaker_cosine": 0.75499,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 7,
+          "duration_ms": 3680.0,
+          "pcm16_sha256": "57c7f9c11b7d8f524af2d1b55d2b41f44247095f6afcb3ded19ac42a33e74d49",
+          "speaker_cosine": 0.80634,
+          "edits": 0
+        }
+      ]
+    },
+    "conditions": "Two built-in character references, eight Mandarin inputs each, seed 42. Local Qwen3-ASR; punctuation removed. CAM++ cosine against matching reference. Automatic scores only.",
+    "speakers": [
+      "huohua",
+      "yae-miko"
+    ],
+    "inputs": [
+      "先检查一下麦克风，然后打开日历。你还可以随时叫我停下来。",
+      "我想听你讲一个关于海边的故事。",
+      "今晚还可以去公园散散步。",
+      "等一下，我想起来了。",
+      "你说的那家咖啡店，我去过两次。",
+      "我在听。刚刚说到哪儿了？我们接着聊吧。",
+      "明天上午十点半，记得去车站接小林。",
+      "请先把窗户关上，再给杯子里加一点温水。"
+    ],
+    "mandarin": {
+      "utterances": 16,
+      "reference_characters": 238,
+      "asr_edits": 1,
+      "speaker_cosine_mean": 0.7231,
+      "model": "breeze-tts-2-realtime-apple",
+      "instruction": "请用标准普通话清楚地朗读。",
+      "cases": [
+        {
+          "speaker": 0,
+          "index": 0,
+          "duration_ms": 4640.0,
+          "pcm16_sha256": "830ebe4e8fd3b779e94191fbcf1295ca95b3accd0d4b7b1654f18fe0f634201f",
+          "speaker_cosine": 0.72097,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 1,
+          "duration_ms": 4160.0,
+          "pcm16_sha256": "670ab541f21edc3286eacf7339698167f4861385d601cb4419573b7be3be4d2d",
+          "speaker_cosine": 0.47042,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 2,
+          "duration_ms": 3200.0,
+          "pcm16_sha256": "c9be034720ec7402b56ed986cd3230ae9dce008877a7237f80d709cf3e252e4a",
+          "speaker_cosine": 0.47385,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 3,
+          "duration_ms": 1440.0,
+          "pcm16_sha256": "d1fb3f90a9bbe8a5941440d1e17e4e958194e02c831d3f6457f43615e222fc14",
+          "speaker_cosine": 0.57447,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 4,
+          "duration_ms": 3200.0,
+          "pcm16_sha256": "4a70236b5dcba54e0a2d7e9d5495534998f7f52a3af54c02ccc83ad0b6de621a",
+          "speaker_cosine": 0.64945,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 5,
+          "duration_ms": 3520.0,
+          "pcm16_sha256": "c29d1ff11f04f03b047e25896b1fcf7c1c95ad7a2f8c6e7c2249d41287e9cceb",
+          "speaker_cosine": 0.71847,
+          "edits": 1,
+          "asr": "我在听，刚说到哪儿了？我们接着聊吧。"
+        },
+        {
+          "speaker": 0,
+          "index": 6,
+          "duration_ms": 4480.0,
+          "pcm16_sha256": "5bed5ae59b69838880514f9cc0b636c64888d8644b1e988ffc0f53df78e38c86",
+          "speaker_cosine": 0.60728,
+          "edits": 0
+        },
+        {
+          "speaker": 0,
+          "index": 7,
+          "duration_ms": 3920.0,
+          "pcm16_sha256": "8a7374f52e983be2952d9a7d760d36ce0c4eff1ca7a6c19ef66a7835c5b0a6c6",
+          "speaker_cosine": 0.77818,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 0,
+          "duration_ms": 6320.0,
+          "pcm16_sha256": "6fb941f97fb0ad600697423a50d09c831450b9a3d281f144330fb2a769b0e7de",
+          "speaker_cosine": 0.79315,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 1,
+          "duration_ms": 4160.0,
+          "pcm16_sha256": "c8fe8ea28c78c42829efb785f670ba139ad9e94e536a2f67452ddad171ebf685",
+          "speaker_cosine": 0.86515,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 2,
+          "duration_ms": 2960.0,
+          "pcm16_sha256": "14343847a2a3633cbe4e72299e3fac3f9aeec26d61d0955376f5efb02b3df6d8",
+          "speaker_cosine": 0.81872,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 3,
+          "duration_ms": 2080.0,
+          "pcm16_sha256": "4c1dfac0af60937e7ba8df1852b62d758d7250e6ffb2f48329e68d895c469c75",
+          "speaker_cosine": 0.76979,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 4,
+          "duration_ms": 3280.0,
+          "pcm16_sha256": "55d822c178ff0adf34991b2069e0a714be3ea20d7217a2b0e58985bbe4b83dca",
+          "speaker_cosine": 0.86035,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 5,
+          "duration_ms": 4960.0,
+          "pcm16_sha256": "4373434f7a612c4238cc2f0512310f2087c3a1fdd3e39e2e246ab3287a85a32f",
+          "speaker_cosine": 0.85316,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 6,
+          "duration_ms": 3520.0,
+          "pcm16_sha256": "c09bc630126491d4d567b0040eafe6f7f168f230a845075e8edbd36980b5c242",
+          "speaker_cosine": 0.79339,
+          "edits": 0
+        },
+        {
+          "speaker": 1,
+          "index": 7,
+          "duration_ms": 4560.0,
+          "pcm16_sha256": "20bc089ae7c80175dfb5ac3393f0cd36ddae0ad45578faeb14365f5d8f0c6a2e",
+          "speaker_cosine": 0.82206,
+          "edits": 0
+        }
+      ]
+    }
+  }
+}

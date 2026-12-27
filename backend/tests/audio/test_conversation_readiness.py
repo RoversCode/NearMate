@@ -72,7 +72,18 @@ def test_published_apple_tts_models_have_bound_timings(monkeypatch):
     monkeypatch.setattr(c, "detect", lambda: SimpleNamespace(name="Apple M5", total_mib=16384, available_mib=12000))
     monkeypatch.setattr(c, "_recent", {})
     models = {key: c.assessment(pin) for key, pin in catalog().items() if key != "qwen3-asr-0.6b"}
-    assert len(models) == len(c.REFERENCE) == 6
+    # The published universal wheel does not need the standalone Mac variant.
+    import platform
+    import sys
+
+    realtime = "breeze-tts-2-realtime-apple"
+    assert len(c.REFERENCE) == 7
+    if sys.platform == "darwin" and platform.machine() == "arm64":
+        assert len(models) == 7 and models[realtime]["supported"]
+    else:
+        assert len(models) in {6, 7}
+        if realtime in models:
+            assert models[realtime]["supported"]
     assert all(v and v["hot_packet_ms"] > 0 and v["source"] == "reference" for v in models.values())
     assert models["moss-tts-nano-onnx"]["supported"]
     assert models["qwen3-tts-clone-0.6b-gguf"]["supported"]

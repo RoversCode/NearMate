@@ -419,6 +419,12 @@ function AvatarReadyApp({ avatarBridge }: AvatarReadyAppProps) {
         controlStatusLabel="悬停后可展开功能栏"
         mediaStatusLabel="拖拽可移动虚拟形象"
         mode="pet"
+        idle={
+          supportsAvatarReactions &&
+          (companionDisplayState === "waiting_wake" || companionDisplayState === "available") &&
+          !avatarRuntime.localListeningHintActive && !avatarRuntime.assistantBubble &&
+          !viewState.controlsVisible && !isFileDragActive && !reminderFeedbackActive
+        }
         onModelReady={handleModelReady}
         onModelLoadFailed={handleModelLoadFailed}
         onAvatarTap={reactToAvatarTap}

@@ -353,3 +353,14 @@ it("能单独关闭改期提醒，不修改主动关心和在线提炼", async (
   });
   expect(screen.getByRole("switch", { name: "在线提炼" }).getAttribute("aria-checked")).toBe("true");
 });
+
+it("没有可检索的记忆时显示待用，保留开关且不轮询准备进度", async () => {
+  const api = vi.fn().mockResolvedValueOnce(
+    Response.json({ ...profile, entries: [], semantic: { ...semantic, phase: "standby" } })
+  );
+  vi.stubGlobal("fetch", api);
+  render(<PersonalMemoryPanel active baseUrl={baseUrl} />);
+  expect(await screen.findByText(/有可检索的记忆时自动加载/)).toBeTruthy();
+  expect(screen.getByRole("switch", { name: "本机语义检索" }).getAttribute("aria-checked")).toBe("true");
+  expect(api).toHaveBeenCalledTimes(1);
+});

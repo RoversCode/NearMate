@@ -352,6 +352,9 @@ export function PersonalMemoryPanel({ active, baseUrl, onDirtyChange }: Props) {
                     {semantic.phase === "off" && (
                       <>首次开启下载约 {semantic.size_mb} MB 的 E5 Small，优先从魔搭下载。</>
                     )}
+                    {semantic.phase === "standby" && (
+                      <>E5 Small 已启用。有可检索的记忆时自动加载。</>
+                    )}
                     {semantic.phase === "preparing" && (
                       <>{semantic.progress || "正在准备模型"}，期间使用关键词。关闭可取消。</>
                     )}

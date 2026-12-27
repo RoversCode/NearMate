@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock, Thread
 from typing import Any
 
 from openai import OpenAI
@@ -104,15 +104,40 @@ class ChatCompletionsClient:
             else OpenAI(**client_kwargs)
         )
         self._warmup_done = False
+        self._warmup_lock = Lock()
+        self._warmup_started = False
+        self._closed = False
         self._last_activity_at: float | None = None
         self._now = now or time.monotonic
 
     def warmup(self) -> None:
         """用一条最小请求预热连接与模型路径。"""
 
-        if self._warmup_done:
-            return
-        self._client.chat.completions.create(
+        # 显式连通性测试必须等到真实结果，沿用该测试配置的超时和错误处理。
+        if not self._warmup_done:
+            self._ping(self._client)
+
+    def start_warmup(self) -> None:
+        """启动时最多尝试一次，不让可选网络请求占用模型加载和取消命令的线程。"""
+        with self._warmup_lock:
+            if self._closed or self._warmup_started or self._warmup_done or self._last_activity_at is not None:
+                return
+            self._warmup_started = True
+            Thread(target=self._background_ping, name="foreground-warmup", daemon=True).start()
+
+    def _background_ping(self) -> None:
+        try:
+            # 复用 SDK 的连接池，临时限制本次探测，正式请求的重试和超时不变。
+            timeout = min(2.0, self.runtime_config.timeout_s or 2.0)
+            probe = self._client.with_options(timeout=timeout, max_retries=0)
+            if not self._closed and self._last_activity_at is None:
+                self._ping(probe)
+        except Exception as exc:  # noqa: BLE001 -- 失败不影响真实请求，不写入服务端响应。
+            if not self._closed:
+                logger.debug("前台模型预热未完成 kind=%s", type(exc).__name__)
+
+    def _ping(self, client: Any) -> None:
+        client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": "ping"}],
             stream=False,
@@ -612,6 +637,10 @@ class ChatCompletionsClient:
     def close(self) -> None:
         """显式关闭 OpenAI SDK 客户端持有的网络资源。"""
 
+        with self._warmup_lock:
+            if self._closed:
+                return
+            self._closed = True
         close = getattr(self._client, "close", None)
         if callable(close):
             close()

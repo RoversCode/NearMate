@@ -98,9 +98,3 @@ export type Live2dAudioFrameAnalysis = {
   level: number;
   rms: number;
 };
-
-export type Live2dMouthParameterDiagnostic = {
-  parameterId: string | null;
-  parameterValueAfter: number | null;
-  parameterValueBefore: number | null;
-};

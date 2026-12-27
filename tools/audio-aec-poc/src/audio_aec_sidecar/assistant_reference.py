@@ -1,15 +1,11 @@
-"""Local APM reference when a Mac cannot supply system audio.
-
-A denied Core Audio tap can produce zeroes without an error. Reuse the room's
-assistant-audio subscription until the tap actually delivers a signal. Nothing
-from this path is sent to the output device or published as a separate track.
-"""
+"""A bounded, local copy of the assistant downlink for macOS echo cancellation."""
 
 from __future__ import annotations
 
 import asyncio
-from collections import deque
 import logging
+from collections import deque
+from contextlib import aclosing
 
 from livekit import rtc
 
@@ -24,20 +20,10 @@ class AssistantReference:
         self._reader: asyncio.Task | None = None
         self._track: rtc.RemoteAudioTrack | None = None
         self._listening = False
-        self._tap_active = False
 
-    def select(self, system_pcm16: bytes) -> bytes:
-        if self._tap_active:
-            return system_pcm16
-        if system_pcm16 != self._silence:
-            # Stop decoding a second copy as soon as the native tap supplies real output.
-            self._tap_active = True
-            self._stop()
-            self._room.on("track_published", self._suspend)
-            for participant in self._room.remote_participants.values():
-                for publication in participant.track_publications.values():
-                    self._suspend(publication, participant)
-            return system_pcm16
+    def read_frame(self) -> bytes:
+        # A working tap can stop or drift without a route change. Keep decoding
+        # the downlink so its echo filter has already converged if that happens.
         if not self._listening:
             self._listening = True
             self._room.on("track_subscribed", self._subscribe)
@@ -46,15 +32,12 @@ class AssistantReference:
                 for publication in participant.track_publications.values():
                     if publication.track is not None:
                         self._subscribe(publication.track, publication, participant)
-        return self._frames.popleft() if self._frames else system_pcm16
-
-    def _suspend(self, publication, _participant) -> None:
-        # This only changes the sidecar's subscription. The avatar still plays the original track.
-        if publication.name == "assistant-audio":
-            publication.set_subscribed(False)
+        return self._frames.popleft() if self._frames else self._silence
 
     def _subscribe(self, track, publication, _participant) -> None:
         if publication.name != "assistant-audio" or track.kind != rtc.TrackKind.KIND_AUDIO:
+            return
+        if track is self._track and self._reader and not self._reader.done():
             return
         self._unsubscribe(self._track, None, None)
         self._track = track
@@ -72,44 +55,39 @@ class AssistantReference:
         self._frames.clear()
 
     async def _consume(self, track) -> None:
-        try:
-            stream = rtc.AudioStream(
-                track, sample_rate=self._sample_rate, num_channels=1, frame_size_ms=10, capacity=3
-            )
+        # A local decoder can end while the room publication remains live. A
+        # new subscription event is not guaranteed. Retry off the capture path.
+        retry_seconds = 0.5
+        while self._track is track:
             try:
-                async for event in stream:
-                    if self._track is not track:
-                        break
-                    frame = bytes(event.frame.data)
-                    if len(frame) == len(self._silence):
-                        self._frames.append(frame)
-            finally:
-                await stream.aclose()
-        except Exception:
-            # A reference failure must not take down an otherwise working microphone.
-            logging.getLogger(__name__).warning("Assistant echo reference unavailable.")
+                stream = rtc.AudioStream(
+                    track, sample_rate=self._sample_rate, num_channels=1, frame_size_ms=10, capacity=3
+                )
+                async with aclosing(stream):
+                    async for event in stream:
+                        if self._track is not track:
+                            return
+                        frame = bytes(event.frame.data)
+                        if len(frame) == len(self._silence):
+                            self._frames.append(frame)
+                            retry_seconds = 0.5
+            except Exception:  # noqa: BLE001 - A failed optional SDK stream must not stop the mic.
+                if retry_seconds == 0.5:
+                    logging.getLogger(__name__).warning("Assistant echo reference unavailable, retrying.")
+            if self._track is track:
+                self._frames.clear()
+                await asyncio.sleep(retry_seconds)
+                retry_seconds = min(8.0, retry_seconds * 2)
 
-    def _stop(self) -> None:
+    def reset(self) -> None:
+        """Discard queued audio from the previous output route."""
+        self._frames.clear()
+
+    async def aclose(self) -> None:
         if self._listening:
             self._room.off("track_subscribed", self._subscribe)
             self._room.off("track_unsubscribed", self._unsubscribe)
             self._listening = False
         self._unsubscribe(self._track, None, None)
-
-    def reset(self) -> None:
-        """A new output route may have a different tap and latency."""
-        self._stop()
-        if self._tap_active:
-            self._room.off("track_published", self._suspend)
-            self._tap_active = False
-            for participant in self._room.remote_participants.values():
-                for publication in participant.track_publications.values():
-                    if publication.name == "assistant-audio":
-                        publication.set_subscribed(True)
-
-    async def aclose(self) -> None:
-        if self._tap_active:
-            self._room.off("track_published", self._suspend)
-        self._stop()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)

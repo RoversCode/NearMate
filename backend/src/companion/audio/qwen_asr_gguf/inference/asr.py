@@ -9,6 +9,8 @@ import numpy as np
 from collections import deque
 from typing import Optional, List
 
+from companion.audio.asr_priority import check_recognition
+
 from .schema import (
     DecodeResult,
     ASREngineConfig,
@@ -281,6 +283,7 @@ class QwenASREngine:
         batch.set_embd(full_embd, pos=pos_arr)
 
         # 1. Prefill
+        check_recognition()
         self.ctx.clear_kv_cache()
         t_pre_start = time.time()
         self.ctx.decode(batch) # prefill
@@ -313,6 +316,7 @@ class QwenASREngine:
             if last_sampled_token in self.stop_tokens:
                 break
 
+            check_recognition()
             if self.ctx.decode_token(last_sampled_token) != 0:
                 break
 
@@ -496,7 +500,9 @@ class QwenASREngine:
             native_window = getattr(self.encoder, "accepts_partial_window", False) is True
             chunk_data = encoder_window(self.encoder, audio[s:e], samples_per_chunk)
 
+            check_recognition()
             audio_feature, enc_time = self.encoder.encode(chunk_data)
+            check_recognition()
             stats["encode_time"] += enc_time
             was_last = i == num_chunks - 1
 

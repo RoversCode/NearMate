@@ -1,25 +1,32 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import ExitStack, nullcontext
-from dataclasses import asdict, dataclass, is_dataclass
-from datetime import datetime, timezone
-from pathlib import Path
 import shutil
 import signal
 import sys
 import threading
-from typing import Any, Callable, Protocol
+from collections.abc import Callable
+from contextlib import ExitStack, nullcontext
+from dataclasses import asdict, dataclass, is_dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
 
 from audio_aec_poc.devices import SoundcardCapture
-from audio_aec_poc.macos_capture import CoreAudioCapture, SpeechDecimator
 from audio_aec_poc.livekit_aec import LiveKitAecProcessor
-from audio_aec_poc.pipeline import _FrameAdjustmentStats, _read_exact_pcm16_pair, resample_pcm16_mono
+from audio_aec_poc.macos_capture import CoreAudioCapture, SpeechDecimator
+from audio_aec_poc.pipeline import (
+    _FrameAdjustmentStats,
+    _read_exact_pcm16_pair,
+    resample_pcm16_mono,
+)
 from audio_aec_poc.rdp_capture import RdpBufferedCapture
 from audio_aec_poc.session_transport import CaptureProfile, detect_capture_profile
+
 from audio_aec_sidecar.assistant_reference import AssistantReference
 from audio_aec_sidecar.config import SidecarConfig
 from audio_aec_sidecar.debug_recorder import SidecarDebugRecorder
+from audio_aec_sidecar.macos_aec import MacEchoCanceller
 
 
 class _Publisher(Protocol):
@@ -59,7 +66,7 @@ class SidecarPipelineResult:
 
 def capture_factory_for_profile(
     profile: CaptureProfile,
-) -> type[SoundcardCapture] | type[CoreAudioCapture] | type[RdpBufferedCapture]:
+) -> type[SoundcardCapture | CoreAudioCapture | RdpBufferedCapture]:
     """Choose the native macOS, Windows WASAPI or Windows RDP capture path."""
 
     if profile is CaptureProfile.MACOS_CORE_AUDIO:
@@ -142,7 +149,7 @@ def _build_debug_run_diagnostics(
     reported_stop_reason = "failed" if exception is not None else stop_reason
     return {
         "started_at": started_at,
-        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "finished_at": datetime.now(UTC).isoformat(),
         "frames_published": frames_published,
         "stop_reason": reported_stop_reason,
         "failure": failure,
@@ -159,7 +166,7 @@ def _create_unique_debug_run_dir(debug_output_dir: Path) -> Path:
     边界异常：目录不可写、父目录创建失败或连续碰撞过多时抛出文件系统异常或 RuntimeError。
     """
     # UTC 时间戳让跨时区日志排序稳定，格式避开 Windows 路径中不友好的冒号字符。
-    run_name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    run_name = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     # 先创建基目录，再用 exist_ok=False 创建子目录，避免覆盖已有调试运行。
     debug_output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -251,14 +258,14 @@ async def run_sidecar_pipeline_once(
     capture_sample_rate = config.sample_rate if use_aec else config.clean_output_sample_rate
     frame_samples = capture_sample_rate // 100
     # RDP 不创建 AEC，也不应为了无用的预热再延迟用户首次说话。
-    warmup_frame_count = int(round(config.warmup_seconds * 100)) if use_aec else 0
+    warmup_frame_count = round(config.warmup_seconds * 100) if use_aec else 0
     # 帧修正统计复用 PoC 管线工具，当前侧车不写 manifest，但仍需要同一个精确帧规整逻辑。
     frame_adjustments = _FrameAdjustmentStats()
     # 发布成功帧数只在 publisher 返回后递增，避免发布异常时夸大结果。
     frames_published = 0
     # 默认停止原因是达到调用方给定的有限帧数，父进程退出会覆盖它。
     stop_reason = "frame_count_reached"
-    pipeline_started_at = datetime.now(timezone.utc).isoformat()
+    pipeline_started_at = datetime.now(UTC).isoformat()
     capture = None
     debug_recorder = None
 
@@ -267,6 +274,14 @@ async def run_sidecar_pipeline_once(
         # 先打开 debug recorder，再打开采集器，保证采集器关闭后仍能写入最终诊断。
         debug_recorder = stack.enter_context(
             _make_debug_recorder_context(config, raw_sample_rate=capture_sample_rate)
+        )
+
+        def create_aec() -> LiveKitAecProcessor:
+            return aec_factory(sample_rate=config.sample_rate, channels=config.channels)
+
+        mac_aec = (
+            MacEchoCanceller(assistant_reference, create_aec)
+            if use_aec and assistant_reference is not None else None
         )
         capture_kwargs: dict[str, object] = {
             "sample_rate": capture_sample_rate,
@@ -284,8 +299,9 @@ async def run_sidecar_pipeline_once(
                     "speaker_loopback_name": config.speaker_loopback_name,
                 }
             )
-            if selected_capture_factory is CoreAudioCapture and assistant_reference is not None:
-                capture_kwargs["on_route_changed"] = assistant_reference.reset
+            if selected_capture_factory is CoreAudioCapture and mac_aec is not None:
+                capture_kwargs["on_route_changed"] = mac_aec.reset
+                capture_kwargs["assistant_echo_detected"] = mac_aec.assistant_echo_detected
         elif selected_capture_factory is RdpBufferedCapture:
             capture_kwargs.update(
                 {
@@ -306,7 +322,7 @@ async def run_sidecar_pipeline_once(
             )
         capture = stack.enter_context(selected_capture_factory(**capture_kwargs))
         # RDP 设备已经由 MediaCapture 直接提供连续麦克风；只有本地路径创建并预热 AEC。
-        aec = aec_factory(sample_rate=config.sample_rate, channels=config.channels) if use_aec else None
+        aec = (mac_aec or create_aec()) if use_aec else None
         decimator = (
             SpeechDecimator()
             if selected_capture_factory is CoreAudioCapture
@@ -345,10 +361,9 @@ async def run_sidecar_pipeline_once(
                 channels=config.channels,
                 frame_adjustments=frame_adjustments,
             )
-            if assistant_reference is not None:
+            if mac_aec is not None:
                 # 预热期间也要让 LiveKit 分发已订阅的助手音轨事件。
                 await asyncio.sleep(0)
-                reference_pcm16 = assistant_reference.select(reference_pcm16)
             assert aec is not None
             warmup_pcm16 = aec.process_frame(reference_pcm16, microphone_pcm16)
             if decimator is not None:
@@ -374,8 +389,6 @@ async def run_sidecar_pipeline_once(
             if aec is None:
                 clean_output_pcm16 = microphone_pcm16
             else:
-                if assistant_reference is not None:
-                    reference_pcm16 = assistant_reference.select(reference_pcm16)
                 clean_pcm16 = aec.process_frame(reference_pcm16, microphone_pcm16)
                 clean_output_pcm16 = decimator.process(clean_pcm16) if decimator else resample_pcm16_mono(
                     clean_pcm16,
@@ -387,7 +400,7 @@ async def run_sidecar_pipeline_once(
             if debug_recorder is not None:
                 debug_recorder.write_frames(
                     mic_raw=microphone_pcm16,
-                    speaker_ref=reference_pcm16,
+                    speaker_ref=mac_aec.selected_reference if mac_aec else reference_pcm16,
                     mic_clean=clean_output_pcm16,
                 )
 

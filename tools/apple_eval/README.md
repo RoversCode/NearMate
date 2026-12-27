@@ -1,5 +1,26 @@
 # NearMate 在 Apple Silicon 上的语音对照
 
+完整语音链路的对照见[资源调度和接话稳定性实测](runtime-efficiency.md)。[回放工具](runtime_contention.py)在临时配置中串行运行多个应用和合成模型，使用同一段输入、独立的本机文字服务和 LiveKit 音轨。[汇总工具](runtime_summary.py)核对各次输入是否相同，保留每轮首响、CPU、进程组内存、读盘和接话结果。若采样中含有整机换入换出计数，汇总还会按轮记录页数增量，不能将其归到单一进程。
+
+可选的 `--mock-desktop` 在开口时回传无截图状态，`--electron` 使用项目的桌面播放组件和静音输出独立检测首响。`--avatar` 会开启 `--electron`，同时加载项目自带的 DeepSeekChibi、动作控制器与口型同步，统计模型更新间隔。桌面观测需要项目的 Node.js 与桌面依赖，所有模式都不读取实际桌面内容。复测命令及指标口径见[回放步骤](runtime-efficiency.md#如何复测)。
+
+## 实测实时版与原版
+
+当前源码的 Mac 虚拟环境包含集成版 StreamVox。先将 `MODELS` 指向两套已校验的模型所在目录，将 `VOICES` 指向含 `breeze-tts-2-gguf/` 的本地音色库。示例使用三个虚构音色，替换成有使用权的音色 ID 即可。每个模型用单独进程，输出文件必须为新路径。
+
+```sh
+for model in breeze-tts-2-realtime-apple breeze-tts-2-gguf
+do
+  NEARMATE_RUNTIME_PROFILE=macos .venv/bin/python tools/apple_eval/breeze_realtime.py \
+    --models "$MODELS" --voices "$VOICES" --ids design1 design2 design3 \
+    --model "$model" --seed 42 --out "$model.json" || break
+done
+```
+
+程序按正式的起播逻辑逐包测量，区分 SDK 首包、NearMate 放行首包和预计首响。报告只含模型标识、清单摘要、序号和计时，不写入录音或音色名称。[结果及样本计时](RESULTS.md#实时版与原版的同机对照)可按清单摘要核对。
+
+## 其他验收项目
+
 这一组命令只供开发和复测。安装版直接加载签名包里的声学编码器和 Metal 语言模型。复测环境需要匹配版本的 [StreamVox 3.1.2 源码](https://github.com/RoversCode/StreamVox/tree/v3.1.2) 和 NearMate 的开发依赖。原始录音、转写、逐句记录和盲听材料只在本地保存。发布前单独检查使用条件。
 
 [识别、内存与轮次检测实测结果](RESULTS.md)

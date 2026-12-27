@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 from fastapi import APIRouter, Form, HTTPException, Response, WebSocket, WebSocketDisconnect
@@ -33,9 +34,18 @@ async def speaker_verification_recording_stream(
     """为控制台录音过程提供后端 VAD 有效人声累计。"""
 
     await websocket.accept()
-    vad_provider = getattr(container.realtime_input_runtime_owner.runtime, "vad_provider", None)
-    if vad_provider is None:
+    live_vad = getattr(container.realtime_input_runtime_owner.runtime, "vad_provider", None)
+    if live_vad is None:
         await websocket.send_json({"type": "error", "message": "实时语音 VAD 尚未初始化"})
+        await websocket.close()
+        return
+
+    # 浏览器和桌宠的采样延迟、增益不同，交错推理或重置会破坏两边的连续语音上下文。
+    try:
+        vad_provider = await asyncio.to_thread(live_vad.new_stream)
+    except Exception:
+        logger.exception("声纹录音人声检测初始化失败")
+        await websocket.send_json({"type": "error", "message": "无法启动录音人声检测，请重试。"})
         await websocket.close()
         return
 
@@ -58,7 +68,7 @@ async def speaker_verification_recording_stream(
                 vad_chunk = pending_pcm16[:SPEAKER_VERIFICATION_CHUNK_BYTES]
                 pending_pcm16 = pending_pcm16[SPEAKER_VERIFICATION_CHUNK_BYTES:]
                 # 只累计后端 VAD 认可的人声，静音和环境噪声不推进录音门槛。
-                if vad_provider.is_speech_chunk(vad_chunk):
+                if vad_provider.is_speech_frame(vad_chunk):
                     speech_chunks.append(vad_chunk)
             speech_seconds = round(
                 len(speech_chunks) * (SPEAKER_VERIFICATION_CHUNK_BYTES / 32000.0),

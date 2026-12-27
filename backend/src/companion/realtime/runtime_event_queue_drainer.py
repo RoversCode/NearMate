@@ -415,6 +415,11 @@ class RuntimeEventQueueDrainer:
             等待期间出现事件时返回真，否则返回假。
         """
 
+        wait_async = getattr(self.event_queue, "wait_for_data_async", None)
+        if callable(wait_async):
+            return await wait_async(timeout)
+
+        # 兼容外部注入的同步队列。内置 NotifyQueue 不占用 asyncio 公用线程池。
         if self.event_queue.qsize() > 0:
             return True
 
@@ -422,7 +427,8 @@ class RuntimeEventQueueDrainer:
         if callable(wait_for_data):
             return await asyncio.to_thread(wait_for_data, timeout)
 
-        return False
+        await asyncio.sleep(0.1 if timeout is None else timeout)
+        return self.event_queue.qsize() > 0
 
     async def _handle_event(self, event: RuntimeEvent) -> None:
         """处理单个运行时事件。

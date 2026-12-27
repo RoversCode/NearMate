@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BREEZE_REALTIME } from "../streamvox/streamVoxModelOptions";
 import type { BootstrapStatus, TtsModelDescriptor, TtsSetupTask } from "../../api/contracts/bootstrap";
 import type { TtsCapabilities, TtsConfiguration, TtsExecutionSelection } from "../../api/contracts/ttsSetup";
 import { cancelTtsModelDownload, cancelTtsSetup, confirmTtsSetup, fetchTtsConfiguration, fetchTtsModelDownloadStatus, fetchTtsModels, fetchTtsPreview, fetchTtsSetupStatus, probeTtsCapabilities, retryTtsModelDownload, retryTtsSetup, saveTtsConfiguration, startTtsModelDownload, startTtsSetup } from "../../api/services/bootstrap";
@@ -21,7 +22,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
   const [capabilities, setCapabilities] = useState<TtsCapabilities | null>(null);
   const [selection, setSelection] = useState<TtsExecutionSelection | null>(null);
   const [modelDirectory, setModelDirectory] = useState("");
-  const [selectedModel, setSelectedModel] = useState("");
+  const [explicitModel, setSelectedModel] = useState("");
   const [task, setTask] = useState<TtsSetupTask | null>(null);
   const [downloadTask, setDownloadTask] = useState<TtsSetupTask | null>(null);
   const [initialError, setInitialError] = useState<string | null>(null);
@@ -160,6 +161,12 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
     }
   }
 
+  // The default is a selection suggestion, never a confirmed binding or an automatic download.
+  const eligible = (id: string) => id !== BREEZE_REALTIME || selection?.llama_backend === "metal";
+  const selectedModel = explicitModel && eligible(explicitModel)
+    ? explicitModel
+    : models.find(model => model.is_default && model.download_available && eligible(model.model_id))?.model_id ?? "";
+
   const configurationMatches = configuration?.confirmed === true && selection !== null &&
     configuration.selection?.onnx_provider === selection.onnx_provider && configuration.selection.llama_backend === selection.llama_backend &&
     configuration.model_directory === modelDirectory.trim();
@@ -216,7 +223,7 @@ export function useTtsSetupController(baseUrl: string, onStatusChange: (status: 
       return isCurrent();
     }),
     start: (modelId = selectedModel) => perform(async isCurrent => {
-      if (!modelId || !configurationMatches || anyTaskRunning) return false;
+      if (!modelId || !eligible(modelId) || !configurationMatches || anyTaskRunning) return false;
       const status = await startTtsSetup(baseUrl, modelId);
       if (!isCurrent()) return false;
       setSelectedModel(modelId); setTask(status); setPollError(null); setPreviewUrl(null); setHasPlayedPreview(false);

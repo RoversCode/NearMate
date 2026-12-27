@@ -455,3 +455,64 @@ async def test_queued_cancellation_clears_only_the_interrupted_request():
     assert bridge.bridge_assistant_control_commands_once()
     assert cleared == ["A"]
     assert forwarded == s.cancellations
+
+
+@pytest.mark.parametrize("partial,final", [
+    ("原来如。", "原来如此。"), ("哦，原来是", "哦，原来是这样。"), ("哈哈", "哈哈哈！"),
+    ("嗯，对对", "嗯，对对对。"), ("我在听", "我在听。"), ("这样", "这样啊。"),
+    ("好有道", "好有道理。"), ("嗯，原来如", "嗯，原来如此。"), ("哇", "哇，好厉害！"),
+])
+async def test_learned_reactions_can_span_partial_and_final_without_taking_the_floor(partial, final):
+    s = VoiceSession()
+    await s.frames(20)
+    s.partial(partial)
+    assert not s.cancellations
+    await s.frames(10)
+    await s.finish(final)
+    assert not s.requests and not s.cancellations
+    assert len(s.resolved) == 1
+    assert s.runtime.interaction_state.turn_state == "speaking"
+
+
+@pytest.mark.parametrize("text", [
+    "好的，打开微信。", "嗯，等一下", "原来是这样吗？", "我在听音乐。", "我在听你说。",
+    "哇这是什么？", "嗯，不对，先别发", "我说我明白了", "这样好不好？", "确认", "允许", "好的",
+    "对的", "可以", "同意", "没错", "是的", "好了", "继续播放", "我也喜欢猫", "给我听一下",
+    "哈哈，换个话题吧", "我在听，改成明天。", "对了", "我记得是这样", "好有道理吗", "好厉害？",
+])
+async def test_reaction_model_keeps_business_answers_questions_and_corrections(text):
+    s = VoiceSession()
+    await s.frames(25)
+    s.partial(text)
+    await s.finish(text)
+    assert s.requests == [text] and len(s.cancellations) == 1
+
+
+async def test_reaction_partial_followed_by_real_request_becomes_actionable():
+    s = VoiceSession()
+    await s.frames(20)
+    s.partial("哦，原来是这样。")
+    assert not s.cancellations
+    await s.frames(18)
+    s.partial("哦，原来是这样，不过你算错了。")
+    assert len(s.cancellations) == 1
+    await s.finish("哦，原来是这样，不过你算错了。")
+    assert s.requests == ["哦，原来是这样，不过你算错了。"]
+
+
+async def test_new_reaction_classifier_is_not_used_for_ordinary_input_or_pending_actions():
+    s = VoiceSession(playing=False)
+    await s.frames(23)
+    await s.finish("原来如此。")
+    assert s.requests == ["原来如此。"]
+    s = VoiceSession()
+    await s.frames(23)
+    s.worker._turn_voice_target = "pending"
+    assert s.worker._classify_interjection("对对对", None) is None
+    assert s.worker._classify_interjection("停", None) == "stop_playout"
+
+@pytest.mark.parametrize("text", ["好", "对", "我", "停一下吧台的音乐。", "嗯听一下", "听一下", "你说"])
+async def test_overlap_model_does_not_classify_acknowledgement_or_other_single_characters(text):
+    s = VoiceSession()
+    await s.frames(22)
+    assert s.worker._classify_interjection(text, None) is None

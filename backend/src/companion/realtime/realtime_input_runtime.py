@@ -14,6 +14,7 @@ from companion.audio.bootstrap.qwen_asr_config import (
     QwenAsrSessionConfig,
     build_qwen_asr_config_from_model_dir,
 )
+from companion.audio.voxturn.service import TurnDetection
 from companion.audio.providers.base import (
     AsrProvider,
     SmartTurnProvider,
@@ -111,6 +112,7 @@ class RealtimeInputRuntime:
         self.vad_provider = vad_provider
         self.asr_provider = asr_provider
         self.smart_turn_provider = smart_turn_provider
+        self.turn_detection: TurnDetection | None = None
         self.text_eou_provider = text_eou_provider
         self.realtime_audio_config = realtime_audio_config
         # 说话人确认 provider 可选，未启用时为 None。

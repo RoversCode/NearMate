@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import ctypes
-from dataclasses import dataclass
 import json
-from typing import Any
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any, Self
 
 import numpy as np
 import soxr
 
 from audio_aec_poc.devices import DeviceInfo, _emit_device_diagnostic
 from audio_aec_poc.macos_audio import host_supports_taps, load_library
+from audio_aec_poc.macos_tap import TapMonitor
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,27 @@ def _open_stream(microphone: str, speaker: str | None) -> _HALStream:
     return _HALStream(microphone, speaker)
 
 
+def _prepare_replacement(
+    mic: str, speaker: str, current: _HALStream, follow: bool,
+) -> _HALStream:
+    """Open the exact same pair in parallel. Never fall back to a different mic."""
+    stream = _open_stream(mic, speaker)
+    if stream is current:
+        raise OSError("Core Audio did not create a new capture stream.")
+    try:
+        if stream.sample_rate != current.sample_rate:
+            raise OSError("Core Audio sample rate changed during tap repair.")
+        # Wait for actual input, not just a successful AudioDeviceStart. The
+        # old stream is still publishing these samples, so discard the probe.
+        stream.read_into(np.empty((round(stream.sample_rate / 100), 2), dtype=np.float32))
+        if stream.route_changed(follow_default=follow):
+            raise OSError("Core Audio route changed during tap repair.")
+        return stream
+    except BaseException:
+        stream.close()
+        raise
+
+
 class CoreAudioCapture:
     """Keep both channels on one microphone clock through HAL and optional streaming SRC."""
 
@@ -119,6 +142,7 @@ class CoreAudioCapture:
         speaker_loopback_name: str | None = None,
         microphone_only: bool = False,
         on_route_changed: Callable[[], None] | None = None,
+        assistant_echo_detected: Callable[[], bool] | None = None,
     ) -> None:
         if channels != 1 or sample_rate <= 0 or frame_samples * 100 != sample_rate:
             raise ValueError("Core Audio capture requires 10ms mono frames.")
@@ -129,13 +153,17 @@ class CoreAudioCapture:
         self._speaker = (speaker_loopback_id, speaker_loopback_name)
         self._microphone_only = microphone_only
         self._on_route_changed = on_route_changed
+        self._assistant_echo = assistant_echo_detected
+        self._tap_monitor: TapMonitor | None = None
+        self._worker: ThreadPoolExecutor | None = None
+        self._replacement: Future[_HALStream] | None = None
         self._stream: _HALStream | None = None
         self._reads = 0
         self._can_recover = True
         self._first: np.ndarray | None = None
         self.microphone_diagnostics: dict[str, object] = {}
 
-    def __enter__(self) -> CoreAudioCapture:
+    def __enter__(self) -> Self:
         self._open_route()
         return self
 
@@ -188,6 +216,10 @@ class CoreAudioCapture:
             self._resampler = None if rate == self._rate else soxr.ResampleStream(rate, self._rate, 2)
             self._pending = np.empty((0, 2), dtype=np.float32)
             self._has_tap = speaker is not None
+            self._tap_monitor = TapMonitor(self._rate) if speaker else None
+            self._tap_swaps = 0
+            if speaker:
+                self._tap_route = (mic.id, speaker.id)
             self._reads = 0
             # A successful open alone is insufficient: verify that the HAL is actually delivering data.
             self._first = self._read()
@@ -198,10 +230,66 @@ class CoreAudioCapture:
             raise
 
     def _close(self) -> None:
+        if self._worker is not None:
+            # Never let an old replacement outlive a route change or shutdown.
+            pending, self._replacement = self._replacement, None
+            if pending:
+                pending.cancel()
+            # Queued close operations must still run after a successful swap.
+            self._worker.shutdown(wait=True)
+            self._worker = None
+            if pending and not pending.cancelled() and pending.exception() is None:
+                pending.result().close()
         if self._stream is not None:
             self._stream.close()
             self._stream = None
         self._first = None
+
+    def _check_tap(self, reference: np.ndarray) -> None:
+        assert self._stream is not None
+        if self._tap_monitor is None or self._replacement is not None:
+            return
+        reason = self._tap_monitor.observe(
+            reference, self._assistant_echo() if self._assistant_echo else False,
+        )
+        if reason is None:
+            return
+        if self._worker is None:
+            self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="core-audio-tap")
+        self._replacement = self._worker.submit(
+            _prepare_replacement, *self._tap_route, self._stream, self._follow,
+        )
+        self.microphone_diagnostics["tap_recovery_reason"] = reason
+
+    def _adopt_replacement(self) -> None:
+        pending = self._replacement
+        if pending is None or not pending.done():
+            return
+        self._replacement = None
+        assert self._worker is not None and self._stream is not None
+        status = "replaced"
+        try:
+            fresh = pending.result()
+        except OSError as exc:
+            status = type(exc).__name__
+            if isinstance(exc, PermissionError):
+                self._tap_monitor = None
+        else:
+            if self._stream.route_changed(follow_default=self._follow):
+                self._worker.submit(fresh.close)
+                self._replace_route()
+                return
+            old, self._stream = self._stream, fresh
+            self._worker.submit(old.close)
+            # Keep the APM and the evidence of an audible tap on this route.
+            # The new handle might still return silent reference buffers.
+            self._tap_swaps += 1
+            self.microphone_diagnostics["tap_recoveries"] = self._tap_swaps
+        _emit_device_diagnostic({
+            "event": "aec-sidecar-tap-recovery",
+            "reason": self.microphone_diagnostics["tap_recovery_reason"],
+            "status": status,
+        })
 
     def __exit__(self, *_args: object) -> None:
         self._close()
@@ -224,6 +312,7 @@ class CoreAudioCapture:
     def read_frame_pair(self) -> tuple[np.ndarray, np.ndarray]:
         if self._stream is None:
             raise RuntimeError("Core Audio input is closed.")
+        self._adopt_replacement()
         # Re-evaluate the route once per second, not in the real-time callback.
         if self._reads >= 100:
             self._reads = 0
@@ -245,6 +334,8 @@ class CoreAudioCapture:
         pair, self._first = self._first, None
         assert pair is not None
         self._reads += 1
+        if self._has_tap:
+            self._check_tap(pair[:, 0])
         reference = pair[:, :1] if self._has_tap else np.zeros((self._frames, 1), dtype=np.float32)
         return reference, pair[:, 1:]
 

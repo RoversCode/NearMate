@@ -7,6 +7,8 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from companion.audio.streamvox_models import default_streamvox_model
+
 
 class ExampleDialogue(BaseModel):
     """角色卡高光对白打样。"""
@@ -313,7 +315,7 @@ class VoiceBindingSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    streamvox_model: str = "qwen3-tts-clone-0.6b-gguf"  # 角色期望使用的 StreamVox 模型。
+    streamvox_model: str = Field(default_factory=default_streamvox_model)  # 角色期望使用的 StreamVox 模型。
     role_name: str = "huohua"  # 角色在对应 StreamVox 模型下的音色名。
     reference_audio_path: str | None = "voice/reference.wav"  # 后端管理的卡内音色参考音频路径。
     prompt_text: str = ""  # 参考音频对应文本，直接随角色卡保存。

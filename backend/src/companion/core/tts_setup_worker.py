@@ -9,7 +9,7 @@ import wave
 import numpy as np
 
 from companion.audio.streamvox_audio import streamvox_float_audio_to_pcm16
-from companion.audio.streamvox_engine import check_moss_backend, streamvox_device
+from companion.audio.streamvox_engine import check_moss_backend, check_realtime_backend, streamvox_device
 from companion.audio.streamvox_inference_options import normalize_streamvox_inference_options
 from companion.core.voice_setup_assets import sha256_file, published_model_matches, model_download_space_required, validate_model_directory
 
@@ -124,6 +124,7 @@ def run_tts_setup_job(job: dict, connection, cancel_event) -> None:
                            onnx_provider=selection["onnx_provider"], llama_backend=selection["llama_backend"],
                            verify_model_sha256=True)
         check_moss_backend(engine, pin["model_id"], selection["llama_backend"])
+        check_realtime_backend(engine, pin["model_id"], selection["llama_backend"])
         emit("prepare_voice")
         # SDK 在临时目录完成写入再替换。重试失败时，先前已保存的音色仍可使用。
         prompt_data = engine.create_voice(

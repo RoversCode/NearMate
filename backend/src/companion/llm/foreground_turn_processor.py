@@ -426,7 +426,7 @@ class ForegroundTurnProcessor:
     def warmup_foreground(self) -> None:
         """按客户端能力触发前台模型最小预热。"""
 
-        self._client.warmup()
+        getattr(self._client, "start_warmup", self._client.warmup)()
 
     def shutdown(self, timeout: float = 1.0) -> None:
         """关闭 Foreground 编排器持有的共享资源。

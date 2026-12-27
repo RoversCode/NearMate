@@ -75,6 +75,31 @@ describe("ChatComposer", () => {
     expect(container.querySelector('[aria-label="语音输入由桌宠接管"]')).toBeNull();
   });
 
+  it("键盘或点击发送之后可以直接继续输入，等待期间的主动焦点切换会保留", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    await act(async () => root.render(<ChatComposer errorMessage={null} onSubmit={() => pending} />));
+    const textarea = container.querySelector("textarea")!;
+    const send = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const another = document.createElement("button");
+    container.appendChild(another);
+    const enterText = () => {
+      textarea.focus();
+      textarea.value = "继续";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    act(enterText);
+    act(() => { send.focus(); send.click(); });
+    expect(textarea.disabled).toBe(false);
+    expect(textarea.readOnly).toBe(true);
+    await act(async () => finish());
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.readOnly).toBe(false);
+    act(enterText);
+    await act(async () => { send.click(); another.focus(); });
+    expect(document.activeElement).toBe(another);
+  });
+
   it("短文本粘贴作为普通正文提交", async () => {
     const onSubmit = vi.fn(async () => undefined);
     await act(async () => {

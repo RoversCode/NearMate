@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -75,8 +76,9 @@ def size_mb(backend: str) -> int:
 
 
 def load_encoder(
-    directory: Path, backend: str, *, download: bool, progress: ProgressCallback, is_cancelled: CancellationCheck
-) -> E5Encoder:
+    directory: Path, backend: str, *, download: bool, progress: ProgressCallback,
+    is_cancelled: CancellationCheck, should_load: Callable[[], bool] | None = None,
+) -> E5Encoder | None:
     for asset in (_TOKENIZER, _WEIGHTS[backend]):
         target = safe_asset_path(directory, asset.path)
         if download:
@@ -86,5 +88,8 @@ def load_encoder(
         else:
             verify_asset(target, asset.size, asset.digest, is_cancelled=is_cancelled)
     check_cancelled(is_cancelled)
+    # 显式开启要完整地下载和校验，但在此期间角色可能已经切换，或刚保存了首条记忆。
+    if should_load is not None and not should_load():
+        return None
     progress("正在预热语义检索")
     return E5Encoder(directory, backend)
