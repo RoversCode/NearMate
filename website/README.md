@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-Windows-x64.exe"><img src="./assets/images/download-windows.svg" width="164" alt="下载 Windows x64 安装器，238 KB"></a>
-  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip"><img src="./assets/images/download-mac.svg" width="164" alt="下载 Apple Silicon Mac 安装器，291 KB"></a>
+  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-Windows-x64.exe"><img src="./assets/images/download-windows.svg" width="164" alt="下载 Windows x64 安装器，238 KB"></a>
+  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-macOS-arm64.zip"><img src="./assets/images/download-mac.svg" width="164" alt="下载 Apple Silicon Mac 安装器，291 KB"></a>
 </p>
 
 <p align="center">
@@ -26,13 +26,15 @@
 
 [![音频转为 MP3 后，从聊天窗口的结果卡取回文件。点击观看 NearMate 实机演示。](./assets/images/desktop-demo.jpg)](https://roverscode.github.io/NearMate/#film)
 
-## 安装 v0.4.0
+## 安装 v0.5.0
+
+这一版优先识别完整语句。在 Apple Silicon Mac 上，可选用 VoxTurn 判断说话是否结束。判断超时时，Smart Turn 会接手当句，随后自动尝试恢复 VoxTurn。[查看接话设置和使用限制](./guide/chat-and-voice.html#turn-model)
 
 Windows 10 / 11 x64 打开 EXE。Mac 需 Apple Silicon 和 macOS 26.2 或更高版本，解压 ZIP 后打开 NearMate Installer。显示下载量后倒计时 5 秒，自动开始，可暂停或切换方式。
 
 Windows 通用版首次约 2.95 GB，有兼容 NVIDIA 显卡可选 CUDA 版，约 4.10 GB。Mac 首次约 2.98 GB。程序从 GitHub 下载，输入模型从魔搭补齐。遇到网络问题可选 GitHub 完整包或[手动下载分卷](https://roverscode.github.io/NearMate/#download)。
 
-Windows 安装器未做发行者签名。Mac 版使用本地签名，未使用 Developer ID 签名或完成 Apple 公证。系统可能提示或阻止运行。[发行说明](https://github.com/RoversCode/NearMate/releases/tag/v0.4.0) · [SHA-256 校验文件](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/SHA256SUMS.txt) · [安装排障](./guide/troubleshooting.html#installer)
+Windows 安装器未做发行者签名。Mac 版使用本地签名，未使用 Developer ID 签名或完成 Apple 公证。系统可能提示或阻止运行。[发行说明](https://github.com/RoversCode/NearMate/releases/tag/v0.5.0) · [SHA-256 校验文件](https://github.com/RoversCode/NearMate/releases/download/v0.5.0/SHA256SUMS.txt) · [安装排障](./guide/troubleshooting.html#installer)
 
 ## 第一次使用
 
