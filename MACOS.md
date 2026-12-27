@@ -2,7 +2,7 @@
 
 ## 在线安装
 
-[下载 v0.4.0 Mac 安装器](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip)（291 KB）。需要 Apple Silicon 和 macOS 26.2 或更新系统。解压 ZIP 后打开 NearMate Installer。初次打开会显示最大下载量，5 秒后自动开始。可提前选择“暂不下载”或改用完整包。
+[下载 v0.5.0 Mac 安装器](https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-macOS-arm64.zip)（291 KB）。需要 Apple Silicon 和 macOS 26.2 或更新系统。解压 ZIP 后打开 NearMate Installer。初次打开会显示最大下载量，5 秒后自动开始。可提前选择“暂不下载”或改用完整包。
 
 默认从 GitHub 获取程序，检查个人或系统“应用程序”目录中已有的输入模型，从魔搭补齐缺少的文件。校验完成后，在访达中将 NearMate 拖入“应用程序”。已有旧版时请退出旧版，并替换原位置的应用，避免留下两个副本。完整包和本地文件的用法见[在线安装说明](installer/online/README.md)。
 
@@ -41,7 +41,7 @@
 | 从打断处接着听 | 请角色讲一个故事，听过几句后说“停”，稍后说“接着刚才说”。 | 同一角色、同一会话内可在 10 分钟内续说。语音会从估计被打断的句段接上，可能重复半句。 |
 | 保存偏好 | 说“我不吃香菜”，在聊天窗口修改、确认或忽略建议。也可以直接说“记住我不吃香菜”。 | 按 ⌘⌥P，进入 **设置 → 长期记忆**。已保存内容支持编辑和删除，待确认建议不会跨后台重启。 |
 
-在分层记忆开发版中，按 ⌘⌥P，进入 **设置 → 长期记忆**。
+按 ⌘⌥P，进入 **设置 → 长期记忆**。
 
 - 打开「在线提炼」后使用已配置的 DeepSeek Flash。提炼和跨会话归纳都使用 Flash。它与实时对话分开调用，按用量计费。普通建议需手动确认，关闭发现或重启后台会清空待确认内容。
 - 「改期时询问同步提醒」随在线提炼启用，可独立关闭。后台会把改期话语、必要的上一句以及符合条件的待响铃事项和时间交给 Flash 匹配。只处理当前运行期间的提醒。缺少原时间、无法区分同名事项或新提醒时间已过时，原提醒保留。已经响铃的提醒不能改期。重启应用后提醒和调整建议都会消失。
@@ -51,7 +51,7 @@
 
 记录按角色保存在 `~/Library/Application Support/NearMate/personal-memory/`。启用结构化功能时会将该角色旧的 JSON 记录迁移到本机 SQLite，可在控制台导出已确认内容。导出文件是可读文本，请妥善保存。删除记忆不会清除原对话。详见[管理角色的长期记忆](website/guide/chat-and-voice.html#memory)。
 
-### 在 Apple Silicon 开发版比较接话模型
+### 在 Apple Silicon 上选择接话模型
 
 在 **设置 → 声音与语音 → 接话模型** 选择 **Smart Turn** 或 **VoxTurn**。等「当前使用」显示目标模型后再开口。当前句沿用开口时的模型，选择会在本机保留。正常对话仍由你配置的在线服务生成。
 
@@ -64,9 +64,11 @@
 - 若一分钟内连续两次等过 VoxTurn 且连备用判断也没有拿到分数，接下来 30 秒暂用 Smart Turn。保护期结束后从下次开口恢复 VoxTurn。可以选择「提前恢复」或让 Smart Turn「保持使用」。
 - 详见[语音资源占用与回环实测](tools/apple_eval/runtime-efficiency.md)和[阈值、回放数据及范围](tools/dialogue_eval/README.md)。
 
+如果设置页的接话判断只用了几十毫秒，回答却等了好几秒，请检查语音合成的首包时间和系统内存压力。可以先试用 MOSS，再按音色和等待时间选择。切换音色需要重新试听并确认。[查看语音回放记录](tools/apple_eval/runtime-efficiency.md)
+
 ### 安装或升级原生模型
 
-当前源码的 Apple Silicon 构建使用 [StreamVox 3.1.2+realtime.1](installer/macos/vendor/README.md)，基于 [3.1.2](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.2) 增加独立的实时版入口。安装版已包含语音识别、说话结束检测、唤醒和声纹模型。合成模型按需下载，平时只需要安装实际使用的几款。
+本版 Apple Silicon 应用使用 [StreamVox 3.1.2+realtime.1](installer/macos/vendor/README.md)，基于 [3.1.2](https://github.com/RoversCode/StreamVox/releases/tag/v3.1.2) 增加独立的实时版入口。安装版已包含语音识别、说话结束检测、唤醒和声纹模型。合成模型按需下载，平时只需要安装实际使用的几款。
 
 ### 实时版与原版切换
 
@@ -199,7 +201,7 @@ open dist/macos-arm64/NearMate.app
 
 下列启动时间和帧率来自前一版桌面测试。3.1.1 集成时另外复查了透明窗口隐藏、恢复绘制与键盘焦点，以及 Live2D 动作切换。
 
-当前源码在 Mac 上会检测默认大肥鱼桌宠的待机刷新率。等待唤醒或等待下一句话且连续空闲 8 秒后，如果实测接近 120 Hz，待机动作改为每秒约 60 次更新。听到人声、移动指针、点击或切换模型时解除限制。隐藏时仍停绘，普通 60 Hz 屏和其他角色保留原来的绘制方式。详见[语音和桌宠同时运行的测试](tools/apple_eval/runtime-efficiency.md#桌宠与语音一起运行)。
+NearMate 会检测默认大肥鱼桌宠的待机刷新率。等待唤醒或等待下一句话且连续空闲 8 秒后，如果实测接近 120 Hz，待机动作改为每秒约 60 次更新。听到人声、移动指针、点击或切换模型时解除限制。隐藏时仍停绘，普通 60 Hz 屏和其他角色保留原来的绘制方式。详见[语音和桌宠同时运行的测试](tools/apple_eval/runtime-efficiency.md#桌宠与语音一起运行)。
 
 在这台 Mac 的 Retina 屏上，以空白测试配置启动安装版，角色画布为 960 × 960 像素。在 5 秒内有 601 个动画帧提交 WebGL 绘制，帧间隔中位数 8.3 毫秒，95 分位 8.4 毫秒。隐藏角色时停掉舞台渲染计时器，重新显示时沿用已载入的模型。该测试仅覆盖首次启动界面，实际帧率会随屏幕刷新率、形象和推理负载变化。
 

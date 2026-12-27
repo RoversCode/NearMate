@@ -8,12 +8,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-Windows-x64.exe"><img src="./website/assets/images/download-windows.svg" width="164" alt="下载 Windows x64 安装器，EXE，238 KB"></a>
-  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip"><img src="./website/assets/images/download-mac.svg" width="164" alt="下载 Apple Silicon Mac 安装器，ZIP，291 KB"></a>
+  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-Windows-x64.exe"><img src="./website/assets/images/download-windows.svg" width="164" alt="下载 Windows x64 安装器，EXE，238 KB"></a>
+  <a href="https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-macOS-arm64.zip"><img src="./website/assets/images/download-mac.svg" width="164" alt="下载 Apple Silicon Mac 安装器，ZIP，291 KB"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/RoversCode/NearMate/releases/tag/v0.4.0"><strong>v0.4.0</strong></a> ·
+  <a href="https://github.com/RoversCode/NearMate/releases/tag/v0.5.0"><strong>v0.5.0</strong></a> ·
   <a href="https://roverscode.github.io/NearMate/#film">▶ 实机演示</a> ·
   <a href="https://roverscode.github.io/NearMate/guide/">使用手册</a> ·
   <a href="#从源码开发">开发</a> ·
@@ -53,12 +53,14 @@
 
 | 系统 | 在线安装器 | 首次下载约需 |
 | --- | --- | --- |
-| Windows 10 / 11 x64 | [下载 EXE · 238 KB](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-Windows-x64.exe) | 默认通用版 2.95 GB，兼容 NVIDIA 显卡可选 CUDA 版 4.10 GB |
-| Apple Silicon · macOS 26.2+ | [下载 ZIP · 291 KB](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip) | 2.98 GB，解压后打开 NearMate Installer |
+| Windows 10 / 11 x64 | [下载 EXE · 238 KB](https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-Windows-x64.exe) | 默认通用版 2.95 GB，兼容 NVIDIA 显卡可选 CUDA 版 4.10 GB |
+| Apple Silicon · macOS 26.2+ | [下载 ZIP · 291 KB](https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-macOS-arm64.zip) | 2.98 GB，解压后打开 NearMate Installer |
 
 程序由 GitHub 提供，输入模型从魔搭补齐，已有的同版模型会先校验再复用。魔搭不通可切换 GitHub 完整包。网络受限时可在其他设备[下载整组分卷](https://roverscode.github.io/NearMate/#download)，再选「本地文件」。升级前请先退出旧版，Mac 请替换原位置的应用。
 
-> **签名提示**　Windows 安装器暂无发行者签名。Mac 版仅使用本地签名，未经 Developer ID 签名与 Apple 公证。系统可能提示或阻止运行。[SHA-256 校验文件](https://github.com/RoversCode/NearMate/releases/download/v0.4.0/SHA256SUMS.txt)用于检查文件完整性，不能证明发行者身份。[安装问题排查](https://roverscode.github.io/NearMate/guide/troubleshooting.html#installer)
+> **签名提示**　Windows 安装器暂无发行者签名。Mac 版仅使用本地签名，未经 Developer ID 签名与 Apple 公证。系统可能提示或阻止运行。[SHA-256 校验文件](https://github.com/RoversCode/NearMate/releases/download/v0.5.0/SHA256SUMS.txt)用于检查文件完整性，不能证明发行者身份。[安装问题排查](https://roverscode.github.io/NearMate/guide/troubleshooting.html#installer)
+
+在 Apple Silicon 上，可到 **设置 → 声音与语音 → 接话模型** 选择 [VoxTurn](MACOS.md#在-apple-silicon-上选择接话模型)。它在本机判断说话是否结束，约需另下载 1.62 GB，仅供非商业使用。响应较慢时由内置 Smart Turn 接手当句，之后会尝试恢复。想减小内存压力，可先保留 Smart Turn 或试听 MOSS。Windows 使用 Smart Turn。
 
 ## 第一次见面
 
@@ -84,7 +86,7 @@
 
 在 **控制台 → 设置 → 长期记忆** 管理当前角色的背景与偏好、近况、重要经历和相处方式。说“记住我不吃香菜”可直接保存。自动发现的建议要等你确认才保存。已确认内容按角色留在本机，可编辑、删除或导出。开启回忆时，相关条目会随问题发给当前聊天模型。
 
-开发版还可以单独开启 **在线提炼**。它会在后台把符合条件的对话片段、必要的助手提问和相关已确认资料交给已配置的 DeepSeek Flash，按用量计费。跨会话归纳也需在线处理。请勿输入凭证或敏感信息。主动关心默认关闭，每个事项还需单独允许。[查看使用说明](website/guide/chat-and-voice.html#memory)
+还可以单独开启 **在线提炼**。它会在后台把符合条件的对话片段、必要的助手提问和相关已确认资料交给已配置的 DeepSeek Flash，按用量计费。跨会话归纳也需在线处理。请勿输入凭证或敏感信息。主动关心默认关闭，每个事项还需单独允许。[查看使用说明](website/guide/chat-and-voice.html#memory)
 
 开启在线提炼后，可单独控制 **改期时询问同步提醒**。如果五点的会议改到六点，系统会询问是否把原本提前十分钟的提醒从 16:50 调到 17:50。匹配在后台使用 Flash，只有确认后才修改。保存长期记忆与调整提醒分别确认。提醒在这次运行期间有效。
 
@@ -97,7 +99,7 @@
 
 **Apple Silicon**　请先按 [Mac 开发指南](MACOS.md#开发与打包)准备系统依赖。
 
-当前源码在兼容的 Apple Silicon Mac 上首次配置时默认预选 StreamVox 24k 实时版。可在 **设置 → 声音与语音** [切换实时版与原版](MACOS.md#实时版与原版切换)。两版均源自 Breeze TTS 2，仅限研究和非商业使用。已确认的角色音色保持原有选择。
+兼容的 Apple Silicon Mac 首次配置时预选 StreamVox 24k 实时版。可在 **设置 → 声音与语音** [切换实时版与原版](MACOS.md#实时版与原版切换)。两版均源自 Breeze TTS 2，仅限研究和非商业使用。已确认的角色音色保持原有选择。
 
 ```sh
 pnpm macos:setup

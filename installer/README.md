@@ -78,7 +78,9 @@ pnpm installer:build:universal
 
 安装包独立包含 `resources/icon.ico`，桌面、开始菜单和卸载入口都引用它。编译前核对独立 ICO 与本次品牌输入一致，随后核对 Desktop EXE 与安装程序的实际图标图层，不能仅凭配置声明品牌图标正确。
 
-六个 TTS 模型的固定清单见 [model-catalog.json](model-catalog.json)。安装包不带 TTS 权重，首次使用某款模型时才按需下载。Windows 继续使用通用条目，Apple Silicon 变体另列在 `apple_silicon` 中。`build_profile.ps1` 自动按 `realtime-assets.json` 准备实时输入模型，再从已验证的公开 StreamVox wheel 复制同版本 ASR DLL；PortableGit 缺失时调用 `prepare_portable_git.ps1`。来源、许可与手动准备命令见 [公开运行资产](runtime-assets.md)。一键构建仍可用 `-ModelCatalog`、`-GitRuntime` 或对应 `NEARMATE_MODEL_CATALOG`、`NEARMATE_GIT_RUNTIME` 显式指定已准备的公开固定输入；PortableGit 必须包含 `bin\bash.exe` 与 `cmd\git.exe`。`prepare_python_runtime.ps1` 只在自身执行期间设置 `PYTHONPATH`、`UV_PROJECT_ENVIRONMENT` 和 `NEARMATE_RUNTIME_PROFILE`，结束或失败都会恢复调用方原值。
+[model-catalog.json](model-catalog.json) 列出了 Windows 使用的六款语音合成模型。Apple Silicon 专用变体列在 `apple_silicon` 中。安装包不含语音合成权重，首次使用某款模型时才按需下载。
+
+`build_profile.ps1` 自动按 `realtime-assets.json` 准备实时输入模型，再从已验证的公开 StreamVox wheel 复制同版本 ASR DLL。缺少 PortableGit 时调用 `prepare_portable_git.ps1`。来源、许可与手动准备命令见 [公开运行资产](runtime-assets.md)。一键构建仍可用 `-ModelCatalog`、`-GitRuntime` 或对应 `NEARMATE_MODEL_CATALOG`、`NEARMATE_GIT_RUNTIME` 显式指定已准备的公开固定输入。PortableGit 必须包含 `bin\bash.exe` 与 `cmd\git.exe`。`prepare_python_runtime.ps1` 只在自身执行期间设置 `PYTHONPATH`、`UV_PROJECT_ENVIRONMENT` 和 `NEARMATE_RUNTIME_PROFILE`，结束或失败都会恢复调用方原值。
 
 本版 Inno Setup 的目标文件仍受 Windows 传统路径长度限制，请使用默认安装目录或较短目录。深层临时目录的实测安装出现 `MoveFile failed; code 3`，记录在构建报告中；较短目录的验证不能代表超长路径受支持。
 

@@ -1,6 +1,6 @@
 # NearMate 在线安装器
 
-一条 GitHub Release 提供两个入口。Windows x64 下载 `NearMate-0.4.0-Windows-x64.exe`。Apple Silicon 下载 `NearMate-0.4.0-macOS-arm64.zip`，解压后打开 NearMate Installer。主程序、输入模型和运行库都在打开入口后准备。首次使用时再选语音合成模型。
+一条 GitHub Release 提供两个入口。Windows x64 下载 `NearMate-0.5.0-Windows-x64.exe`。Apple Silicon 下载 `NearMate-0.5.0-macOS-arm64.zip`，解压后打开 NearMate Installer。主程序、输入模型和运行库都在打开入口后准备。首次使用时再选语音合成模型。
 
 ## 选择下载方式
 
@@ -9,10 +9,10 @@
 | 配置 | GitHub 程序组件 | 魔搭输入模型 | 首次合计 | 可改选的 GitHub 完整包 |
 | --- | ---: | ---: | ---: | ---: |
 | macOS 26.2+ · Apple Silicon | 0.66 GB | 2.32 GB | 2.98 GB | 2.50 GB |
-| Windows x64 · 通用版 | 0.63 GB | 2.32 GB | 2.95 GB | 2.27 GB |
+| Windows x64 · 通用版 | 0.64 GB | 2.32 GB | 2.95 GB | 2.27 GB |
 | Windows x64 · CUDA | 1.78 GB | 2.32 GB | 4.10 GB | 3.42 GB |
 
-表中使用十进制 GB，按 v0.4.0 文件大小四舍五入，不含可选的合成模型。默认方式减少 GitHub 流量。完整包统一压缩，首次总流量更少。两条路径都会用到 GitHub，网络完全无法访问 GitHub 时，可在其他设备下载文件后复制到本机。
+表中使用十进制 GB，按 v0.5.0 文件大小四舍五入，不含可选的合成模型。默认方式减少 GitHub 流量。完整包统一压缩，首次总流量更少。两条路径都会用到 GitHub，网络完全无法访问 GitHub 时，可在其他设备下载文件后复制到本机。
 
 - **默认方式** 从 GitHub Releases 取当前平台的程序组件。从 [NearMate](https://www.modelscope.cn/models/ChengHee/NearMate) 与 [Apple Silicon ASR](https://www.modelscope.cn/models/ChengHee/StreamVox-Qwen3-ASR-0.6B-Apple) 的固定提交补齐输入模型。Windows 两种配置共用模型缓存。安装器只读检查默认安装位置的模型，校验通过的文件直接复用。不会读取角色、聊天记录或密钥。
 - **完整包** 勾选“使用 GitHub 完整包”可跳过魔搭。下载途中切换方式会重新准备另一套文件，可能增加总流量。
@@ -21,7 +21,7 @@
 
 | 平台 | 只带程序组件，模型可在线补齐 | 完全离线准备安装文件 |
 | --- | --- | --- |
-| Mac | `NearMate-v0.4.0-macos-runtime.zip` | `NearMate-v0.4.0-macos-arm64.dmg.001` 和 `.002` |
+| Mac | `NearMate-v0.5.0-macos-runtime.zip` | `NearMate-v0.5.0-macos-arm64.dmg.001` 和 `.002` |
 | Windows | `NearMate-<profile>-runtime.exe` | `NearMate-<profile>-setup.exe` 及其全部 `-1.bin`、`-2.bin` 分卷 |
 
 `<profile>` 对应 `universal` 或 `cuda`。程序组件由小安装器处理。完整版 Windows 分卷也支持沿用传统手工安装。Mac 入口及应用当前使用本地签名，未完成 Developer ID 签名与公证。Windows 安装器未做发行者签名。若系统阻止运行，请等待已签名的发行版。SHA-256 用于检查文件内容，无法证明小安装器自身的发行者身份。
@@ -45,7 +45,7 @@
 ```sh
 .venv/bin/python -m pytest installer/online/tests -q
 .venv/bin/python -m installer.online.build macos \
-  --image dist/macos-arm64/NearMate-v0.4.0-macos-arm64.dmg \
+  --image dist/macos-arm64/NearMate-v0.5.0-macos-arm64.dmg \
   --output dist/online-mac
 .venv/bin/python -m installer.online.tests.check_payload dist/online-mac macos .artifacts/mac-full
 .venv/bin/python -m installer.online.tests.check_payload dist/online-mac macos .artifacts/mac-models --models

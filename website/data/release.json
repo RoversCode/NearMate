@@ -1,24 +1,24 @@
 {
   "schemaVersion": 2,
-  "version": "0.4.0",
+  "version": "0.5.0",
   "status": "published",
-  "publishedAt": "2026-12-23",
-  "releaseUrl": "https://github.com/RoversCode/NearMate/releases/tag/v0.4.0",
-  "checksumsUrl": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/SHA256SUMS.txt",
-  "checksumsSha256": "f3e187b88115b7c027fe3037b4d4372bc8b988fc5ef2444eec0ca1f0cb781b3d",
+  "publishedAt": "2026-12-27",
+  "releaseUrl": "https://github.com/RoversCode/NearMate/releases/tag/v0.5.0",
+  "checksumsUrl": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/SHA256SUMS.txt",
+  "checksumsSha256": "219ce81a8ff641158463776e6ec6afb63654d3dcbdf2a4f791dd6ed93ac90d65",
   "macosMinimum": "26.2",
   "installers": {
     "windows": {
-      "name": "NearMate-0.4.0-Windows-x64.exe",
-      "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-Windows-x64.exe",
+      "name": "NearMate-0.5.0-Windows-x64.exe",
+      "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-Windows-x64.exe",
       "size": 238080,
-      "sha256": "20138319fb3aa71503739cd9981088a1a31a270c435c94169df1d5e8197b1804"
+      "sha256": "fdc7978ccf1c51a1cc53edbbf5fe69d355aacc4fe027044ee2900488a87bd3cf"
     },
     "macos": {
-      "name": "NearMate-0.4.0-macOS-arm64.zip",
-      "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-0.4.0-macOS-arm64.zip",
-      "size": 291120,
-      "sha256": "ba0e09c87c712ad27b21abef79091760b0f876e226a17145973376d75bfcbfc8"
+      "name": "NearMate-0.5.0-macOS-arm64.zip",
+      "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-0.5.0-macOS-arm64.zip",
+      "size": 291123,
+      "sha256": "6e572697f9148ef016d598461a1cfedd85a3e52eca3e7e104d6f9c6a85dfd320"
     }
   },
   "profiles": {
@@ -26,28 +26,28 @@
       "modelBytes": 2318689789,
       "runtime": {
         "name": "NearMate-universal-runtime.exe",
-        "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-universal-runtime.exe",
-        "size": 634398281,
-        "sha256": "0fa13c7cd4a4dc75d405d110f1b03b7d93bf7efe3ad0a51f2414bb5158046844"
+        "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-universal-runtime.exe",
+        "size": 635530548,
+        "sha256": "1b3a71f205fa862133ea754bd27a56eaf65e9d3bf552a7e33020d830297be3a3"
       },
       "assets": [
         {
           "name": "NearMate-universal-setup.exe",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-universal-setup.exe",
-          "size": 4690060,
-          "sha256": "e195436d710d55beb7d0bd48f7b4311628203d051659ecd0f5b1dce2bd5898f4"
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-universal-setup.exe",
+          "size": 4692680,
+          "sha256": "c5ebd094ae26af2238b4d973dfd5bae5588b2f270c2bc92c3b58b5c18eeb37fe"
         },
         {
           "name": "NearMate-universal-setup-1.bin",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-universal-setup-1.bin",
-          "size": 1995309568,
-          "sha256": "3433a582b4141b74df1782eb9d9bad0539b869cb3d28574282ee836dd39c14c0"
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-universal-setup-1.bin",
+          "size": 1995307008,
+          "sha256": "6fee190281d5b985453d5ac9dcf8ae61e90ab5d9c0fe9d18698ef6da70af381c"
         },
         {
           "name": "NearMate-universal-setup-2.bin",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-universal-setup-2.bin",
-          "size": 268387872,
-          "sha256": "adde4f445d39610be3dd5649e4fe1391d8d63045555f5c890132bfc8dd80dab1"
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-universal-setup-2.bin",
+          "size": 269887800,
+          "sha256": "2606111fd404daa93c3a061920e3fc09efdcaea489ac7b47d46167ca969a5d8d"
         }
       ]
     },
@@ -55,51 +55,51 @@
       "modelBytes": 2318689789,
       "runtime": {
         "name": "NearMate-cuda-runtime.exe",
-        "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-cuda-runtime.exe",
-        "size": 1783039517,
-        "sha256": "eec528b0367cbe2075fd62cb1cfe9611bc953be5797d432bc6a7627c7cab493c"
+        "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-cuda-runtime.exe",
+        "size": 1784109914,
+        "sha256": "e7b9c1e3105e97f7852087dd73f78712ea678d6775be03ed3908e58477707d15"
       },
       "assets": [
         {
           "name": "NearMate-cuda-setup.exe",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-cuda-setup.exe",
-          "size": 4697113,
-          "sha256": "80522a893679e4f20061dbc26415e3d5af2eeafccd892ecfc9e8fae5de8b07de"
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-cuda-setup.exe",
+          "size": 4699949,
+          "sha256": "d8db1d7fb5a78e4ecff021e202143c04bea0c9e63faa37ba4f46806b02eb1f17"
         },
         {
           "name": "NearMate-cuda-setup-1.bin",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-cuda-setup-1.bin",
-          "size": 1995302400,
-          "sha256": "7a0a0286b3b768886c5d490c362c0473e95dd939f1885bacf3213e9797f2a055"
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-cuda-setup-1.bin",
+          "size": 1995299840,
+          "sha256": "d1b4b64eec6526a586b109797691c4bf57b6462e2d756d0f6c605cd7c06e021f"
         },
         {
           "name": "NearMate-cuda-setup-2.bin",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-cuda-setup-2.bin",
-          "size": 1417223776,
-          "sha256": "1eb6726fa24353568517f33ec2189ff0c4023b355e524b247dce1a4bffeeac5b"
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-cuda-setup-2.bin",
+          "size": 1418079802,
+          "sha256": "8e35bcb06f4f5e8b97cf8a50cabf1ef7d3aa0fdd156dde17fae357a886172228"
         }
       ]
     },
     "macos": {
       "modelBytes": 2318473259,
       "runtime": {
-        "name": "NearMate-v0.4.0-macos-runtime.zip",
-        "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-v0.4.0-macos-runtime.zip",
-        "size": 658891143,
-        "sha256": "e3c7f26690653e25daea9bad0bad548f6cba61adbbb6876b981d4fffd2035b00"
+        "name": "NearMate-v0.5.0-macos-runtime.zip",
+        "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-v0.5.0-macos-runtime.zip",
+        "size": 660056750,
+        "sha256": "1b4f7d1adab32da47798f2d9de7a6324ad5221deba169b1929729d32e655fe32"
       },
       "assets": [
         {
-          "name": "NearMate-v0.4.0-macos-arm64.dmg.001",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-v0.4.0-macos-arm64.dmg.001",
+          "name": "NearMate-v0.5.0-macos-arm64.dmg.001",
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-v0.5.0-macos-arm64.dmg.001",
           "size": 1342177280,
-          "sha256": "aa2024ee68b2abe4f40db6edec38d08bfd170b18b60dbd0723e74c3b2a36429b"
+          "sha256": "08918429cd2c0f181cc7514a523cebed4aa5828c311ab24674af464ad7a47730"
         },
         {
-          "name": "NearMate-v0.4.0-macos-arm64.dmg.002",
-          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.4.0/NearMate-v0.4.0-macos-arm64.dmg.002",
-          "size": 1157856047,
-          "sha256": "62ecc910a0417b83f20acd927418112f3e9d4193acfe9e0980dba7218e72e300"
+          "name": "NearMate-v0.5.0-macos-arm64.dmg.002",
+          "url": "https://github.com/RoversCode/NearMate/releases/download/v0.5.0/NearMate-v0.5.0-macos-arm64.dmg.002",
+          "size": 1159182960,
+          "sha256": "d88f0407163f59d02866983eb42eda8590b784e196fad9d055a07780176de697"
         }
       ]
     }
