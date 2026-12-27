@@ -548,6 +548,47 @@ def test_native_sdk_missing_is_clear_and_does_not_write(tmp_path: Path, monkeypa
     assert list(tmp_path.iterdir()) == []
 
 
+def test_native_apple_preparation_uses_realtime_pin_and_verifies_files(tmp_path: Path, monkeypatch) -> None:
+    sdk = tmp_path / "sdk"
+    (sdk / "bin").mkdir(parents=True)
+    payload = b"pinned Apple runtime"
+    binary = sdk / "bin/libllama.dylib"
+    binary.write_bytes(payload)
+    manifest = {"files": {binary.name: hashlib.sha256(payload).hexdigest()}}
+    (sdk / "bin/native-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    calls = []
+    assets = SimpleNamespace(
+        __file__=str(sdk / "native_assets.py"),
+        validate_macos_directory=lambda root, arch: calls.append((root, arch)),
+    )
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(native, "platform", SimpleNamespace(machine=lambda: "arm64"))
+    monkeypatch.setattr(native, "version", lambda _: "3.1.2+realtime.1")
+    monkeypatch.setitem(sys.modules, "streamvox", SimpleNamespace(native_assets=assets))
+    destination = tmp_path / "bin"
+    native.prepare_native_runtime(destination)
+    assert calls == [(sdk / "bin", "arm64")]
+    binary.write_bytes(b"corrupt")
+    with pytest.raises(RuntimeError, match="原生资源不完整或摘要错误"):
+        native.prepare_native_runtime(destination)
+    assert (destination / binary.name).read_bytes() == payload
+
+
+@pytest.mark.parametrize(("system", "arch", "wrong_version"), [
+    ("win32", "AMD64", "3.1.2+realtime.1"),
+    ("darwin", "x86_64", "3.1.2+realtime.1"),
+    ("darwin", "arm64", "3.1.2"),
+    ("darwin", "arm64", "3.1.2+realtime.2"),
+])
+def test_native_preparation_rejects_other_wheels(tmp_path, monkeypatch, system, arch, wrong_version):
+    monkeypatch.setattr(native, "sys", SimpleNamespace(platform=system))
+    monkeypatch.setattr(native, "platform", SimpleNamespace(machine=lambda: arch))
+    monkeypatch.setattr(native, "version", lambda _: wrong_version)
+    with pytest.raises(ValueError, match="StreamVox"):
+        native.prepare_native_runtime(tmp_path / "bin")
+    assert not list(tmp_path.iterdir())
+
+
 def test_native_preparation_repairs_only_sdk_declared_files(tmp_path: Path, monkeypatch) -> None:
     """DLL 修复保留坏版本备份和用户额外文件，完整重跑不再复制。"""
     sdk = tmp_path / "sdk"
